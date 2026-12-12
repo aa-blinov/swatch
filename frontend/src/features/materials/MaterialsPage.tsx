@@ -26,6 +26,24 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
   const [widthCm, setWidthCm] = useState("150");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string>("");
+  const [bulkMode, setBulkMode] = useState(false);
+  type BulkRow = { name: string; qty: string; widthCm: string; price: string; file: File | null; preview: string };
+  const emptyBulkRow = (): BulkRow => ({ name: "", qty: "", widthCm: "150", price: "", file: null, preview: "" });
+  const [bulkRows, setBulkRows] = useState<BulkRow[]>([emptyBulkRow()]);
+  useEffect(() => {
+    if (open && type === "fabric" && !categoryId) {
+      const fab = (categories.data || []).find((c: AnyRec) => c.name === "Ткани");
+      if (fab) setCategoryId(fab.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, type, categories.data]);
+  const updateBulkRow = (idx: number, patch: Partial<BulkRow>) =>
+    setBulkRows((rows) => rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const handleBulkPhoto = (idx: number) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) updateBulkRow(idx, { file: f, preview: URL.createObjectURL(f) });
+    e.target.value = "";
+  };
   const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) { setFile(f); setPreview(URL.createObjectURL(f)); }
@@ -34,6 +52,19 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
 
   const submit = useMutation({
     mutationFn: async () => {
+      if (bulkMode) {
+        const filled = bulkRows.filter((r) => r.name.trim());
+        for (const row of filled) {
+          const m = await post<AnyRec>("/api/v1/materials/quick", {
+            name: row.name.trim(), category_id: categoryId || null, material_type: type,
+            qty: row.qty || null, unit,
+            unit_cost: row.price || null,
+            width_mm: type === "fabric" && row.widthCm ? Math.round(Number(row.widthCm) * 10) : null,
+          });
+          if (row.file) await uploadMedia(row.file, "material", m.id);
+        }
+        return { count: filled.length };
+      }
       const body: AnyRec = {
         name: name.trim(), category_id: categoryId || null, material_type: type,
         qty: qty || null, unit,
@@ -47,9 +78,15 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
       if (file) await uploadMedia(file, "material", m.id);
       return m;
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["materials"] });
-      toast(t("Материал добавлен"));
+      if (bulkMode) {
+        toast(t("Материалы добавлены: {{count}}", { count: (res as AnyRec)?.count ?? 0 }));
+        setBulkRows([emptyBulkRow()]);
+        setBulkMode(false);
+      } else {
+        toast(t("Материал добавлен"));
+      }
       onClose();
       setName(""); setQty(""); setPrice(""); setFile(null); setPreview("");
     },
@@ -59,6 +96,11 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
   return (
     <Sheet open={open} onClose={onClose} title={t("Новый материал")}>
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
+        <div className="flex gap-2" role="group" aria-label={t("Режим добавления")}>
+          <Pill active={!bulkMode} onClick={() => setBulkMode(false)}>{t("Одна ткань")}</Pill>
+          <Pill active={bulkMode} onClick={() => setBulkMode(true)}>{t("Несколько тканей")}</Pill>
+        </div>
+        {!bulkMode && (<>
         <div className="rounded-3xl border border-dashed border-[var(--color-line)] p-3">
           {preview ? (
             <div className="relative">
@@ -92,6 +134,65 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
         <Field label={t("Название")}>
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder={t("Например, лён шалфейный")} />
         </Field>
+        </>)}
+        {bulkMode && (
+          <div className="space-y-3">
+            {bulkRows.map((row, idx) => (
+              <div key={idx} className="space-y-2 rounded-2xl border border-[var(--color-line)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">{t("Ткань")} {idx + 1}</span>
+                  {bulkRows.length > 1 && (
+                    <button type="button" aria-label={t("Убрать строку")} title={t("Убрать строку")}
+                      className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--color-muted)]"
+                      onClick={() => setBulkRows((rows) => rows.filter((_, i) => i !== idx))}>
+                      <X size={18} />
+                    </button>
+                  )}
+                </div>
+                {row.preview ? (
+                  <div className="relative">
+                    <img src={row.preview} alt={t("Фото ткани")} className="h-20 w-full rounded-2xl object-cover" />
+                    <button type="button" aria-label={t("Убрать фотографию")} title={t("Убрать фотографию")}
+                      className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
+                      onClick={() => updateBulkRow(idx, { file: null, preview: "" })}>
+                      <X size={18} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
+                      <Camera size={16} /> {t("Камера")}
+                      <input type="file" accept="image/*" capture="environment" className="sr-only"
+                        aria-label={t("Сфотографировать ткань")} onChange={handleBulkPhoto(idx)} />
+                    </label>
+                    <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
+                      <ImagePlus size={16} /> {t("Галерея")}
+                      <input type="file" accept="image/*" className="sr-only"
+                        aria-label={t("Выбрать ткань из галереи")} onChange={handleBulkPhoto(idx)} />
+                    </label>
+                  </div>
+                )}
+                <input className={inputCls} value={row.name} placeholder={t("Например, лён шалфейный")}
+                  aria-label={t("Название")} onChange={(e) => updateBulkRow(idx, { name: e.target.value })} />
+                <div className="grid grid-cols-3 gap-2">
+                  <input className={inputCls} inputMode="decimal" placeholder={t("Кол-во")} value={row.qty}
+                    aria-label={t("Количество")} onChange={(e) => updateBulkRow(idx, { qty: e.target.value })} />
+                  {type === "fabric" && (
+                    <input className={inputCls} inputMode="numeric" placeholder={t("Ширина, см")} value={row.widthCm}
+                      aria-label={t("Ширина ткани, см")} onChange={(e) => updateBulkRow(idx, { widthCm: e.target.value })} />
+                  )}
+                  <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед. ₸")} value={row.price}
+                    aria-label={t("Цена за единицу")} onChange={(e) => updateBulkRow(idx, { price: e.target.value })} />
+                </div>
+              </div>
+            ))}
+            <button type="button"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] text-sm font-medium"
+              onClick={() => setBulkRows((rows) => [...rows, emptyBulkRow()])}>
+              <Plus size={18} /> {t("Ещё ткань")}
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("Категория")}>
             <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label={t("Категория")}>
@@ -107,6 +208,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             </Select>
           </Field>
         </div>
+        {!bulkMode && (<>
         <div className="grid grid-cols-[1fr_110px] gap-3">
           <Field label={t("Количество")}>
             <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="2,5" />
@@ -131,9 +233,10 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
           <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
             placeholder={t("Необязательно — можно указать позже")} />
         </div>
+        </>)}
         <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-          <PrimaryButton type="submit" disabled={submit.isPending || !name.trim()} className="w-full">
-            {submit.isPending ? t("Сохранение…") : t("Добавить в каталог")}
+          <PrimaryButton type="submit" disabled={submit.isPending || (bulkMode ? !bulkRows.some((r) => r.name.trim()) : !name.trim())} className="w-full">
+            {submit.isPending ? t("Сохранение…") : bulkMode ? t("Добавить все в каталог") : t("Добавить в каталог")}
           </PrimaryButton>
         </div>
       </form>
@@ -514,8 +617,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
           <Field label={t("Описание")}>
             <textarea className={inputCls} rows={3} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
           </Field>
-          <details>
-            <summary className="cursor-pointer py-2 font-semibold">{t("Характеристики ткани")}</summary>
+          <div>
+            <h3 className="py-2 font-display text-xl">{t("Характеристики ткани")}</h3>
             <div className="grid grid-cols-2 gap-3 pt-2">
               <Field label={t("Тип ткани")}><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
               <Field label={t("Состав")}><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
@@ -537,7 +640,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             </label>
             <Field label={t("Уход")}><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
             <Field label={t("Особенности раскроя")}><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
-          </details>
+          </div>
           <div className="sticky bottom-[calc(9rem+env(safe-area-inset-bottom))] z-10 -mx-5 bg-[var(--color-surface)] px-5 pb-3 pt-3 md:bottom-24">
             <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
           </div>

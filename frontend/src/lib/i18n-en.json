@@ -527,5 +527,14 @@
   "{{name}} (план {{qty}} {{unit}}, уже списано {{used}})": "{{name}} (planned {{qty}} {{unit}}, already used {{used}})",
   "· ставка {{rate}}/ч": "· rate {{rate}}/h",
   "Ошибка {{status}}": "Error {{status}}",
-  "Нет сети": "Offline"
+  "Нет сети": "Offline",
+  "Одна ткань": "One fabric",
+  "Несколько тканей": "Several fabrics",
+  "Ткань": "Fabric",
+  "Убрать строку": "Remove row",
+  "Ещё ткань": "Another fabric",
+  "Добавить все в каталог": "Add all to catalog",
+  "Материалы добавлены: {{count}}": "Materials added: {{count}}",
+  "Режим добавления": "Add mode",
+  "Ширина, см": "Width, cm"
 }

@@ -44,11 +44,23 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Пользователь вводит десятичную запятую («1,5») — backend ждёт точку. */
+function normalizeDecimals(value: unknown): unknown {
+  if (typeof value === "string" && /^-?\d+,\d+$/.test(value.trim())) {
+    return value.trim().replace(",", ".");
+  }
+  if (Array.isArray(value)) return value.map(normalizeDecimals);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalizeDecimals(v)]));
+  }
+  return value;
+}
+
 export const get = <T>(path: string) => api<T>(path);
 export const post = <T>(path: string, body: unknown) =>
-  api<T>(path, { method: "POST", body: JSON.stringify(body) });
+  api<T>(path, { method: "POST", body: JSON.stringify(normalizeDecimals(body)) });
 export const patch = <T>(path: string, body: unknown) =>
-  api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+  api<T>(path, { method: "PATCH", body: JSON.stringify(normalizeDecimals(body)) });
 export const del = <T>(path: string) => api<T>(path, { method: "DELETE" });
 
 export async function uploadMedia(file: File, ownerType?: string, ownerId?: string) {

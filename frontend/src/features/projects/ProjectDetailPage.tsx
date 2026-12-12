@@ -65,7 +65,7 @@ function TimerPanel({ project, sessions }: { project: AnyRec; sessions: AnyRec[]
   };
 
   return (
-    <section id="project-timer" className="scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Таймер работы")}>
+    <section id="project-timer" className="order-3 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Таймер работы")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-2xl">{t("Рабочее время")}</h2>
         <span className="rounded-full bg-[var(--color-bg)] px-3 py-1 text-sm font-medium">
@@ -421,9 +421,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto flex max-w-4xl flex-col space-y-6">
       <Link to="/projects" className="text-sm font-medium text-[var(--color-muted)]">{t("← Изделия")}</Link>
-      <div className="overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+      <div className="order-1 overflow-hidden rounded-3xl bg-[var(--color-surface)]">
         <ImgWithFallback src={p.primary_media_url} alt={p.name} className="max-h-56 md:max-h-96" />
         <div className="p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -497,8 +497,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
           <div className="mt-3 flex flex-wrap gap-2" aria-label={t("Разделы изделия")}>
             {([
               ["Материалы", "project-materials"],
-              ["Галерея", "project-gallery"],
               ["Таймер", "project-timer"],
+              ["Галерея", "project-gallery"],
               ["Себестоимость", "project-cost"],
               ["Дневник", "project-journal"],
             ] as const).map(([label, target]) => (
@@ -508,7 +508,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
       </div>
 
-      <section id="project-gallery" className="scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Галерея изделия")}>
+      <section id="project-gallery" className="order-4 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Галерея изделия")}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("Галерея")}{gallery.length ? ` · ${gallery.length}` : ""}</h2>
           <label className="flex min-h-12 cursor-pointer shrink-0 items-center gap-2 rounded-full border border-[var(--color-line)] px-4 text-sm font-medium">
@@ -560,7 +560,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       <TimerPanel project={p} sessions={p.sessions || []} />
 
-      <section id="project-materials" className="scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5">
+      <section id="project-materials" className="order-2 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("Материалы изделия")}</h2>
           {!finished && <GhostButton onClick={() => setAddMatOpen(true)}><Plus size={16} /> {t("Добавить материал")}</GhostButton>}
@@ -622,7 +622,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         )}
       </section>
 
-      <section id="project-cost" className="scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Себестоимость")}>
+      <section id="project-cost" className="order-5 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Себестоимость")}>
         <h2 className="font-display text-2xl">{t("Себестоимость")}</h2>
         {cost.has_unknown_costs && (
           <p className="mt-2 rounded-2xl bg-[var(--color-powder)] px-4 py-2 text-sm">
@@ -709,7 +709,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
       </section>
 
-      <section id="project-journal" className="scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Дневник пошива")}>
+      <section id="project-journal" className="order-6 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Дневник пошива")}>
         <h2 className="flex items-center gap-2 font-display text-2xl"><Clock3 size={20} /> {t("Дневник пошива")}</h2>
         <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
           e.preventDefault();
