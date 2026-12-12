@@ -1,0 +1,1740 @@
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+
+type Bindings = {
+  DB: D1Database;
+  MEDIA: R2Bucket;
+  IMAGES: ImagesBinding;
+  ASSETS: Fetcher;
+};
+type Ctx = { Bindings: Bindings; Variables: { userId: string; user: any } };
+
+class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+const err = (code: string, message: string, status = 400) => new ApiError(status, code, message);
+const nowISO = () => new Date().toISOString();
+const uuid = () => crypto.randomUUID();
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+const MONEY_COLS = new Set([
+  "unit_cost", "planned_unit_cost", "unit_cost_snapshot", "hourly_rate", "amount",
+  "purchase_cost", "cost_share", "estimated_cost", "total_cost",
+]);
+const JSON_COLS = new Set(["tags", "colors", "project_types", "media_ids", "breakdown"]);
+const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs"]);
+
+function mapRow(row: any): any {
+  if (!row) return row;
+  const out: any = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v === null || v === undefined) { out[k] = null; continue; }
+    if (JSON_COLS.has(k)) { try { out[k] = JSON.parse(String(v)); } catch { out[k] = v; } }
+    else if (BOOL_COLS.has(k)) out[k] = Number(v) === 1;
+    else if (MONEY_COLS.has(k)) out[k] = Number(v) / 100;
+    else out[k] = v;
+  }
+  return out;
+}
+function prep(obj: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    if (v === null) { out[k] = null; continue; }
+    if (MONEY_COLS.has(k) && (typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !Number.isNaN(Number(v))))) {
+      out[k] = Math.round(Number(v) * 100);
+    }
+    else if (BOOL_COLS.has(k)) out[k] = v ? 1 : 0;
+    else if (JSON_COLS.has(k) || Array.isArray(v) || (typeof v === "object" && k === "breakdown")) out[k] = JSON.stringify(v);
+    else out[k] = v;
+  }
+  return out;
+}
+
+async function all(db: D1Database, sql: string, ...params: any[]): Promise<any[]> {
+  const res = await db.prepare(sql).bind(...params).all();
+  return (res.results || []).map(mapRow);
+}
+async function one(db: D1Database, sql: string, ...params: any[]): Promise<any | null> {
+  const rows = await all(db, sql, ...params);
+  return rows[0] ?? null;
+}
+async function run(db: D1Database, sql: string, ...params: any[]) {
+  return db.prepare(sql).bind(...params).run();
+}
+async function insert(db: D1Database, table: string, obj: Record<string, any>) {
+  const data = prep(obj);
+  const cols = Object.keys(data);
+  const placeholders = cols.map(() => "?").join(", ");
+  await run(db, `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`, ...cols.map((c) => data[c]));
+  return data;
+}
+async function updateById(db: D1Database, table: string, id: string, patch: Record<string, any>) {
+  const data = prep(patch);
+  const sets = Object.keys(data).map((c) => `${c} = ?`).join(", ");
+  if (sets) await run(db, `UPDATE ${table} SET ${sets} WHERE id = ?`, ...Object.values(data), id);
+}
+
+async function sha256hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashPassword(pw: string): Promise<string> {
+  const salt = uuid();
+  return `sha256$${salt}$${await sha256hex(`${salt}:${pw}`)}`;
+}
+async function verifyPassword(hash: string, pw: string): Promise<boolean> {
+  const parts = hash.split("$");
+  if (parts.length !== 3) return false;
+  return (await sha256hex(`${parts[1]}:${pw}`)) === parts[2];
+}
+
+const DEFAULT_CATEGORIES: [string, string[]][] = [
+  ["Ткани", ["Натуральные", "Синтетические", "Шерсть", "Шёлк"]],
+  ["Фурнитура", ["Застёжки", "Пуговицы", "Пряжки"]],
+  ["Нитки", []], ["Подкладочные материалы", []], ["Прокладочные материалы", []],
+  ["Декоративные материалы", []], ["Расходные материалы", []], ["Прочее", []],
+];
+const DEFAULT_PROJECT_TYPES = ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+const DEFAULT_STAGES = [
+  "Подготовка материалов", "Снятие мерок", "Построение выкройки", "Корректировка выкройки",
+  "Раскрой", "Пошив", "Примерка", "Внесение изменений", "Влажно-тепловая обработка",
+  "Финишная обработка", "Прочее",
+];
+
+async function seedDefaults(db: D1Database, userId: string) {
+  await insert(db, "user_settings", { id: uuid(), user_id: userId, project_types: DEFAULT_PROJECT_TYPES });
+  let order = 0;
+  for (const [name, children] of DEFAULT_CATEGORIES) {
+    const parentId = uuid();
+    await insert(db, "categories", { id: parentId, user_id: userId, name, sort_order: order++, created_at: nowISO() });
+    let childOrder = 0;
+    for (const child of children) {
+      await insert(db, "categories", { id: uuid(), user_id: userId, name: child, parent_id: parentId, sort_order: childOrder++, created_at: nowISO() });
+    }
+  }
+  for (let i = 0; i < DEFAULT_STAGES.length; i++) {
+    await insert(db, "work_stages", { id: uuid(), user_id: userId, name: DEFAULT_STAGES[i], sort_order: i });
+  }
+  await insert(db, "storage_locations", { id: uuid(), user_id: userId, name: "Полка" });
+  await insert(db, "storage_locations", { id: uuid(), user_id: userId, name: "Шкаф" });
+}
+
+const app = new Hono<Ctx>();
+const loginAttempts = new Map<string, number[]>();
+
+app.onError((e, c) => {
+  if (e instanceof ApiError) return c.json({ error: { code: e.code, message: e.message } }, e.status as any);
+  return c.json({ error: { code: "internal_error", message: String(e) } }, 500);
+});
+
+async function issueSession(c: any, db: D1Database, userId: string) {
+  const token = uuid() + uuid();
+  const csrf = uuid() + uuid();
+  const expires = new Date(Date.now() + 30 * 86400_000).toISOString();
+  await insert(db, "user_sessions", {
+    id: uuid(), user_id: userId, token_hash: await sha256hex(token),
+    csrf_hash: await sha256hex(csrf), created_at: nowISO(), expires_at: expires,
+  });
+  const secure = new URL(c.req.url).protocol === "https:";
+  setCookie(c, "swatch_session", token, { httpOnly: true, secure, sameSite: "Lax", path: "/", maxAge: 30 * 86400 });
+  setCookie(c, "swatch_csrf", csrf, { httpOnly: false, secure, sameSite: "Lax", path: "/", maxAge: 30 * 86400 });
+}
+
+app.use("/api/*", async (c, next) => {
+  const path = c.req.path;
+  const pub = ["/api/v1/health", "/api/v1/auth/state", "/api/v1/auth/bootstrap", "/api/v1/auth/login"];
+  if (pub.includes(path)) return next();
+  const token = getCookie(c, "swatch_session");
+  if (!token) throw err("unauthorized", "Требуется вход", 401);
+  const session = await one(c.env.DB, "SELECT * FROM user_sessions WHERE token_hash = ?", await sha256hex(token));
+  if (!session || session.expires_at < nowISO()) throw err("unauthorized", "Сессия недействительна", 401);
+  const user = await one(c.env.DB, "SELECT * FROM users WHERE id = ?", session.user_id);
+  if (!user) throw err("unauthorized", "Пользователь не найден", 401);
+  c.set("userId", session.user_id);
+  c.set("user", user);
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const cookieCsrf = getCookie(c, "swatch_csrf");
+    if (!cookieCsrf || cookieCsrf !== c.req.header("x-csrf-token")) {
+      throw err("csrf_failed", "Недействительный CSRF-токен", 403);
+    }
+  }
+  return next();
+});
+
+const uid = (c: any) => c.get("userId") as string;
+const mediaUrl = (mid: string | null | undefined, variant = "thumb") =>
+  mid ? `/api/v1/media/${mid}/content?variant=${variant}` : null;
+
+async function own(db: D1Database, table: string, userId: string, id: string, label = "Запись") {
+  const row = await one(db, `SELECT * FROM ${table} WHERE id = ? AND user_id = ?`, id, userId);
+  if (!row) throw err("not_found", `${label} не найдена`, 404);
+  return row;
+}
+function pageParams(c: any) {
+  const page = Math.max(1, Number(c.req.query("page") || 1));
+  const size = Math.min(200, Math.max(1, Number(c.req.query("page_size") || 50)));
+  return { page, size };
+}
+const paged = (c: any, items: any[], total: number) => {
+  const { page, size } = pageParams(c);
+  return c.json({ items: items.slice((page - 1) * size, page * size), total, page, page_size: size });
+};
+
+/* ---------------- склад ---------------- */
+async function actualStock(db: D1Database, userId: string, materialId: string, batchId?: string | null): Promise<number> {
+  const rows = await all(db,
+    `SELECT type, qty FROM stock_movements WHERE user_id=? AND material_id=?
+     AND type NOT IN ('reserve','release_reserve') ${batchId ? "AND batch_id=?" : ""}`,
+    ...(batchId ? [userId, materialId, batchId] : [userId, materialId]));
+  let total = 0;
+  for (const r of rows) {
+    if (["receipt", "return", "adjustment"].includes(r.type)) total += Number(r.qty);
+    else total -= Number(r.qty);
+  }
+  return total;
+}
+async function reservedStock(db: D1Database, userId: string, materialId: string, batchId?: string | null, excludeProject?: string | null): Promise<number> {
+  const row = await one(db,
+    `SELECT COALESCE(SUM(qty),0) AS s FROM stock_reservations WHERE user_id=? AND material_id=? AND status='active'
+     ${batchId ? "AND batch_id=?" : ""} ${excludeProject ? "AND project_id<>?" : ""}`,
+    ...(batchId ? [userId, materialId, batchId] : [userId, materialId]),
+    ...(excludeProject ? [excludeProject] : []));
+  return Number(row?.s || 0);
+}
+const freeStock = async (db: D1Database, u: string, m: string, b?: string | null) =>
+  (await actualStock(db, u, m, b)) - (await reservedStock(db, u, m, b));
+async function getMaterial(db: D1Database, userId: string, id: string) {
+  return own(db, "materials", userId, id, "Материал");
+}
+function checkUnit(material: any, unit: string) {
+  if (unit !== material.base_unit) {
+    throw err("material_unit_mismatch", `Единица «${unit}» не совпадает с базовой «${material.base_unit}»`);
+  }
+}
+async function addMovement(db: D1Database, m: Record<string, any>) {
+  if (m.idempotency_key) {
+    const ex = await one(db, "SELECT id FROM stock_movements WHERE user_id=? AND idempotency_key=?", m.user_id, m.idempotency_key);
+    if (ex) throw err("duplicate_operation", "Операция уже выполнена", 409);
+  }
+  return insert(db, "stock_movements", { id: uuid(), comment: "", currency: "KZT", created_at: nowISO(), ...m });
+}
+async function receiveBatch(db: D1Database, userId: string, material: any, body: any) {
+  checkUnit(material, body.unit);
+  if (!(Number(body.qty) > 0)) throw err("invalid_quantity", "Количество должно быть положительным");
+  if (body.idempotency_key) {
+    const ex = await one(db, "SELECT * FROM material_batches WHERE user_id=? AND idempotency_key=?", userId, body.idempotency_key);
+    if (ex) return ex;
+  }
+  const batch = await insert(db, "material_batches", {
+    id: uuid(), user_id: userId, material_id: material.id, qty_received: Number(body.qty),
+    unit: body.unit, unit_cost: body.unit_cost ?? null, currency: body.currency || "KZT",
+    supplier: body.supplier || material.supplier || "", purchased_at: body.purchased_at || nowISO(),
+    comment: body.comment || "", idempotency_key: body.idempotency_key || null, created_at: nowISO(),
+  });
+  await addMovement(db, {
+    user_id: userId, material_id: material.id, batch_id: batch.id, type: "receipt",
+    qty: Number(body.qty), unit: body.unit, unit_cost_snapshot: body.unit_cost ?? null,
+    currency: body.currency || "KZT", comment: body.comment || "Поступление",
+    idempotency_key: body.idempotency_key ? `receipt:${body.idempotency_key}` : null,
+  });
+  for (const cut of body.cuts || []) {
+    const lengthMm = Number(cut.length_mm || 0);
+    if (lengthMm <= 0) throw err("invalid_fabric_cut", "Укажите длину отреза в миллиметрах");
+    await insert(db, "fabric_cuts", {
+      id: uuid(), user_id: userId, material_id: material.id, batch_id: batch.id,
+      length_mm: lengthMm, width_mm: Number(cut.width_mm || material.width_mm || 0),
+      remaining_length_mm: lengthMm, is_irregular: !!cut.is_irregular,
+      description: cut.description || "", status: "active", created_at: nowISO(),
+    });
+  }
+  return one(db, "SELECT * FROM material_batches WHERE id = ?", batch.id);
+}
+async function pickBatch(db: D1Database, userId: string, materialId: string, qty: number, batchId?: string | null) {
+  if (batchId) return own(db, "material_batches", userId, batchId, "Партия");
+  const batches = await all(db, "SELECT * FROM material_batches WHERE user_id=? AND material_id=? ORDER BY purchased_at, created_at", userId, materialId);
+  for (const b of batches) {
+    if ((await freeStock(db, userId, materialId, b.id)) >= qty) return b;
+  }
+  return batches[0] || null;
+}
+async function createReservation(db: D1Database, userId: string, body: any) {
+  const material = await getMaterial(db, userId, body.material_id);
+  checkUnit(material, body.unit);
+  const qty = Number(body.qty);
+  if (!(qty > 0)) throw err("invalid_quantity", "Количество резерва должно быть положительным");
+  if (body.batch_id) await own(db, "material_batches", userId, body.batch_id, "Партия");
+  const free = await freeStock(db, userId, material.id, body.batch_id || null);
+  if (qty > free) throw err("insufficient_free_stock", `Свободного остатка недостаточно: доступно ${free} ${body.unit}`);
+  if (body.cut_id) {
+    const cut = await own(db, "fabric_cuts", userId, body.cut_id, "Отрез");
+    if (body.unit === "m" && Math.round(qty * 1000) > cut.remaining_length_mm) {
+      throw err("invalid_fabric_cut", "Отрез короче необходимого количества");
+    }
+  }
+  const res = await insert(db, "stock_reservations", {
+    id: uuid(), user_id: userId, material_id: material.id, batch_id: body.batch_id || null,
+    cut_id: body.cut_id || null, project_id: body.project_id,
+    project_material_id: body.project_material_id || null, qty, unit: body.unit,
+    status: "active", created_at: nowISO(), updated_at: nowISO(),
+  });
+  await addMovement(db, {
+    user_id: userId, material_id: material.id, batch_id: body.batch_id || null,
+    cut_id: body.cut_id || null, project_id: body.project_id, type: "reserve",
+    qty, unit: body.unit, comment: "Резервирование",
+  });
+  return one(db, "SELECT * FROM stock_reservations WHERE id = ?", res.id);
+}
+async function releaseReservation(db: D1Database, res: any) {
+  if (res.status !== "active") return;
+  await updateById(db, "stock_reservations", res.id, { status: "released", updated_at: nowISO() });
+  await addMovement(db, {
+    user_id: res.user_id, material_id: res.material_id, batch_id: res.batch_id,
+    cut_id: res.cut_id, project_id: res.project_id, type: "release_reserve",
+    qty: Number(res.qty), unit: res.unit, comment: "Освобождение резерва",
+  });
+}
+async function consumeMaterial(db: D1Database, userId: string, project: any, body: any) {
+  const material = await getMaterial(db, userId, body.material_id);
+  const unit = body.unit || material.base_unit;
+  checkUnit(material, unit);
+  const qty = Number(body.actual_qty);
+  if (!(qty > 0)) throw err("invalid_quantity", "Количество расхода должно быть положительным");
+  if (body.idempotency_key) {
+    const ex = await one(db, "SELECT * FROM material_consumptions WHERE user_id=? AND idempotency_key=?", userId, body.idempotency_key);
+    if (ex) return ex;
+  }
+  const batch = await pickBatch(db, userId, material.id, qty, body.batch_id || null);
+  const actual = await actualStock(db, userId, material.id, batch?.id || null);
+  if (qty > actual) throw err("insufficient_stock", `Фактического остатка недостаточно: доступно ${actual} ${unit}`);
+  const reservedOther = await reservedStock(db, userId, material.id, batch?.id || null, project.id);
+  if (qty > actual - reservedOther) throw err("insufficient_free_stock", "Часть материала зарезервирована под другое изделие");
+  if (body.cut_id) {
+    const cut = await own(db, "fabric_cuts", userId, body.cut_id, "Отрез");
+    if (unit === "m") {
+      const needMm = Math.round(qty * 1000);
+      if (needMm > cut.remaining_length_mm) throw err("invalid_fabric_cut", "Расход превышает длину выбранного отреза");
+      const remaining = cut.remaining_length_mm - needMm;
+      await updateById(db, "fabric_cuts", cut.id, {
+        remaining_length_mm: Math.max(0, remaining),
+        status: remaining <= 0 ? "consumed" : "active", version: Number(cut.version || 1) + 1,
+      });
+    }
+  }
+  const cons = await insert(db, "material_consumptions", {
+    id: uuid(), user_id: userId, project_id: project.id,
+    project_material_id: body.project_material_id || null, material_id: material.id,
+    batch_id: batch?.id || null, cut_id: body.cut_id || null, actual_qty: qty,
+    waste_qty: Number(body.waste_qty || 0), unit,
+    unit_cost_snapshot: batch?.unit_cost ?? null, currency: batch?.currency || "KZT",
+    idempotency_key: body.idempotency_key || null, created_at: nowISO(),
+  });
+  await addMovement(db, {
+    user_id: userId, material_id: material.id, batch_id: batch?.id || null,
+    cut_id: body.cut_id || null, project_id: project.id, type: "consumption", qty, unit,
+    unit_cost_snapshot: batch?.unit_cost ?? null, currency: batch?.currency || "KZT",
+    comment: "Фактический расход",
+    idempotency_key: body.idempotency_key ? `cons:${body.idempotency_key}` : null,
+  }).catch(async (e) => {
+    if (body.idempotency_key && e instanceof ApiError && e.code === "duplicate_operation") return;
+    throw e;
+  });
+  // уменьшаем собственный резерв
+  let remaining = qty;
+  const reservations = await all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND project_id=? AND status='active'", userId, project.id);
+  for (const res of reservations) {
+    if (remaining <= 0) break;
+    if (res.material_id !== material.id) continue;
+    if (batch && res.batch_id && res.batch_id !== batch.id) continue;
+    const take = Math.min(remaining, Number(res.qty));
+    const left = Number(res.qty) - take;
+    remaining -= take;
+    await updateById(db, "stock_reservations", res.id, {
+      qty: left, status: left <= 0 ? "fulfilled" : "active", updated_at: nowISO(),
+    });
+  }
+  return one(db, "SELECT * FROM material_consumptions WHERE id = ?", cons.id);
+}
+
+/* ---------------- таймер и себестоимость ---------------- */
+function elapsedSeconds(s: any, nowMs = Date.now()): number {
+  if (s.status === "completed") return Number(s.duration_seconds || s.accumulated_seconds || 0);
+  let total = Number(s.accumulated_seconds || 0);
+  if (s.status === "running" && s.started_at) {
+    total += Math.max(0, Math.floor((nowMs - Date.parse(s.started_at)) / 1000));
+  }
+  return total;
+}
+async function activeSession(db: D1Database, userId: string) {
+  return one(db, "SELECT * FROM work_sessions WHERE user_id=? AND status IN ('running','paused')", userId);
+}
+async function projectCost(db: D1Database, userId: string, project: any): Promise<any> {
+  const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  let unknown = false;
+  let plannedMaterials = 0;
+  const plannedLines: any[] = [];
+  for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=?", project.id)) {
+    let unitCost = pm.planned_unit_cost;
+    if (unitCost === null && pm.batch_id) {
+      const b = await one(db, "SELECT * FROM material_batches WHERE id=?", pm.batch_id);
+      unitCost = b?.unit_cost ?? null;
+    }
+    const qty = Number(pm.planned_qty || 0);
+    const total = unitCost === null ? null : round2(qty * Number(unitCost));
+    if (total === null) unknown = true; else plannedMaterials += total;
+    const matName = pm.temp_name || (pm.material_id ? (await one(db, "SELECT name FROM materials WHERE id=?", pm.material_id))?.name : "") || "Материал";
+    plannedLines.push({ name: matName, qty, unit: pm.unit, unit_cost: unitCost, total, project_material_id: pm.id });
+  }
+  let actualMaterials = 0;
+  const actualLines: any[] = [];
+  for (const cons of await all(db, "SELECT * FROM material_consumptions WHERE project_id=?", project.id)) {
+    const qty = Number(cons.actual_qty || 0);
+    const total = cons.unit_cost_snapshot === null ? null : round2(qty * Number(cons.unit_cost_snapshot));
+    if (total === null) unknown = true; else actualMaterials += total;
+    const name = cons.material_id ? (await one(db, "SELECT name FROM materials WHERE id=?", cons.material_id))?.name || "Материал" : "Материал";
+    actualLines.push({ name, qty, unit: cons.unit, unit_cost: cons.unit_cost_snapshot, total, waste_qty: Number(cons.waste_qty || 0) });
+  }
+  let actualSeconds = 0;
+  let labor = 0;
+  for (const s of await all(db, "SELECT * FROM work_sessions WHERE project_id=?", project.id)) {
+    const secs = elapsedSeconds(s);
+    actualSeconds += secs;
+    if (s.hourly_rate === null) { if (secs > 0) unknown = true; }
+    else labor += (secs / 3600) * Number(s.hourly_rate);
+  }
+  let plannedLabor: number | null = null;
+  if (project.planned_duration_seconds && project.hourly_rate !== null && project.hourly_rate !== undefined) {
+    plannedLabor = round2((Number(project.planned_duration_seconds) / 3600) * Number(project.hourly_rate));
+  } else if (project.planned_duration_seconds) unknown = true;
+  const expenses = (await all(db, "SELECT * FROM project_expenses WHERE project_id=?", project.id))
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const patternShare = (await all(db, "SELECT * FROM project_patterns WHERE project_id=?", project.id))
+    .reduce((sum, p) => sum + Number(p.cost_share || 0), 0);
+  const actualTotal = round2(actualMaterials + labor + expenses + patternShare);
+  const plannedTotal = round2(plannedMaterials + (plannedLabor || 0) + patternShare);
+  return {
+    currency: settings?.currency || "KZT",
+    has_unknown_costs: unknown,
+    planned_materials: round2(plannedMaterials), planned_material_lines: plannedLines,
+    planned_labor: plannedLabor, planned_duration_seconds: project.planned_duration_seconds ?? null,
+    planned_total: plannedTotal,
+    actual_materials: round2(actualMaterials), actual_material_lines: actualLines,
+    actual_duration_seconds: actualSeconds, labor_cost: round2(labor),
+    expenses_total: round2(expenses), pattern_cost_share: round2(patternShare),
+    actual_total: actualTotal, delta_total: round2(actualTotal - plannedTotal),
+  };
+}
+const TRANSITIONS: Record<string, string[]> = {
+  idea: ["planned", "waiting_materials", "in_progress", "cancelled", "archived"],
+  planned: ["waiting_materials", "in_progress", "cancelled", "archived", "idea"],
+  waiting_materials: ["planned", "in_progress", "cancelled", "archived"],
+  in_progress: ["paused", "completed", "cancelled", "archived"],
+  paused: ["in_progress", "completed", "cancelled", "archived"],
+  completed: ["archived", "in_progress"],
+  archived: ["idea"],
+  cancelled: ["idea", "archived"],
+};
+async function completeProject(db: D1Database, userId: string, project: any, consumptions: any[]) {
+  const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", project.id);
+  if (project.status === "completed" && snap) return project;
+  const sess = await activeSession(db, userId);
+  if (sess && sess.project_id === project.id) {
+    throw err("project_has_active_timer", "Завершите или приостановите активную рабочую сессию перед завершением изделия", 409);
+  }
+  for (const item of consumptions) {
+    await consumeMaterial(db, userId, project, item);
+  }
+  for (const res of await all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND project_id=? AND status='active'", userId, project.id)) {
+    await releaseReservation(db, res);
+  }
+  await updateById(db, "projects", project.id, {
+    status: "completed", completed_at: nowISO(), archived: 0, version: Number(project.version || 1) + 1, updated_at: nowISO(),
+  });
+  const fresh = await one(db, "SELECT * FROM projects WHERE id=?", project.id);
+  const cost = await projectCost(db, userId, fresh);
+  await insert(db, "project_cost_snapshots", {
+    id: uuid(), user_id: userId, project_id: project.id, version_no: 1,
+    currency: cost.currency, breakdown: cost, total_cost: cost.actual_total,
+    has_unknown_costs: cost.has_unknown_costs, created_at: nowISO(),
+  });
+  return fresh;
+}
+
+/* ---------------- сериализаторы ---------------- */
+async function materialExtra(db: D1Database, m: any) {
+  const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=?", m.id);
+  const unitCost = batches.find((b) => b.unit_cost !== null)?.unit_cost ?? null;
+  const lastUsed = await one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=? AND type='consumption'", m.id);
+  const cuts = await all(db, "SELECT * FROM fabric_cuts WHERE material_id=? AND status='active'", m.id);
+  let dims: any = {};
+  if (m.primary_media_id) {
+    const media = await one(db, "SELECT width, height FROM media_assets WHERE id=?", m.primary_media_id);
+    if (media) dims = { primary_media_width: media.width, primary_media_height: media.height };
+  }
+  return {
+    actual_qty: await actualStock(db, m.user_id, m.id),
+    reserved_qty: await reservedStock(db, m.user_id, m.id),
+    free_qty: await freeStock(db, m.user_id, m.id),
+    unit_cost: unitCost, ...dims,
+    primary_media_url: mediaUrl(m.primary_media_id),
+    cuts, last_used_at: lastUsed?.d || null, batches_count: batches.length,
+  };
+}
+async function projectExtra(db: D1Database, p: any) {
+  const sessions = await all(db, "SELECT * FROM work_sessions WHERE project_id=?", p.id);
+  const spent = sessions.reduce((sum, s) => sum + elapsedSeconds(s), 0);
+  const countRow = await one(db, "SELECT COUNT(*) AS c FROM project_materials WHERE project_id=?", p.id);
+  return {
+    primary_media_url: mediaUrl(p.primary_media_id),
+    total_work_seconds: spent, materials_count: Number(countRow?.c || 0),
+  };
+}
+async function sessionSer(c: any, s: any, userId: string) {
+  const project = await one(c.env.DB, "SELECT * FROM projects WHERE id=?", s.project_id);
+  const settings = await one(c.env.DB, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  const secs = elapsedSeconds(s);
+  return {
+    ...s, elapsed_seconds: secs,
+    labor_cost: s.hourly_rate === null ? null : round2((secs / 3600) * Number(s.hourly_rate)),
+    is_long_running: s.status === "running" && secs > Number(settings?.long_session_warn_hours || 8) * 3600,
+    project_name: project?.name || "",
+    project_media_url: mediaUrl(project?.primary_media_id),
+  };
+}
+async function collectionExtra(db: D1Database, col: any) {
+  const items = await all(db, "SELECT * FROM collection_items WHERE collection_id=? ORDER BY sort_order", col.id);
+  const thumbs: string[] = [];
+  for (const it of items.slice(0, 6)) {
+    let mid = it.media_id;
+    if (!mid && it.ref_id) {
+      const table = it.kind === "material" ? "materials" : it.kind === "project" ? "projects" : it.kind === "pattern" ? "patterns" : null;
+      if (table) mid = (await one(db, `SELECT primary_media_id FROM ${table} WHERE id=?`, it.ref_id))?.primary_media_id;
+    }
+    if (mid) thumbs.push(mediaUrl(mid)!);
+  }
+  return { items_count: items.length, thumb_urls: thumbs, cover_url: mediaUrl(col.cover_media_id) || thumbs[0] || null };
+}
+function descendantIds(cats: any[], root: string): Set<string> {
+  const ids = new Set([root]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const cat of cats) if (cat.parent_id && ids.has(cat.parent_id) && !ids.has(cat.id)) { ids.add(cat.id); changed = true; }
+  }
+  return ids;
+}
+
+/* ---------------- auth ---------------- */
+app.get("/api/v1/health", (c) => c.json({ status: "ok" }));
+app.get("/api/v1/auth/state", async (c) => {
+  const row = await one(c.env.DB, "SELECT COUNT(*) AS c FROM users");
+  return c.json({ needs_setup: Number(row?.c || 0) === 0 });
+});
+async function registerOrLogin(c: any, isBootstrap: boolean) {
+  const body = await c.req.json();
+  const username = String(body.username || "").trim();
+  const password = String(body.password || "");
+  if (!username || !password) throw err("validation_error", "Укажите логин и пароль", 422);
+  const db = c.env.DB as D1Database;
+  if (isBootstrap) {
+    const count = await one(db, "SELECT COUNT(*) AS c FROM users");
+    if (Number(count?.c || 0) > 0) throw err("bootstrap_disabled", "Владелец уже создан", 409);
+    if (password.length < 8) throw err("weak_password", "Пароль должен содержать не менее 8 символов");
+    const user = await insert(db, "users", { id: uuid(), username, password_hash: await hashPassword(password), display_name: "", created_at: nowISO() });
+    const fresh = await one(db, "SELECT * FROM users WHERE id=?", user.id);
+    await seedDefaults(db, fresh.id);
+    await issueSession(c, db, fresh.id);
+    return c.json({ username, needs_setup: false });
+  }
+  const key = `${c.req.raw.headers.get("cf-connecting-ip") || "local"}:${username}`;
+  const recent = (loginAttempts.get(key) || []).filter((t) => Date.now() - t < 5 * 60_000);
+  if (recent.length >= 10) throw err("too_many_attempts", "Слишком много попыток входа. Попробуйте позже", 429);
+  const user = await one(db, "SELECT * FROM users WHERE username=?", username);
+  if (!user || !(await verifyPassword(user.password_hash, password))) {
+    recent.push(Date.now());
+    loginAttempts.set(key, recent);
+    throw err("invalid_credentials", "Неверный логин или пароль", 401);
+  }
+  loginAttempts.delete(key);
+  await issueSession(c, db, user.id);
+  return c.json({ username });
+}
+app.post("/api/v1/auth/bootstrap", (c) => registerOrLogin(c, true));
+app.post("/api/v1/auth/login", (c) => registerOrLogin(c, false));
+app.post("/api/v1/auth/logout", async (c) => {
+  const db = c.env.DB as D1Database;
+  const token = getCookie(c, "swatch_session");
+  if (token) await run(db, "DELETE FROM user_sessions WHERE token_hash=?", await sha256hex(token));
+  deleteCookie(c, "swatch_session", { path: "/" });
+  deleteCookie(c, "swatch_csrf", { path: "/" });
+  return c.json({ ok: true });
+});
+app.get("/api/v1/auth/me", async (c) => {
+  const userId = uid(c);
+  const user = await one(c.env.DB, "SELECT * FROM users WHERE id=?", userId);
+  const settings = await one(c.env.DB, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  return c.json({ id: user.id, username: user.username, display_name: user.display_name, settings: settings || {} });
+});
+app.get("/api/v1/settings", async (c) => c.json(await one(c.env.DB, "SELECT * FROM user_settings WHERE user_id=?", uid(c))));
+app.patch("/api/v1/settings", async (c) => {
+  const db = c.env.DB as D1Database;
+  const userId = uid(c);
+  const body = await c.req.json();
+  const settingsPatch: any = {};
+  for (const k of ["currency", "timezone", "hourly_rate", "theme", "length_unit", "width_unit", "project_types", "long_session_warn_hours"]) {
+    if (body[k] !== undefined) settingsPatch[k] = body[k];
+  }
+  if (body.display_name !== undefined) await updateById(db, "users", userId, { display_name: body.display_name });
+  if (Object.keys(settingsPatch).length) {
+    const current = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
+    await updateById(db, "user_settings", current.id, { ...settingsPatch, version: Number(current.version || 1) + 1 });
+  }
+  return c.json(await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId));
+});
+
+/* ---------------- словари ---------------- */
+app.get("/api/v1/categories", async (c) => {
+  const include = c.req.query("include_archived") === "true";
+  return c.json(await all(c.env.DB,
+    `SELECT * FROM categories WHERE user_id=? ${include ? "" : "AND archived=0"} ORDER BY sort_order, name`, uid(c)));
+});
+app.post("/api/v1/categories", async (c) => {
+  const b = await c.req.json();
+  const row = await insert(c.env.DB, "categories", { id: uuid(), user_id: uid(c), name: String(b.name || "").trim(), parent_id: b.parent_id || null, sort_order: b.sort_order || 0, created_at: nowISO() });
+  return c.json(await one(c.env.DB, "SELECT * FROM categories WHERE id=?", row.id));
+});
+app.patch("/api/v1/categories/:id", async (c) => {
+  const row = await own(c.env.DB, "categories", uid(c), c.req.param("id"), "Категория");
+  const b = await c.req.json();
+  await updateById(c.env.DB, "categories", row.id, { name: String(b.name || row.name).trim(), parent_id: b.parent_id !== undefined ? b.parent_id : row.parent_id, sort_order: b.sort_order ?? row.sort_order, version: Number(row.version || 1) + 1 });
+  return c.json(await one(c.env.DB, "SELECT * FROM categories WHERE id=?", row.id));
+});
+app.delete("/api/v1/categories/:id", async (c) => {
+  const row = await own(c.env.DB, "categories", uid(c), c.req.param("id"), "Категория");
+  await updateById(c.env.DB, "categories", row.id, { archived: true, version: Number(row.version || 1) + 1 });
+  return c.json(await one(c.env.DB, "SELECT * FROM categories WHERE id=?", row.id));
+});
+app.get("/api/v1/storage-locations", async (c) =>
+  c.json(await all(c.env.DB, "SELECT * FROM storage_locations WHERE user_id=? AND archived=0", uid(c))));
+app.post("/api/v1/storage-locations", async (c) => {
+  const b = await c.req.json();
+  const row = await insert(c.env.DB, "storage_locations", { id: uuid(), user_id: uid(c), name: String(b.name || "").trim() });
+  return c.json(await one(c.env.DB, "SELECT * FROM storage_locations WHERE id=?", row.id));
+});
+app.get("/api/v1/tags", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const known = new Set<string>((await all(db, "SELECT name FROM tags WHERE user_id=?", userId)).map((t: any) => t.name));
+  for (const table of ["materials", "projects", "collections"]) {
+    for (const row of await all(db, `SELECT tags FROM ${table} WHERE user_id=?`, userId)) {
+      for (const t of row.tags || []) known.add(t);
+    }
+  }
+  return c.json([...known].sort());
+});
+app.get("/api/v1/work-stages", async (c) =>
+  c.json(await all(c.env.DB, "SELECT * FROM work_stages WHERE user_id=? AND archived=0 ORDER BY sort_order", uid(c))));
+app.post("/api/v1/work-stages", async (c) => {
+  const b = await c.req.json();
+  const row = await insert(c.env.DB, "work_stages", { id: uuid(), user_id: uid(c), name: String(b.name || "").trim(), sort_order: b.sort_order || 0 });
+  return c.json(await one(c.env.DB, "SELECT * FROM work_stages WHERE id=?", row.id));
+});
+app.delete("/api/v1/work-stages/:id", async (c) => {
+  const row = await own(c.env.DB, "work_stages", uid(c), c.req.param("id"), "Этап");
+  await updateById(c.env.DB, "work_stages", row.id, { archived: true });
+  return c.json({ ok: true });
+});
+
+/* ---------------- материалы ---------------- */
+app.get("/api/v1/materials", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const q = (c.req.query("q") || "").toLowerCase();
+  const archived = c.req.query("archived") === "true";
+  let rows = await all(db, "SELECT * FROM materials WHERE user_id=? AND archived=?", userId, archived ? 1 : 0);
+  if (c.req.query("category_id")) {
+    const cats = await all(db, "SELECT * FROM categories WHERE user_id=?", userId);
+    const ids = descendantIds(cats, c.req.query("category_id")!);
+    rows = rows.filter((m) => m.category_id && ids.has(m.category_id));
+  }
+  if (c.req.query("min_width_mm")) rows = rows.filter((m) => Number(m.width_mm || 0) >= Number(c.req.query("min_width_mm")));
+  const out: any[] = [];
+  for (const m of rows) {
+    const extra = await materialExtra(db, m);
+    const hay = [m.name, m.composition, m.fabric_type, m.manufacturer, ...(m.colors || []), ...(m.tags || [])].join(" ").toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    if (c.req.query("tag") && !(m.tags || []).includes(c.req.query("tag"))) continue;
+    if (c.req.query("has_stock") === "true" && extra.actual_qty <= 0) continue;
+    if (c.req.query("has_stock") === "false" && extra.actual_qty > 0) continue;
+    if (c.req.query("min_cut_length_mm") && !extra.cuts.some((cut: any) => cut.remaining_length_mm >= Number(c.req.query("min_cut_length_mm")))) continue;
+    if (c.req.query("min_price") && (extra.unit_cost === null || extra.unit_cost < Number(c.req.query("min_price")))) continue;
+    if (c.req.query("max_price") && (extra.unit_cost === null || extra.unit_cost > Number(c.req.query("max_price")))) continue;
+    out.push({ ...m, ...extra });
+  }
+  const sort = c.req.query("sort") || "created_desc";
+  const keys: Record<string, (x: any) => any> = {
+    created_desc: (x) => x.created_at, name: (x) => x.name.toLowerCase(),
+    price: (x) => x.unit_cost ?? -1, qty: (x) => x.actual_qty, last_used: (x) => x.last_used_at || "",
+  };
+  out.sort((a, b) => {
+    const ka = keys[sort] ? keys[sort](a) : keys.created_desc(a);
+    const kb = keys[sort] ? keys[sort](b) : keys.created_desc(b);
+    const cmp = typeof ka === "string" ? ka.localeCompare(String(kb)) : Number(ka) - Number(kb);
+    return sort === "name" ? cmp : -cmp;
+  });
+  return paged(c, out, out.length);
+});
+app.post("/api/v1/materials/quick", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  let unitCost = b.unit_cost ?? null;
+  if (unitCost === null && b.total_cost !== undefined && b.total_cost !== null && Number(b.qty) > 0) {
+    unitCost = Number(b.total_cost) / Number(b.qty);
+  }
+  const material = await insert(db, "materials", {
+    id: uuid(), user_id: userId, name: String(b.name || "").trim(),
+    category_id: b.category_id || null, material_type: b.material_type || "fabric",
+    base_unit: b.unit || "m", width_mm: b.width_mm || null, primary_media_id: b.media_id || null,
+    created_at: nowISO(), updated_at: nowISO(),
+  });
+  const fresh = await one(db, "SELECT * FROM materials WHERE id=?", material.id);
+  if (Number(b.qty) > 0) {
+    let cuts = b.cuts || [];
+    if (b.material_type === "fabric" && !cuts.length && b.width_mm) {
+      cuts = [{ length_mm: Math.round(Number(b.qty) * 1000), width_mm: b.width_mm }];
+    }
+    await receiveBatch(db, userId, fresh, { qty: b.qty, unit: b.unit || "m", unit_cost: unitCost, cuts });
+  }
+  const saved = await one(db, "SELECT * FROM materials WHERE id=?", fresh.id);
+  return c.json({ ...saved, ...(await materialExtra(db, saved)) });
+});
+app.post("/api/v1/materials", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const fields = ["name", "category_id", "material_type", "base_unit", "units_per_package", "description", "colors", "tags", "manufacturer", "sku", "storage_location_id", "supplier", "product_url", "notes", "fabric_type", "composition", "width_mm", "density_gm2", "stretch", "stretch_direction", "shrinkage_percent", "repeat_mm", "transparency", "season", "care", "decatized", "cutting_notes", "primary_media_id"];
+  const obj: any = { id: uuid(), user_id: userId, created_at: nowISO(), updated_at: nowISO() };
+  for (const f of fields) if (b[f] !== undefined) obj[f] = b[f];
+  const row = await insert(db, "materials", obj);
+  const saved = await one(db, "SELECT * FROM materials WHERE id=?", row.id);
+  for (const t of saved.tags || []) {
+    const ex = await one(db, "SELECT id FROM tags WHERE user_id=? AND name=?", userId, t);
+    if (!ex) await insert(db, "tags", { id: uuid(), user_id: userId, name: t });
+  }
+  return c.json({ ...saved, ...(await materialExtra(db, saved)) });
+});
+app.get("/api/v1/materials/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const m = await getMaterial(db, userId, c.req.param("id"));
+  const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id);
+  const cuts = await all(db, "SELECT * FROM fabric_cuts WHERE material_id=?", m.id);
+  const media = await all(db, "SELECT * FROM media_assets WHERE user_id=? AND owner_type='material' AND owner_id=? ORDER BY sort_order", userId, m.id);
+  const usage = await all(db, "SELECT * FROM stock_movements WHERE material_id=? AND type='consumption' ORDER BY created_at DESC LIMIT 50", m.id);
+  return c.json({
+    ...m, ...(await materialExtra(db, m)), batches, all_cuts: cuts,
+    media: media.map((x: any) => ({ ...x, url: mediaUrl(x.id) })), usage,
+  });
+});
+app.patch("/api/v1/materials/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const m = await getMaterial(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const patch: any = { updated_at: nowISO(), version: Number(m.version || 1) + 1 };
+  for (const [k, v] of Object.entries(b)) if (v !== undefined) patch[k] = v;
+  await updateById(db, "materials", m.id, patch);
+  const saved = await one(db, "SELECT * FROM materials WHERE id=?", m.id);
+  return c.json({ ...saved, ...(await materialExtra(db, saved)) });
+});
+app.post("/api/v1/materials/:id/batches", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const m = await getMaterial(db, userId, c.req.param("id"));
+  const batch = await receiveBatch(db, userId, m, await c.req.json());
+  return c.json(batch);
+});
+app.get("/api/v1/materials/:id/batches", async (c) => {
+  const m = await getMaterial(c.env.DB, uid(c), c.req.param("id"));
+  return c.json(await all(c.env.DB, "SELECT * FROM material_batches WHERE material_id=?", m.id));
+});
+app.post("/api/v1/materials/:id/cuts", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const m = await getMaterial(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const row = await insert(db, "fabric_cuts", {
+    id: uuid(), user_id: userId, material_id: m.id, batch_id: b.batch_id || null,
+    length_mm: Number(b.length_mm), width_mm: Number(b.width_mm),
+    remaining_length_mm: Number(b.length_mm), is_irregular: !!b.is_irregular,
+    description: b.description || "", status: "active", created_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM fabric_cuts WHERE id=?", row.id));
+});
+app.post("/api/v1/fabric-cuts/:id/split", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const cut = await own(db, "fabric_cuts", userId, c.req.param("id"), "Отрез");
+  const b = await c.req.json();
+  const newLen = Number(b.new_length_mm || 0);
+  if (newLen <= 0 || newLen >= cut.remaining_length_mm) throw err("invalid_fabric_cut", "Некорректная длина новой части отреза");
+  await updateById(db, "fabric_cuts", cut.id, { remaining_length_mm: cut.remaining_length_mm - newLen, version: Number(cut.version || 1) + 1 });
+  const row = await insert(db, "fabric_cuts", {
+    id: uuid(), user_id: userId, material_id: cut.material_id, batch_id: cut.batch_id,
+    length_mm: newLen, width_mm: cut.width_mm, remaining_length_mm: newLen,
+    is_irregular: cut.is_irregular, description: b.description || cut.description, status: "active", created_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM fabric_cuts WHERE id=?", row.id));
+});
+app.post("/api/v1/stock-movements/adjustment", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const material = await getMaterial(db, userId, b.material_id);
+  checkUnit(material, b.unit);
+  const batch = b.batch_id ? await own(db, "material_batches", userId, b.batch_id, "Партия") : null;
+  const newQty = (await actualStock(db, userId, material.id, batch?.id || null)) + Number(b.qty_delta);
+  if (newQty < 0) throw err("insufficient_stock", "Корректировка уводит остаток в минус");
+  const mv = await addMovement(db, {
+    user_id: userId, material_id: material.id, batch_id: batch?.id || null, type: "adjustment",
+    qty: Number(b.qty_delta), unit: b.unit, comment: b.comment || "", idempotency_key: b.idempotency_key || null,
+  });
+  return c.json(await one(db, "SELECT * FROM stock_movements WHERE id=?", mv.id));
+});
+app.get("/api/v1/stock-movements", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM stock_movements WHERE user_id=?";
+  const params: any[] = [userId];
+  if (c.req.query("material_id")) { sql += " AND material_id=?"; params.push(c.req.query("material_id")); }
+  if (c.req.query("project_id")) { sql += " AND project_id=?"; params.push(c.req.query("project_id")); }
+  sql += " ORDER BY created_at DESC";
+  const rows = await all(db, sql, ...params);
+  return paged(c, rows, rows.length);
+});
+app.post("/api/v1/reservations", async (c) => {
+  const res = await createReservation(c.env.DB, uid(c), await c.req.json());
+  return c.json(res);
+});
+app.get("/api/v1/reservations", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM stock_reservations WHERE user_id=?";
+  const params: any[] = [userId];
+  if (c.req.query("project_id")) { sql += " AND project_id=?"; params.push(c.req.query("project_id")); }
+  if (c.req.query("status")) { sql += " AND status=?"; params.push(c.req.query("status")); }
+  return c.json(await all(db, sql, ...params));
+});
+app.delete("/api/v1/reservations/:id", async (c) => {
+  const db = c.env.DB as D1Database;
+  const res = await own(db, "stock_reservations", uid(c), c.req.param("id"), "Резерв");
+  await releaseReservation(db, res);
+  return c.json(await one(db, "SELECT * FROM stock_reservations WHERE id=?", res.id));
+});
+
+/* ---------------- проекты ---------------- */
+async function getProject(db: D1Database, userId: string, id: string) {
+  return own(db, "projects", userId, id, "Изделие");
+}
+async function changeProjectStatus(db: D1Database, userId: string, project: any, newStatus: string) {
+  if (newStatus === project.status) return project;
+  if (!(TRANSITIONS[project.status] || []).includes(newStatus)) {
+    throw err("invalid_project_status", `Переход ${project.status} → ${newStatus} запрещён`, 409);
+  }
+  if (newStatus === "completed") return completeProject(db, userId, project, []);
+  if (newStatus === "cancelled") {
+    for (const res of await all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND project_id=? AND status='active'", userId, project.id)) {
+      await releaseReservation(db, res);
+    }
+  }
+  await updateById(db, "projects", project.id, {
+    status: newStatus, archived: newStatus === "archived" ? 1 : 0,
+    version: Number(project.version || 1) + 1, updated_at: nowISO(),
+  });
+  return one(db, "SELECT * FROM projects WHERE id=?", project.id);
+}
+app.get("/api/v1/projects", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM projects WHERE user_id=?";
+  const params: any[] = [userId];
+  if (c.req.query("status")) { sql += " AND status=?"; params.push(c.req.query("status")); }
+  sql += c.req.query("archived") === "true" ? " AND archived=1" : " AND archived=0";
+  sql += " ORDER BY created_at DESC";
+  let rows = await all(db, sql, ...params);
+  const q = (c.req.query("q") || "").toLowerCase();
+  if (q) rows = rows.filter((p) => p.name.toLowerCase().includes(q));
+  const out = [];
+  for (const p of rows) out.push({ ...p, ...(await projectExtra(db, p)) });
+  return paged(c, out, out.length);
+});
+app.post("/api/v1/projects", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  const row = await insert(db, "projects", {
+    id: uuid(), user_id: userId, name: String(b.name || "").trim(),
+    project_type: b.project_type || "Прочее", size: b.size || "", description: b.description || "",
+    status: b.status || "idea", planned_deadline: b.planned_deadline || null,
+    tags: b.tags || [], notes: b.notes || "",
+    hourly_rate: b.hourly_rate ?? settings?.hourly_rate ?? null,
+    planned_duration_seconds: b.planned_duration_seconds ?? null,
+    primary_media_id: b.primary_media_id || null, created_at: nowISO(), updated_at: nowISO(),
+  });
+  const saved = await one(db, "SELECT * FROM projects WHERE id=?", row.id);
+  return c.json({ ...saved, ...(await projectExtra(db, saved)) });
+});
+app.get("/api/v1/projects/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const materials: any[] = [];
+  for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=?", p.id)) {
+    const extra: any = {};
+    if (pm.material_id) {
+      const material = await one(db, "SELECT * FROM materials WHERE id=?", pm.material_id);
+      if (material) {
+        const me = await materialExtra(db, material);
+        Object.assign(extra, {
+          material_name: material.name, actual_qty: me.actual_qty, free_qty: me.free_qty,
+          reserved_qty: me.reserved_qty, unit_cost: me.unit_cost,
+          primary_media_url: me.primary_media_url,
+        });
+      }
+    }
+    const resRow = await one(db,
+      "SELECT COALESCE(SUM(qty),0) AS s FROM stock_reservations WHERE project_id=? AND project_material_id=? AND status='active'",
+      p.id, pm.id);
+    materials.push({ ...pm, ...extra, reserved_qty: Number(resRow?.s || 0) });
+  }
+  const sessions = await all(db, "SELECT * FROM work_sessions WHERE project_id=? ORDER BY created_at DESC", p.id);
+  const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
+  return c.json({
+    ...p, ...(await projectExtra(db, p)), materials,
+    consumptions: await all(db, "SELECT * FROM material_consumptions WHERE project_id=?", p.id),
+    expenses: await all(db, "SELECT * FROM project_expenses WHERE project_id=?", p.id),
+    sessions: await Promise.all(sessions.map((s: any) => sessionSer(c, s, userId))),
+    journal: await all(db, "SELECT * FROM journal_entries WHERE project_id=? ORDER BY created_at", p.id),
+    pattern_links: await all(db, "SELECT * FROM project_patterns WHERE project_id=?", p.id),
+    cost_snapshot: snap, cost: await projectCost(db, userId, p),
+  });
+});
+app.patch("/api/v1/projects/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  if (b.status && b.status !== p.status) p = await changeProjectStatus(db, userId, p, b.status);
+  const patch: any = { updated_at: nowISO(), version: Number(p.version || 1) + 1 };
+  for (const k of ["name", "project_type", "size", "description", "planned_deadline", "tags", "notes", "hourly_rate", "planned_duration_seconds", "primary_media_id", "archived"]) {
+    if (b[k] !== undefined) patch[k] = b[k];
+  }
+  await updateById(db, "projects", p.id, patch);
+  const saved = await one(db, "SELECT * FROM projects WHERE id=?", p.id);
+  return c.json({ ...saved, ...(await projectExtra(db, saved)) });
+});
+app.post("/api/v1/projects/:id/duplicate", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const row = await insert(db, "projects", {
+    id: uuid(), user_id: userId, name: `${p.name} (копия)`, project_type: p.project_type,
+    size: p.size, description: p.description, status: "idea", tags: p.tags || [], notes: p.notes,
+    hourly_rate: p.hourly_rate, planned_duration_seconds: p.planned_duration_seconds,
+    primary_media_id: p.primary_media_id, created_at: nowISO(), updated_at: nowISO(),
+  });
+  for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=?", p.id)) {
+    await insert(db, "project_materials", {
+      id: uuid(), user_id: userId, project_id: row.id, material_id: pm.material_id,
+      temp_name: pm.temp_name, planned_qty: pm.planned_qty, unit: pm.unit,
+      planned_unit_cost: pm.planned_unit_cost, comment: pm.comment, created_at: nowISO(),
+    });
+  }
+  const saved = await one(db, "SELECT * FROM projects WHERE id=?", row.id);
+  return c.json({ ...saved, ...(await projectExtra(db, saved)) });
+});
+app.post("/api/v1/projects/:id/materials", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const row = await insert(db, "project_materials", {
+    id: uuid(), user_id: userId, project_id: p.id, material_id: b.material_id || null,
+    batch_id: b.batch_id || null, cut_id: b.cut_id || null, temp_name: b.temp_name || "",
+    planned_qty: Number(b.planned_qty || 0), unit: b.unit || "m",
+    planned_unit_cost: b.planned_unit_cost ?? null, comment: b.comment || "", created_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM project_materials WHERE id=?", row.id));
+});
+app.patch("/api/v1/projects/:id/materials/:pmId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const pm = await own(db, "project_materials", userId, c.req.param("pmId"), "Материал изделия");
+  if (pm.project_id !== p.id) throw err("not_found", "Материал изделия не найден", 404);
+  const b = await c.req.json();
+  const patch: any = {};
+  for (const k of ["material_id", "batch_id", "cut_id", "temp_name", "planned_qty", "unit", "planned_unit_cost", "comment"]) {
+    if (b[k] !== undefined) patch[k] = b[k];
+  }
+  await updateById(db, "project_materials", pm.id, patch);
+  return c.json(await one(db, "SELECT * FROM project_materials WHERE id=?", pm.id));
+});
+app.delete("/api/v1/projects/:id/materials/:pmId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const pm = await own(db, "project_materials", userId, c.req.param("pmId"), "Материал изделия");
+  if (pm.project_id !== p.id) throw err("not_found", "Материал изделия не найден", 404);
+  for (const res of await all(db, "SELECT * FROM stock_reservations WHERE project_material_id=? AND status='active'", pm.id)) {
+    await releaseReservation(db, res);
+  }
+  await run(db, "DELETE FROM project_materials WHERE id=?", pm.id);
+  return c.json({ ok: true });
+});
+app.post("/api/v1/projects/:id/reservations", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  return c.json(await createReservation(db, userId, { ...b, project_id: p.id }));
+});
+app.post("/api/v1/projects/:id/consumptions", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  return c.json(await consumeMaterial(db, userId, p, await c.req.json()));
+});
+app.get("/api/v1/projects/:id/consumptions", async (c) => {
+  const p = await getProject(c.env.DB, uid(c), c.req.param("id"));
+  return c.json(await all(c.env.DB, "SELECT * FROM material_consumptions WHERE project_id=?", p.id));
+});
+app.post("/api/v1/projects/:id/expenses", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const row = await insert(db, "project_expenses", {
+    id: uuid(), user_id: userId, project_id: p.id, name: String(b.name || "").trim(),
+    amount: Number(b.amount), currency: b.currency || "KZT", comment: b.comment || "", occurred_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM project_expenses WHERE id=?", row.id));
+});
+app.delete("/api/v1/projects/:id/expenses/:expId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const e = await own(db, "project_expenses", userId, c.req.param("expId"), "Расход");
+  if (e.project_id !== p.id) throw err("not_found", "Расход не найден", 404);
+  await run(db, "DELETE FROM project_expenses WHERE id=?", e.id);
+  return c.json({ ok: true });
+});
+app.get("/api/v1/projects/:id/cost", async (c) => {
+  const p = await getProject(c.env.DB, uid(c), c.req.param("id"));
+  return c.json(await projectCost(c.env.DB, uid(c), p));
+});
+app.post("/api/v1/projects/:id/complete", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json().catch(() => ({ consumptions: [] }));
+  await completeProject(db, userId, p, b.consumptions || []);
+  const fresh = await one(db, "SELECT * FROM projects WHERE id=?", p.id);
+  const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
+  return c.json({ project: { ...fresh, ...(await projectExtra(db, fresh)) }, cost_snapshot: snap });
+});
+app.post("/api/v1/projects/:id/journal", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const row = await insert(db, "journal_entries", {
+    id: uuid(), user_id: userId, project_id: p.id, text: b.text || "", kind: b.kind || "note",
+    media_ids: (b.media_ids || []).filter(Boolean), stage_id: b.stage_id || null, created_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM journal_entries WHERE id=?", row.id));
+});
+app.get("/api/v1/projects/:id/journal", async (c) => {
+  const p = await getProject(c.env.DB, uid(c), c.req.param("id"));
+  return c.json(await all(c.env.DB, "SELECT * FROM journal_entries WHERE project_id=? ORDER BY created_at", p.id));
+});
+app.post("/api/v1/projects/:id/patterns", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const b = await c.req.json();
+  const pattern = await own(db, "patterns", userId, b.pattern_id, "Выкройка");
+  const row = await insert(db, "project_patterns", {
+    id: uuid(), user_id: userId, project_id: p.id, pattern_id: pattern.id,
+    cost_share: b.cost_share !== undefined && b.cost_share !== null ? Number(b.cost_share) : null,
+  });
+  return c.json(await one(db, "SELECT * FROM project_patterns WHERE id=?", row.id));
+});
+
+/* ---------------- таймер ---------------- */
+async function rateFor(db: D1Database, userId: string, project: any, override: any) {
+  if (override !== undefined && override !== null) return Number(override);
+  if (project.hourly_rate !== null && project.hourly_rate !== undefined) return Number(project.hourly_rate);
+  const s = await one(db, "SELECT hourly_rate FROM user_settings WHERE user_id=?", userId);
+  return s?.hourly_rate ?? null;
+}
+async function startSession(db: D1Database, userId: string, project: any, stageId: any, hourlyRate: any) {
+  if (await activeSession(db, userId)) throw err("active_session_exists", "Уже есть активная рабочая сессия. Завершите её перед запуском новой.", 409);
+  let stageName = "";
+  if (stageId) {
+    const stage = await one(db, "SELECT * FROM work_stages WHERE id=? AND user_id=?", stageId, userId);
+    if (stage) stageName = stage.name;
+  }
+  const row = await insert(db, "work_sessions", {
+    id: uuid(), user_id: userId, project_id: project.id, stage_id: stageId || null, stage_name: stageName,
+    status: "running", started_at: nowISO(), accumulated_seconds: 0,
+    hourly_rate: await rateFor(db, userId, project, hourlyRate), source: "timer",
+    created_at: nowISO(), updated_at: nowISO(),
+  });
+  if (["idea", "planned", "waiting_materials", "paused"].includes(project.status)) {
+    await updateById(db, "projects", project.id, { status: "in_progress", updated_at: nowISO() });
+  }
+  return one(db, "SELECT * FROM work_sessions WHERE id=?", row.id);
+}
+async function completeSessionRow(db: D1Database, s: any) {
+  if (s.status === "completed") return s;
+  const secs = elapsedSeconds(s);
+  await updateById(db, "work_sessions", s.id, {
+    status: "completed", duration_seconds: secs, accumulated_seconds: secs,
+    started_at: null, ended_at: nowISO(), updated_at: nowISO(), version: Number(s.version || 1) + 1,
+  });
+  return one(db, "SELECT * FROM work_sessions WHERE id=?", s.id);
+}
+app.get("/api/v1/work-sessions/active", async (c) => {
+  const s = await activeSession(c.env.DB, uid(c));
+  return c.json(s ? await sessionSer(c, s, uid(c)) : null);
+});
+app.get("/api/v1/work-sessions", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM work_sessions WHERE user_id=?";
+  const params: any[] = [userId];
+  if (c.req.query("project_id")) { sql += " AND project_id=?"; params.push(c.req.query("project_id")); }
+  sql += " ORDER BY created_at DESC";
+  const rows = await all(db, sql, ...params);
+  return c.json(await Promise.all(rows.map((s: any) => sessionSer(c, s, userId))));
+});
+app.post("/api/v1/work-sessions/start", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const project = await getProject(db, userId, b.project_id);
+  const s = await startSession(db, userId, project, b.stage_id || null, b.hourly_rate);
+  return c.json(await sessionSer(c, s, userId));
+});
+app.post("/api/v1/work-sessions/manual", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const project = await getProject(db, userId, b.project_id);
+  const secs = Number(b.duration_seconds);
+  if (!(secs > 0)) throw err("invalid_duration", "Продолжительность должна быть положительной");
+  let stageName = "";
+  if (b.stage_id) {
+    const stage = await one(db, "SELECT * FROM work_stages WHERE id=? AND user_id=?", b.stage_id, userId);
+    if (stage) stageName = stage.name;
+  }
+  const ended = new Date();
+  const started = new Date(ended.getTime() - secs * 1000);
+  const row = await insert(db, "work_sessions", {
+    id: uuid(), user_id: userId, project_id: project.id, stage_id: b.stage_id || null, stage_name: stageName,
+    status: "completed", started_at: started.toISOString(), ended_at: ended.toISOString(),
+    accumulated_seconds: secs, duration_seconds: secs,
+    hourly_rate: await rateFor(db, userId, project, b.hourly_rate), source: "manual",
+    comment: b.comment || "", created_at: nowISO(), updated_at: nowISO(),
+  });
+  return c.json(await sessionSer(c, await one(db, "SELECT * FROM work_sessions WHERE id=?", row.id), userId));
+});
+async function ownSession(c: any) {
+  return own(c.env.DB, "work_sessions", uid(c), c.req.param("id"), "Рабочая сессия");
+}
+app.post("/api/v1/work-sessions/:id/pause", async (c) => {
+  const db = c.env.DB as D1Database; const s = await ownSession(c);
+  if (s.status !== "running") throw err("invalid_session_state", "Сессию можно приостановить только из состояния running", 409);
+  await updateById(db, "work_sessions", s.id, {
+    accumulated_seconds: elapsedSeconds(s), started_at: null, status: "paused",
+    updated_at: nowISO(), version: Number(s.version || 1) + 1,
+  });
+  return c.json(await sessionSer(c, await one(db, "SELECT * FROM work_sessions WHERE id=?", s.id), uid(c)));
+});
+app.post("/api/v1/work-sessions/:id/resume", async (c) => {
+  const db = c.env.DB as D1Database; const s = await ownSession(c);
+  if (s.status !== "paused") throw err("invalid_session_state", "Продолжить можно только приостановленную сессию", 409);
+  await updateById(db, "work_sessions", s.id, { started_at: nowISO(), status: "running", updated_at: nowISO(), version: Number(s.version || 1) + 1 });
+  return c.json(await sessionSer(c, await one(db, "SELECT * FROM work_sessions WHERE id=?", s.id), uid(c)));
+});
+app.post("/api/v1/work-sessions/:id/complete", async (c) => {
+  const s = await completeSessionRow(c.env.DB, await ownSession(c));
+  return c.json(await sessionSer(c, s, uid(c)));
+});
+app.post("/api/v1/work-sessions/:id/change-stage", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json().catch(() => ({}));
+  const old = await completeSessionRow(db, await ownSession(c));
+  const project = await getProject(db, userId, old.project_id);
+  const s = await startSession(db, userId, project, b.stage_id || null, old.hourly_rate);
+  return c.json(await sessionSer(c, s, userId));
+});
+app.patch("/api/v1/work-sessions/:id", async (c) => {
+  const db = c.env.DB as D1Database; const s = await ownSession(c);
+  if (s.status !== "completed") throw err("invalid_session_state", "Редактировать можно только завершённые сессии", 409);
+  const b = await c.req.json();
+  const patch: any = { updated_at: nowISO(), version: Number(s.version || 1) + 1 };
+  if (b.duration_seconds !== undefined) { patch.duration_seconds = Number(b.duration_seconds); patch.accumulated_seconds = Number(b.duration_seconds); }
+  if (b.hourly_rate !== undefined) patch.hourly_rate = b.hourly_rate;
+  if (b.comment !== undefined) patch.comment = b.comment;
+  if (b.stage_id !== undefined) patch.stage_id = b.stage_id;
+  await updateById(db, "work_sessions", s.id, patch);
+  return c.json(await sessionSer(c, await one(db, "SELECT * FROM work_sessions WHERE id=?", s.id), uid(c)));
+});
+app.delete("/api/v1/work-sessions/:id", async (c) => {
+  const s = await ownSession(c);
+  await run(c.env.DB, "DELETE FROM work_sessions WHERE id=?", s.id);
+  return c.json({ ok: true });
+});
+
+/* ---------------- подборки ---------------- */
+app.get("/api/v1/collections", async (c) => {
+  const db = c.env.DB as D1Database;
+  const rows = await all(db, "SELECT * FROM collections WHERE user_id=? AND archived=0 ORDER BY created_at DESC", uid(c));
+  const out = [];
+  for (const col of rows) out.push({ ...col, ...(await collectionExtra(db, col)) });
+  return c.json(out);
+});
+app.post("/api/v1/collections", async (c) => {
+  const db = c.env.DB as D1Database;
+  const b = await c.req.json();
+  const row = await insert(db, "collections", {
+    id: uuid(), user_id: uid(c), name: String(b.name || "").trim(), description: b.description || "",
+    tags: b.tags || [], cover_media_id: b.cover_media_id || null, created_at: nowISO(), updated_at: nowISO(),
+  });
+  const saved = await one(db, "SELECT * FROM collections WHERE id=?", row.id);
+  return c.json({ ...saved, ...(await collectionExtra(db, saved)) });
+});
+app.get("/api/v1/collections/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const items: any[] = [];
+  for (const it of await all(db, "SELECT * FROM collection_items WHERE collection_id=? ORDER BY sort_order", col.id)) {
+    let thumb: string | null = null;
+    let refName = it.title || "";
+    if (it.media_id) thumb = mediaUrl(it.media_id);
+    else if (it.ref_id) {
+      const table = it.kind === "material" ? "materials" : it.kind === "project" ? "projects" : it.kind === "pattern" ? "patterns" : null;
+      if (table) {
+        const obj = await one(db, `SELECT * FROM ${table} WHERE id=?`, it.ref_id);
+        if (obj) { refName = obj.name || refName; thumb = mediaUrl(obj.primary_media_id); }
+      }
+    }
+    items.push({ ...it, thumb_url: thumb, ref_name: refName });
+  }
+  return c.json({ ...col, ...(await collectionExtra(db, col)), items });
+});
+app.patch("/api/v1/collections/:id", async (c) => {
+  const db = c.env.DB as D1Database;
+  const col = await own(db, "collections", uid(c), c.req.param("id"), "Подборка");
+  const b = await c.req.json();
+  await updateById(db, "collections", col.id, {
+    name: String(b.name || col.name).trim(), description: b.description ?? col.description,
+    tags: b.tags ?? col.tags, cover_media_id: b.cover_media_id !== undefined ? b.cover_media_id : col.cover_media_id,
+    updated_at: nowISO(), version: Number(col.version || 1) + 1,
+  });
+  const saved = await one(db, "SELECT * FROM collections WHERE id=?", col.id);
+  return c.json({ ...saved, ...(await collectionExtra(db, saved)) });
+});
+app.delete("/api/v1/collections/:id", async (c) => {
+  const col = await own(c.env.DB, "collections", uid(c), c.req.param("id"), "Подборка");
+  await updateById(c.env.DB, "collections", col.id, { archived: true });
+  return c.json({ ok: true });
+});
+app.post("/api/v1/collections/:id/items", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const b = await c.req.json();
+  const maxRow = await one(db, "SELECT COALESCE(MAX(sort_order),-1) AS m FROM collection_items WHERE collection_id=?", col.id);
+  const row = await insert(db, "collection_items", {
+    id: uuid(), user_id: userId, collection_id: col.id, kind: b.kind,
+    ref_id: b.ref_id || null, media_id: b.media_id || null, url: b.url || "",
+    title: b.title || "", text: b.text || "",
+    sort_order: b.sort_order !== undefined && b.sort_order !== null ? Number(b.sort_order) : Number(maxRow?.m ?? -1) + 1,
+  });
+  return c.json(await one(db, "SELECT * FROM collection_items WHERE id=?", row.id));
+});
+app.patch("/api/v1/collections/:id/reorder", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const b = await c.req.json();
+  for (let i = 0; i < (b.item_ids || []).length; i++) {
+    const it = await own(db, "collection_items", userId, b.item_ids[i], "Элемент");
+    if (it.collection_id === col.id) await updateById(db, "collection_items", it.id, { sort_order: i });
+  }
+  return c.json({ ok: true });
+});
+app.delete("/api/v1/collections/:id/items/:itemId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const it = await own(db, "collection_items", userId, c.req.param("itemId"), "Элемент");
+  if (it.collection_id !== col.id) throw err("not_found", "Элемент не найден", 404);
+  await run(db, "DELETE FROM collection_items WHERE id=?", it.id);
+  return c.json({ ok: true });
+});
+app.post("/api/v1/collections/:id/to-project", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  const row = await insert(db, "projects", {
+    id: uuid(), user_id: userId, name: col.name, description: col.description,
+    tags: col.tags || [], primary_media_id: col.cover_media_id, status: "idea",
+    hourly_rate: settings?.hourly_rate ?? null, created_at: nowISO(), updated_at: nowISO(),
+  });
+  for (const it of await all(db, "SELECT * FROM collection_items WHERE collection_id=? ORDER BY sort_order", col.id)) {
+    if (it.kind === "material" && it.ref_id) {
+      const mat = await one(db, "SELECT base_unit FROM materials WHERE id=?", it.ref_id);
+      await insert(db, "project_materials", {
+        id: uuid(), user_id: userId, project_id: row.id, material_id: it.ref_id,
+        planned_qty: 0, unit: mat?.base_unit || "m", created_at: nowISO(),
+      });
+    }
+    if (it.kind === "link" || it.kind === "note") {
+      await insert(db, "journal_entries", { id: uuid(), user_id: userId, project_id: row.id, kind: "note", text: it.text || it.url, media_ids: [], created_at: nowISO() });
+    }
+    if (it.media_id) {
+      await insert(db, "journal_entries", { id: uuid(), user_id: userId, project_id: row.id, kind: "photo", text: it.title || "", media_ids: [it.media_id], created_at: nowISO() });
+    }
+  }
+  const saved = await one(db, "SELECT * FROM projects WHERE id=?", row.id);
+  return c.json({ ...saved, ...(await projectExtra(db, saved)) });
+});
+
+/* ---------------- выкройки ---------------- */
+app.get("/api/v1/patterns", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM patterns WHERE user_id=? AND archived=0";
+  const params: any[] = [userId];
+  if (c.req.query("project_type")) { sql += " AND project_type=?"; params.push(c.req.query("project_type")); }
+  const rows = await all(db, sql, ...params);
+  return c.json(rows.map((p: any) => ({ ...p, primary_media_url: mediaUrl(p.primary_media_id) })));
+});
+app.post("/api/v1/patterns", async (c) => {
+  const db = c.env.DB as D1Database;
+  const b = await c.req.json();
+  const row = await insert(db, "patterns", {
+    id: uuid(), user_id: uid(c), name: String(b.name || "").trim(), project_type: b.project_type || "",
+    author: b.author || "", sizes: b.sizes || "", purchase_cost: b.purchase_cost ?? null,
+    recommended_usage: b.recommended_usage || "", recommended_width_mm: b.recommended_width_mm ?? null,
+    recommended_materials: b.recommended_materials || "", url: b.url || "",
+    instructions: b.instructions || "", notes: b.notes || "",
+    primary_media_id: b.primary_media_id || null, created_at: nowISO(),
+  });
+  return c.json(await one(db, "SELECT * FROM patterns WHERE id=?", row.id));
+});
+app.patch("/api/v1/patterns/:id", async (c) => {
+  const db = c.env.DB as D1Database;
+  const pat = await own(db, "patterns", uid(c), c.req.param("id"), "Выкройка");
+  const b = await c.req.json();
+  const patch: any = { version: Number(pat.version || 1) + 1 };
+  for (const [k, v] of Object.entries(b)) if (v !== undefined) patch[k] = v;
+  await updateById(db, "patterns", pat.id, patch);
+  return c.json(await one(db, "SELECT * FROM patterns WHERE id=?", pat.id));
+});
+app.delete("/api/v1/patterns/:id", async (c) => {
+  const pat = await own(c.env.DB, "patterns", uid(c), c.req.param("id"), "Выкройка");
+  await updateById(c.env.DB, "patterns", pat.id, { archived: true });
+  return c.json({ ok: true });
+});
+
+/* ---------------- медиа (R2 + Images) ---------------- */
+function imageSize(buf: Uint8Array): { width: number; height: number } | null {
+  try {
+    if (buf[0] === 0x89 && buf[1] === 0x50) { // PNG
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      return { width: dv.getUint32(16), height: dv.getUint32(20) };
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8) { // JPEG
+      let i = 2;
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      while (i < buf.length - 9) {
+        if (buf[i] !== 0xff) { i++; continue; }
+        const marker = buf[i + 1];
+        const len = dv.getUint16(i + 2);
+        if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+          return { height: dv.getUint16(i + 5), width: dv.getUint16(i + 7) };
+        }
+        i += 2 + len;
+      }
+    }
+    if (buf.length > 24 && String.fromCharCode(...buf.slice(0, 4)) === "RIFF") { // WebP
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const kind = String.fromCharCode(...buf.slice(12, 16));
+      if (kind === "VP8X") return { width: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)), height: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)) };
+      if (kind === "VP8 ") return { width: dv.getUint16(26) & 0x3fff, height: dv.getUint16(28) & 0x3fff };
+      if (kind === "VP8L") {
+        const bits = buf[21] | (buf[22] << 8) | (buf[23] << 16) | (buf[24] << 24);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+    }
+  } catch { /* размер необязателен */ }
+  return null;
+}
+app.post("/api/v1/media/upload", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const form = await c.req.formData();
+  const file = form.get("file") as File | null;
+  if (!file || typeof (file as any).arrayBuffer !== "function") throw err("invalid_file", "Файл не передан");
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf.length > 20 * 1024 * 1024) throw err("file_too_large", "Файл превышает допустимый размер");
+  const ownerType = c.req.query("owner_type") || null;
+  const ownerId = c.req.query("owner_id") || null;
+  const stem = uuid();
+  const isPdf = buf.length > 5 && String.fromCharCode(...buf.slice(0, 5)) === "%PDF-";
+  let filename: string, thumbFilename: string | null = null, mime: string, kind: string;
+  let width: number | null = null, height: number | null = null, sizeBytes = buf.length;
+  if (isPdf) {
+    filename = `${stem}.pdf`; mime = "application/pdf"; kind = "pdf";
+    await c.env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
+  } else {
+    const size = imageSize(buf);
+    width = size?.width ?? null; height = size?.height ?? null;
+    filename = `${stem}.webp`; thumbFilename = `${stem}_thumb.webp`;
+    mime = "image/webp"; kind = "image";
+    try {
+      const images = c.env.IMAGES as any;
+      const full = await images.input(buf).transform({ width: 1600 }).output({ format: "image/webp" });
+      const fullBytes = new Uint8Array(await full.blob().then((b: Blob) => b.arrayBuffer()));
+      sizeBytes = fullBytes.length;
+      await c.env.MEDIA.put(`${userId}/${filename}`, fullBytes, { httpMetadata: { contentType: mime } });
+      const thumb = await images.input(buf).transform({ width: 480 }).output({ format: "image/webp" });
+      const thumbBytes = new Uint8Array(await thumb.blob().then((b: Blob) => b.arrayBuffer()));
+      await c.env.MEDIA.put(`${userId}/${thumbFilename}`, thumbBytes, { httpMetadata: { contentType: mime } });
+    } catch {
+      // Fallback без Images: оригинальные байты как есть
+      mime = file.type || "application/octet-stream";
+      filename = `${stem}_orig`;
+      thumbFilename = null;
+      await c.env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
+    }
+  }
+  const row = await insert(db, "media_assets", {
+    id: uuid(), user_id: userId, filename, thumb_filename: thumbFilename,
+    original_name: file.name || "upload", mime, kind, width, height,
+    size_bytes: sizeBytes, owner_type: ownerType, owner_id: ownerId,
+    sort_order: 0, created_at: nowISO(),
+  });
+  const asset = await one(db, "SELECT * FROM media_assets WHERE id=?", row.id);
+  const table = ownerType === "material" ? "materials" : ownerType === "project" ? "projects" : ownerType === "pattern" ? "patterns" : ownerType === "collection" ? "collections" : null;
+  if (table && ownerId) {
+    const obj = await one(db, `SELECT * FROM ${table} WHERE id=?`, ownerId);
+    if (obj && obj.user_id === userId && !obj.primary_media_id && "primary_media_id" in obj) {
+      await updateById(db, table, obj.id, { primary_media_id: asset.id });
+    }
+  }
+  return c.json({ ...asset, url: mediaUrl(asset.id) });
+});
+app.get("/api/v1/media", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM media_assets WHERE user_id=?";
+  const params: any[] = [userId];
+  if (c.req.query("owner_type")) { sql += " AND owner_type=?"; params.push(c.req.query("owner_type")); }
+  if (c.req.query("owner_id")) { sql += " AND owner_id=?"; params.push(c.req.query("owner_id")); }
+  sql += " ORDER BY created_at DESC";
+  const rows = await all(db, sql, ...params);
+  return c.json(rows.map((r: any) => ({ ...r, url: mediaUrl(r.id) })));
+});
+app.get("/api/v1/media/:id/content", async (c) => {
+  const userId = uid(c);
+  const asset = await own(c.env.DB, "media_assets", userId, c.req.param("id"), "Файл");
+  const variant = c.req.query("variant") || "full";
+  const key = variant === "thumb" && asset.thumb_filename ? asset.thumb_filename : asset.filename;
+  const obj = await c.env.MEDIA.get(`${userId}/${key}`);
+  if (!obj) throw err("not_found", "Файл не найден в хранилище", 404);
+  return new Response(obj.body, { headers: { "Content-Type": asset.mime, "Cache-Control": "private, max-age=86400" } });
+});
+app.delete("/api/v1/media/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const asset = await own(db, "media_assets", userId, c.req.param("id"), "Файл");
+  for (const name of [asset.filename, asset.thumb_filename]) {
+    if (name) await c.env.MEDIA.delete(`${userId}/${name}`).catch(() => undefined);
+  }
+  await run(db, "DELETE FROM media_assets WHERE id=?", asset.id);
+  return c.json({ ok: true });
+});
+app.post("/api/v1/media/reorder", async (c) => {
+  const db = c.env.DB as D1Database;
+  const b = await c.req.json();
+  for (let i = 0; i < (b.ids || []).length; i++) {
+    const asset = await own(db, "media_assets", uid(c), b.ids[i], "Файл");
+    await updateById(db, "media_assets", asset.id, { sort_order: i });
+  }
+  return c.json({ ok: true });
+});
+
+/* ---------------- покупки ---------------- */
+async function deficitItems(db: D1Database, userId: string): Promise<any[]> {
+  const byMaterial = new Map<string, any>();
+  const byTemp = new Map<string, any>();
+  const projects = await all(db,
+    "SELECT * FROM projects WHERE user_id=? AND status NOT IN ('completed','cancelled','archived')", userId);
+  for (const p of projects) {
+    for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=?", p.id)) {
+      const qty = Number(pm.planned_qty || 0);
+      if (qty <= 0) continue;
+      if (pm.material_id) {
+        const entry = byMaterial.get(pm.material_id) || {
+          auto_key: `deficit:material:${pm.material_id}`, name: "", material_id: pm.material_id,
+          qty: 0, unit: pm.unit, projects: [] as string[], project_id: p.id, _free: 0,
+        };
+        const mat = await one(db, "SELECT * FROM materials WHERE id=?", pm.material_id);
+        entry.name = mat?.name || "Материал";
+        entry.unit = mat?.base_unit || pm.unit;
+        entry.qty += qty;
+        entry._free = await freeStock(db, userId, pm.material_id);
+        if (!entry.projects.includes(p.name)) entry.projects.push(p.name);
+        byMaterial.set(pm.material_id, entry);
+      } else if (pm.temp_name) {
+        const key = pm.temp_name.trim().toLowerCase();
+        const entry = byTemp.get(key) || {
+          auto_key: `deficit:temp:${key}`, name: pm.temp_name, material_id: null,
+          qty: 0, unit: pm.unit, projects: [] as string[], project_id: p.id, _free: 0,
+        };
+        entry.qty += qty;
+        if (!entry.projects.includes(p.name)) entry.projects.push(p.name);
+        byTemp.set(key, entry);
+      }
+    }
+  }
+  const out: any[] = [];
+  for (const e of [...byMaterial.values(), ...byTemp.values()]) {
+    const need = e.qty - e._free;
+    delete e._free;
+    if (need > 0) out.push({ ...e, qty: need, source: "deficit" });
+  }
+  return out;
+}
+async function doPurchase(db: D1Database, userId: string, body: any, shoppingItem: any = null) {
+  let material = null;
+  if (body.material_id) material = await getMaterial(db, userId, body.material_id);
+  else {
+    const name = String(body.name || shoppingItem?.name || "").trim();
+    if (!name) throw err("invalid_purchase", "Укажите название материала");
+    material = await one(db, "SELECT * FROM materials WHERE user_id=? AND name=?", userId, name);
+    if (!material) {
+      const row = await insert(db, "materials", {
+        id: uuid(), user_id: userId, name, material_type: body.material_type || "fabric",
+        base_unit: body.unit, category_id: body.category_id || null,
+        width_mm: body.width_mm || null, created_at: nowISO(), updated_at: nowISO(),
+      });
+      material = await one(db, "SELECT * FROM materials WHERE id=?", row.id);
+    }
+  }
+  let cuts: any[] = [];
+  if ((body.material_type || material.material_type) === "fabric" && body.unit === "m" && body.width_mm) {
+    cuts = [{ length_mm: Math.round(Number(body.qty) * 1000), width_mm: body.width_mm }];
+  }
+  const batch = await receiveBatch(db, userId, material, {
+    qty: body.qty, unit: body.unit, unit_cost: body.unit_cost ?? null, cuts,
+  });
+  if (body.project_id && body.reserve_for_project) {
+    await createReservation(db, userId, {
+      project_id: body.project_id, material_id: material.id, qty: body.qty,
+      unit: body.unit, batch_id: batch.id,
+    });
+  }
+  if (shoppingItem) {
+    await updateById(db, "shopping_items", shoppingItem.id, { status: "purchased", version: Number(shoppingItem.version || 1) + 1 });
+  }
+  return {
+    material: await one(db, "SELECT * FROM materials WHERE id=?", material.id),
+    batch: await one(db, "SELECT * FROM material_batches WHERE id=?", batch.id),
+  };
+}
+app.get("/api/v1/shopping", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const rows = await all(db, "SELECT * FROM shopping_items WHERE user_id=?", userId);
+  return c.json({
+    items: rows.map((r: any) => ({ ...r, source: "manual" })),
+    deficit: await deficitItems(db, userId),
+  });
+});
+app.post("/api/v1/shopping", async (c) => {
+  const b = await c.req.json();
+  const row = await insert(c.env.DB, "shopping_items", {
+    id: uuid(), user_id: uid(c), name: String(b.name || "").trim(),
+    material_id: b.material_id || null, project_id: b.project_id || null,
+    qty: b.qty ?? null, unit: b.unit || "m", estimated_cost: b.estimated_cost ?? null,
+    store: b.store || "", url: b.url || "", status: "needed", created_at: nowISO(),
+  });
+  return c.json(await one(c.env.DB, "SELECT * FROM shopping_items WHERE id=?", row.id));
+});
+app.patch("/api/v1/shopping/:id", async (c) => {
+  const db = c.env.DB as D1Database;
+  const item = await own(db, "shopping_items", uid(c), c.req.param("id"), "Позиция");
+  const b = await c.req.json();
+  const patch: any = { version: Number(item.version || 1) + 1 };
+  for (const k of ["name", "material_id", "project_id", "qty", "unit", "estimated_cost", "store", "url"]) {
+    if (b[k] !== undefined) patch[k] = b[k];
+  }
+  await updateById(db, "shopping_items", item.id, patch);
+  return c.json(await one(db, "SELECT * FROM shopping_items WHERE id=?", item.id));
+});
+app.delete("/api/v1/shopping/:id", async (c) => {
+  const item = await own(c.env.DB, "shopping_items", uid(c), c.req.param("id"), "Позиция");
+  await run(c.env.DB, "DELETE FROM shopping_items WHERE id=?", item.id);
+  return c.json({ ok: true });
+});
+app.post("/api/v1/shopping/:id/purchase", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const item = await own(db, "shopping_items", userId, c.req.param("id"), "Позиция");
+  const result = await doPurchase(db, userId, await c.req.json(), item);
+  return c.json({ ...result, shopping_item: await one(db, "SELECT * FROM shopping_items WHERE id=?", item.id) });
+});
+app.post("/api/v1/shopping/purchase-deficit", async (c) => {
+  const result = await doPurchase(c.env.DB, uid(c), await c.req.json());
+  return c.json(result);
+});
+
+/* ---------------- статистика ---------------- */
+app.get("/api/v1/analytics", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const period = c.req.query("period") || "all";
+  const now = new Date();
+  let start: Date | null = null;
+  let end: Date | null = null;
+  if (period === "month") start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  else if (period === "quarter") start = new Date(Date.UTC(now.getUTCFullYear(), Math.floor(now.getUTCMonth() / 3) * 3, 1));
+  else if (period === "year") start = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+  else if (period === "custom") {
+    if (c.req.query("from")) start = new Date(c.req.query("from")!);
+    if (c.req.query("to")) end = new Date(c.req.query("to")!);
+  }
+  const inPeriod = (iso: string | null) => {
+    if (!iso) return start === null && end === null;
+    const t = Date.parse(iso);
+    return (start === null || t >= start.getTime()) && (end === null || t <= end.getTime());
+  };
+  const materials = await all(db, "SELECT * FROM materials WHERE user_id=? AND archived=0", userId);
+  let inventoryValue = 0, reservedValue = 0, fabricMetres = 0;
+  const byCategory: Record<string, number> = {};
+  const staleDays = Number(c.req.query("stale_days") || 180);
+  const stale: any[] = [];
+  for (const m of materials) {
+    const cat = m.category_id ? await one(db, "SELECT name FROM categories WHERE id=?", m.category_id) : null;
+    const catName = cat?.name || "Без категории";
+    byCategory[catName] = (byCategory[catName] || 0) + 1;
+    const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id);
+    for (const b of batches) {
+      const qty = await actualStock(db, userId, m.id, b.id);
+      if (b.unit_cost !== null && qty > 0) inventoryValue += qty * Number(b.unit_cost);
+    }
+    const lastCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost;
+    if (lastCost !== undefined && lastCost !== null) {
+      reservedValue += (await reservedStock(db, userId, m.id)) * Number(lastCost);
+    }
+    const actual = await actualStock(db, userId, m.id);
+    if (m.base_unit === "m") fabricMetres += actual;
+    const lastUseRow = await one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=?", m.id);
+    const ref = lastUseRow?.d || m.created_at;
+    if (actual > 0 && ref && (Date.now() - Date.parse(ref)) / 86400000 > staleDays) {
+      stale.push({ ...m, primary_media_url: mediaUrl(m.primary_media_id), days_unused: Math.floor((Date.now() - Date.parse(ref)) / 86400000) });
+    }
+  }
+  const projects = await all(db, "SELECT * FROM projects WHERE user_id=?", userId);
+  const completed = projects.filter((p: any) => p.status === "completed");
+  const snaps = await all(db, "SELECT * FROM project_cost_snapshots WHERE user_id=?", userId);
+  const avgCost = snaps.length ? snaps.reduce((s: number, x: any) => s + Number(x.total_cost || 0), 0) / snaps.length : null;
+  const sessions = (await all(db, "SELECT * FROM work_sessions WHERE user_id=?", userId)).filter((s: any) => inPeriod(s.created_at));
+  const totalSeconds = sessions.reduce((s: number, x: any) => s + elapsedSeconds(x), 0);
+  const byStage: Record<string, number> = {};
+  for (const s of sessions) byStage[s.stage_name || "Без этапа"] = (byStage[s.stage_name || "Без этапа"] || 0) + elapsedSeconds(s);
+  const purchasesByMonth: Record<string, number> = {};
+  for (const mv of await all(db, "SELECT * FROM stock_movements WHERE user_id=? AND type='receipt'", userId)) {
+    if (inPeriod(mv.created_at) && mv.unit_cost_snapshot !== null) {
+      const key = String(mv.created_at).slice(0, 7);
+      purchasesByMonth[key] = (purchasesByMonth[key] || 0) + Number(mv.qty) * Number(mv.unit_cost_snapshot);
+    }
+  }
+  let consumedValue = 0;
+  for (const mv of await all(db, "SELECT * FROM stock_movements WHERE user_id=? AND type='consumption'", userId)) {
+    if (inPeriod(mv.created_at) && mv.unit_cost_snapshot !== null) consumedValue += Number(mv.qty) * Number(mv.unit_cost_snapshot);
+  }
+  const laborValue = sessions.reduce((sum: number, s: any) =>
+    sum + (s.hourly_rate !== null ? (elapsedSeconds(s) / 3600) * Number(s.hourly_rate) : 0), 0);
+  const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
+  return c.json({
+    currency: settings?.currency || "KZT",
+    inventory_value: round2(inventoryValue), reserved_value: round2(reservedValue),
+    fabric_metres: fabricMetres, materials_total: materials.length, by_category: byCategory,
+    active_projects: projects.filter((p: any) => ["in_progress", "planned", "waiting_materials", "paused"].includes(p.status)).length,
+    completed_projects: completed.length,
+    avg_project_cost: avgCost === null ? null : round2(avgCost),
+    total_work_seconds: totalSeconds,
+    avg_project_seconds: completed.length ? Math.floor(totalSeconds / completed.length) : 0,
+    by_stage: byStage, purchases_by_month: purchasesByMonth,
+    consumed_material_value: round2(consumedValue), labor_value: round2(laborValue),
+    stale_materials: stale,
+  });
+});
+
+/* ---------------- CSV + бэкап JSON ---------------- */
+function csvResponse(rows: any[][], filename: string) {
+  const esc = (v: any) => {
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const body = "﻿" + rows.map((r) => r.map(esc).join(",")).join("\r\n");
+  return new Response(body, {
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${filename}"` },
+  });
+}
+app.get("/api/v1/export/materials.csv", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const rows: any[][] = [["Название", "Тип", "Единица", "Фактический остаток", "Резерв", "Свободно", "Цена за единицу", "Категория", "Архив"]];
+  for (const m of await all(db, "SELECT * FROM materials WHERE user_id=?", userId)) {
+    const extra = await materialExtra(db, m);
+    const cat = m.category_id ? await one(db, "SELECT name FROM categories WHERE id=?", m.category_id) : null;
+    rows.push([m.name, m.material_type, m.base_unit, extra.actual_qty, extra.reserved_qty, extra.free_qty, extra.unit_cost ?? "", cat?.name || "", m.archived ? "да" : "нет"]);
+  }
+  return csvResponse(rows, "materials.csv");
+});
+app.get("/api/v1/export/stock-movements.csv", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const rows: any[][] = [["Дата", "Операция", "Материал", "Количество", "Единица", "Цена за единицу", "Изделие", "Комментарий"]];
+  for (const mv of await all(db, "SELECT * FROM stock_movements WHERE user_id=? ORDER BY created_at", userId)) {
+    const mat = await one(db, "SELECT name FROM materials WHERE id=?", mv.material_id);
+    const proj = mv.project_id ? await one(db, "SELECT name FROM projects WHERE id=?", mv.project_id) : null;
+    rows.push([mv.created_at || "", mv.type, mat?.name || "", mv.qty, mv.unit, mv.unit_cost_snapshot ?? "", proj?.name || "", mv.comment || ""]);
+  }
+  return csvResponse(rows, "stock-movements.csv");
+});
+app.get("/api/v1/export/projects.csv", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const rows: any[][] = [["Название", "Тип", "Статус", "Создано", "Завершено", "Рабочее время, сек", "Фактическая себестоимость"]];
+  for (const p of await all(db, "SELECT * FROM projects WHERE user_id=? ORDER BY created_at", userId)) {
+    const cost = await projectCost(db, userId, p);
+    rows.push([p.name, p.project_type, p.status, p.created_at || "", p.completed_at || "", cost.actual_duration_seconds, cost.actual_total]);
+  }
+  return csvResponse(rows, "projects.csv");
+});
+const BACKUP_TABLES = [
+  "user_settings", "categories", "storage_locations", "tags", "media_assets", "materials",
+  "material_batches", "fabric_cuts", "projects", "project_materials", "stock_movements",
+  "stock_reservations", "work_stages", "work_sessions", "project_expenses",
+  "material_consumptions", "project_cost_snapshots", "collections", "collection_items",
+  "patterns", "project_patterns", "journal_entries", "shopping_items",
+];
+app.get("/api/v1/backup/export", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const tables: Record<string, any[]> = {};
+  for (const t of BACKUP_TABLES) {
+    tables[t] = await all(db, `SELECT * FROM ${t} WHERE user_id=?`, userId);
+  }
+  const payload = { format: "swatch-backup-v1", exported_at: nowISO(), tables };
+  return new Response(JSON.stringify(payload, null, 1), {
+    headers: { "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="swatch-backup.json"' },
+  });
+});
+app.post("/api/v1/backup/import", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const payload = await c.req.json().catch(() => null);
+  if (!payload || payload.format !== "swatch-backup-v1") throw err("invalid_backup", "Неподдерживаемый формат резервной копии");
+  const imported: Record<string, number> = {};
+  for (const table of BACKUP_TABLES) {
+    let count = 0;
+    for (const row of payload.tables?.[table] || []) {
+      if (!row.id) continue;
+      const exists = await one(db, `SELECT id FROM ${table} WHERE id=?`, row.id);
+      if (exists) continue;
+      try {
+        await insert(db, table, { ...row, user_id: userId });
+        count++;
+      } catch { /* строка не прошла ограничения — пропускаем */ }
+    }
+    imported[table] = count;
+  }
+  return c.json({ imported });
+});
+
+app.notFound(async (c) => {
+  if (c.req.path.startsWith("/api/")) {
+    return c.json({ error: { code: "not_found", message: "Эндпоинт не найден" } }, 404);
+  }
+  return c.env.ASSETS.fetch(c.req.raw);
+});
+
+export default app;

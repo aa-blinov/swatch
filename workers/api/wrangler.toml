@@ -1,0 +1,31 @@
+# Swatch на Cloudflare (free tier): один Worker = API + статика фронта (assets).
+# Лимиты free: Workers 100k запросов/день, CPU 10 мс/запрос; D1 5 GB;
+# R2 10 GB; Images ~5k трансформаций/мес. Логика специально лёгкая по CPU:
+# картинки обрабатывает Images binding, а не код воркера.
+name = "swatch"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+
+[assets]
+directory = "../../frontend/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "swatch-db"
+# Для локальной работы wrangler игнорирует id; перед деплоем вставьте id,
+# который вернёт `wrangler d1 create swatch-db`.
+database_id = "24aef4d1-17f2-4060-a9cf-aa990172f83c"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "swatch-media"
+
+[images]
+binding = "IMAGES"
+
+[observability]
+enabled = true

@@ -1,0 +1,32 @@
+import { expect, test } from "@playwright/test";
+
+const USERNAME = process.env.SWATCH_USER || "owner";
+const PASSWORD = process.env.SWATCH_PASSWORD || "secret-password";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Логин").fill(USERNAME);
+  await page.getByLabel("Пароль").fill(PASSWORD);
+  await page.getByRole("button", { name: "Войти" }).click();
+  await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
+});
+
+test("каталог материалов открывается, горизонтального скролла нет", async ({ page }) => {
+  await expect(page.getByRole("button", { name: /Добавить/ }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Профиль" })).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth,
+  );
+  expect(overflow).toBe(false);
+});
+
+test("раздел изделий открывается", async ({ page }) => {
+  await page.getByRole("link", { name: "Изделия" }).click();
+  await expect(page.getByRole("heading", { name: "Изделия" })).toBeVisible();
+});
+
+test("профиль и статистика открываются", async ({ page }) => {
+  await page.getByRole("link", { name: "Профиль" }).click();
+  await expect(page.getByRole("heading", { name: "Профиль" })).toBeVisible();
+  await expect(page.getByText("Стоимость запасов")).toBeVisible();
+});

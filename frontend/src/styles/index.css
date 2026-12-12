@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #F8F7F4;
+  --color-surface: #FFFFFF;
+  --color-ink: #292825;
+  --color-muted: #6E6E68;
+  --color-sage: #A8B5A2;
+  --color-powder: #D7B8A7;
+  --color-success: #527A64;
+  --color-line: #E8E5DF;
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", serif;
+}
+
+.dark {
+  --color-bg: #171614;
+  --color-surface: #23211E;
+  --color-ink: #F0EDE6;
+  --color-muted: #A49F96;
+  --color-line: #37342F;
+}
+
+:root {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+option {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+}
+
+html {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+}
+
+/* Старые Safari без dvh: сначала vh, потом dvh поверх */
+.sheet-max {
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* Поверхности браузера — часть дизайн-системы: выделение, каретка, скроллбар */
+::selection {
+  background: var(--color-sage);
+  color: #292825;
+}
+input, textarea, select {
+  caret-color: var(--color-success);
+}
+input[type="checkbox"], input[type="radio"] {
+  accent-color: var(--color-success);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-sage) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-thumb { background: var(--color-sage); border-radius: 999px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Masonry без JS: колонки, карточка не разрывается */
+.masonry {
+  column-count: 2;
+  column-gap: 12px;
+}
+@media (min-width: 768px) {
+  .masonry { column-count: 3; column-gap: 16px; }
+}
+@media (min-width: 1024px) {
+  .masonry { column-count: 4; }
+}
+@media (min-width: 1440px) {
+  .masonry { column-count: 6; }
+}
+.masonry > * {
+  break-inside: avoid;
+  margin-bottom: 12px;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+@keyframes sheet-in {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* MD3 emphasized easing */
+.animate-sheet { animation: sheet-in 0.25s cubic-bezier(0.2, 0, 0, 1); }
+.animate-fade { animation: fade-in 0.2s cubic-bezier(0.2, 0, 0, 1); }
+
+:focus-visible {
+  outline: 2px solid var(--color-sage);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet, .animate-fade { animation: none; }
+}
+
+input, select, textarea {
+  font-size: 16px; /* без автозума iOS */
+}

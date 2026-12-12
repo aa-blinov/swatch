@@ -1,0 +1,15 @@
+import { defineConfig } from "@playwright/test";
+
+/**
+ * E2E против запущенного стека (docker compose на :8080 или :8443 по HTTPS).
+ * Учётные данные локального тестового стека переопределяются через env.
+ */
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 30000,
+  use: {
+    baseURL: process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8080",
+    viewport: { width: 375, height: 812 },
+  },
+  projects: [{ name: "mobile" }],
+});

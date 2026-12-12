@@ -1,0 +1,591 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Camera, ChevronLeft, ChevronRight, List, LayoutGrid, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import {
+  EmptyState, ErrorState, Field, GhostButton, ImgWithFallback, Lightbox, Pill, PrimaryButton,
+  Select, Sheet, SkeletonGrid, inputCls,
+} from "../../components/ui";
+import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { MATERIAL_TYPES, UNITS, money, num } from "../../lib/format";
+import { useCategories, toast } from "../../lib/hooks";
+
+export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const categories = useCategories();
+  const [name, setName] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [type, setType] = useState("fabric");
+  const [qty, setQty] = useState("");
+  const [unit, setUnit] = useState("m");
+  const [priceMode, setPriceMode] = useState<"unit" | "total">("unit");
+  const [price, setPrice] = useState("");
+  const [widthCm, setWidthCm] = useState("150");
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string>("");
+
+  const submit = useMutation({
+    mutationFn: async () => {
+      const body: AnyRec = {
+        name: name.trim(), category_id: categoryId || null, material_type: type,
+        qty: qty || null, unit,
+      };
+      if (price) {
+        if (priceMode === "unit") body.unit_cost = price;
+        else body.total_cost = price;
+      }
+      if (type === "fabric" && widthCm) body.width_mm = Math.round(Number(widthCm) * 10);
+      const m = await post<AnyRec>("/api/v1/materials/quick", body);
+      if (file) await uploadMedia(file, "material", m.id);
+      return m;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["materials"] });
+      toast("Материал добавлен");
+      onClose();
+      setName(""); setQty(""); setPrice(""); setFile(null); setPreview("");
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : "Не удалось сохранить"),
+  });
+
+  return (
+    <Sheet open={open} onClose={onClose} title="Новый материал">
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
+        <label className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-3xl border border-dashed border-[var(--color-line)] py-8 text-center ${preview ? "" : ""}`}>
+          {preview ? (
+            <img src={preview} alt="Фото ткани" className="max-h-48 w-full rounded-2xl object-cover" />
+          ) : (
+            <>
+              <Camera size={28} className="text-[var(--color-muted)]" />
+              <span className="font-medium">Сфотографировать или выбрать фото</span>
+              <span className="text-sm text-[var(--color-muted)]">Ткань можно будет дополнить позже</span>
+            </>
+          )}
+          <input type="file" accept="image/*" capture="environment" className="sr-only"
+            aria-label="Фотография материала"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) { setFile(f); setPreview(URL.createObjectURL(f)); }
+            }} />
+        </label>
+        <Field label="Название">
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="Например, лён шалфейный" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Категория">
+            <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Категория">
+              <option value="">Не выбрана</option>
+              {(categories.data || []).map((c: AnyRec) => (
+                <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Тип">
+            <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label="Тип материала">
+              {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+          </Field>
+        </div>
+        <div className="grid grid-cols-[1fr_110px] gap-3">
+          <Field label="Количество">
+            <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="2,5" />
+          </Field>
+          <Field label="Единица">
+            <Select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="Единица измерения">
+              {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+          </Field>
+        </div>
+        {type === "fabric" && (
+          <Field label="Ширина ткани, см">
+            <input className={inputCls} inputMode="numeric" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} />
+          </Field>
+        )}
+        <div>
+          <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">Стоимость</span>
+          <div className="mb-2 flex gap-2">
+            <Pill active={priceMode === "unit"} onClick={() => setPriceMode("unit")}>За единицу</Pill>
+            <Pill active={priceMode === "total"} onClick={() => setPriceMode("total")}>Общая</Pill>
+          </div>
+          <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
+            placeholder="Необязательно — можно указать позже" />
+        </div>
+        <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <PrimaryButton type="submit" disabled={submit.isPending || !name.trim()} className="w-full">
+            {submit.isPending ? "Сохранение…" : "Добавить в каталог"}
+          </PrimaryButton>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+export function MaterialsPage() {
+  const search = useSearch({ strict: false }) as { add?: string };
+  const navigate = useNavigate();
+  const [q, setQ] = useState("");
+  const [categoryId, setCategoryId] = useState<string>("");
+  const [sort, setSort] = useState("created_desc");
+  const [onlyStock, setOnlyStock] = useState(false);
+  const [priceFrom, setPriceFrom] = useState("");
+  const [priceTo, setPriceTo] = useState("");
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const [addOpen, setAddOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftCategory, setDraftCategory] = useState("");
+  const [draftSort, setDraftSort] = useState("created_desc");
+  const [draftOnlyStock, setDraftOnlyStock] = useState(false);
+  const [draftPriceFrom, setDraftPriceFrom] = useState("");
+  const [draftPriceTo, setDraftPriceTo] = useState("");
+  const categories = useCategories();
+
+  const activeFilterCount =
+    (categoryId ? 1 : 0) + (onlyStock ? 1 : 0) + (priceFrom ? 1 : 0) + (priceTo ? 1 : 0) +
+    (sort !== "created_desc" ? 1 : 0);
+  const openFilters = () => {
+    setDraftCategory(categoryId);
+    setDraftSort(sort);
+    setDraftOnlyStock(onlyStock);
+    setDraftPriceFrom(priceFrom);
+    setDraftPriceTo(priceTo);
+    setFilterOpen(true);
+  };
+  const applyFilters = () => {
+    setCategoryId(draftCategory);
+    setSort(draftSort);
+    setOnlyStock(draftOnlyStock);
+    setPriceFrom(draftPriceFrom);
+    setPriceTo(draftPriceTo);
+    setFilterOpen(false);
+  };
+  const resetFilters = () => {
+    setDraftCategory(""); setDraftSort("created_desc"); setDraftOnlyStock(false);
+    setDraftPriceFrom(""); setDraftPriceTo("");
+  };
+
+  useEffect(() => {
+    if (search.add === "material") { setAddOpen(true); navigate({ to: "/", search: {} }); }
+  }, [search.add, navigate]);
+
+  const params = new URLSearchParams({ page_size: "100", sort });
+  if (q) params.set("q", q);
+  if (categoryId) params.set("category_id", categoryId);
+  if (onlyStock) params.set("has_stock", "true");
+  if (priceFrom) params.set("min_price", priceFrom);
+  if (priceTo) params.set("max_price", priceTo);
+
+  const query = useQuery({
+    queryKey: ["materials", params.toString()],
+    queryFn: () => get<AnyRec>(`/api/v1/materials?${params}`),
+  });
+  const items = query.data?.items || [];
+  const topCats = useMemo(() => (categories.data || []).filter((c: AnyRec) => !c.parent_id), [categories.data]);
+
+  return (
+    <div>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">Материалы</h1>
+          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">Ваша коллекция тканей и фурнитуры</p>
+        </div>
+        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> Добавить</GhostButton>
+      </div>
+
+      <div className="mb-4 flex items-center gap-2">
+        <label className="relative min-w-0 flex-1">
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
+          <input className={`${inputCls} rounded-full pl-11 pr-12`} placeholder="Поиск…" value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label="Поиск материалов" />
+          {q && (
+            <button type="button" aria-label="Очистить поиск" title="Очистить поиск"
+              className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-[var(--color-muted)]"
+              onClick={() => setQ("")}>
+              <X size={18} />
+            </button>
+          )}
+        </label>
+        <span className="hidden shrink-0 md:block">
+          <Select className={`${inputCls} w-auto rounded-full`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Сортировка">
+            <option value="created_desc">Сначала новые</option>
+            <option value="name">По названию</option>
+            <option value="price">По стоимости</option>
+            <option value="qty">По количеству</option>
+            <option value="last_used">По последнему использованию</option>
+          </Select>
+        </span>
+        <button type="button" onClick={openFilters} aria-label="Фильтры" title="Фильтры"
+          className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] md:hidden">
+          <SlidersHorizontal size={20} />
+          {activeFilterCount > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-sage)] px-1 text-[11px] font-bold text-[var(--color-ink)]">
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+        <button onClick={() => setView(view === "grid" ? "list" : "grid")} aria-label="Переключить вид"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)]">
+          {view === "grid" ? <List size={20} /> : <LayoutGrid size={20} />}
+        </button>
+      </div>
+
+      <div className="no-scrollbar mb-5 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">
+        <Pill active={!categoryId} onClick={() => setCategoryId("")}>Все</Pill>
+        {topCats.map((c: AnyRec) => (
+          <Pill key={c.id} active={categoryId === c.id} onClick={() => setCategoryId(c.id)}>{c.name}</Pill>
+        ))}
+        <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>Только в наличии</Pill>
+      </div>
+
+      <div className="no-scrollbar mb-5 hidden items-center gap-2 overflow-x-auto pb-1 md:flex">
+        <span className="shrink-0 text-sm font-medium text-[var(--color-muted)]">Цена, ₸:</span>
+        <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
+          inputMode="decimal" placeholder="от" value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label="Минимальная цена материала" />
+        <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
+          inputMode="decimal" placeholder="до" value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label="Максимальная цена материала" />
+        {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>Сбросить цену</GhostButton>}
+      </div>
+
+      {query.isPending ? <SkeletonGrid /> :
+        query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : "Ошибка загрузки"} onRetry={() => query.refetch()} /> :
+        items.length === 0 ? (
+          <EmptyState title="Здесь будет ваша коллекция тканей"
+            text="Добавьте первый материал — сфотографируйте ткань, и она появится здесь."
+            action={<PrimaryButton onClick={() => setAddOpen(true)}>Добавить материал</PrimaryButton>} />
+        ) : view === "grid" ? (
+          <div className="masonry">
+            {items.map((m: AnyRec) => (
+              <Link key={m.id} to="/materials/$id" params={{ id: m.id }}
+                className="group block overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+                <ImgWithFallback src={m.primary_media_url} alt={m.name}
+                  width={m.primary_media_width} height={m.primary_media_height}
+                  className="transition-transform duration-300 group-hover:scale-[1.03]" />
+                <div className="p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-semibold leading-snug">{m.name}</h3>
+                    {m.reserved_qty > 0 && (
+                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">резерв</span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-sm text-[var(--color-muted)]">
+                    Остаток: {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}
+                    {m.unit_cost ? ` · ${money(m.unit_cost)}/${UNITS[m.base_unit] || m.base_unit}` : ""}
+                  </p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <ul className="divide-y divide-[var(--color-line)] overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+            {items.map((m: AnyRec) => (
+              <li key={m.id}>
+                <Link to="/materials/$id" params={{ id: m.id }} className="flex items-center gap-3 p-3">
+                  <span className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl">
+                    <ImgWithFallback src={m.primary_media_url} alt={m.name} className="h-full" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{m.name}</span>
+                    <span className="block text-sm text-[var(--color-muted)]">
+                      {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit} свободно · {num(m.actual_qty)} фактически
+                    </span>
+                  </span>
+                  <span className="text-sm font-medium">{m.unit_cost ? money(m.unit_cost) : ""}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title="Фильтры">
+        <div className="space-y-5">
+          <div>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="filter-category-label">Категория</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="filter-category-label">
+              <Pill active={!draftCategory} onClick={() => setDraftCategory("")}>Все</Pill>
+              {topCats.map((c: AnyRec) => (
+                <Pill key={c.id} active={draftCategory === c.id} onClick={() => setDraftCategory(c.id)}>{c.name}</Pill>
+              ))}
+            </div>
+          </div>
+          <Field label="Сортировка">
+            <Select className={inputCls} value={draftSort} onChange={(e) => setDraftSort(e.target.value)} aria-label="Сортировка">
+              <option value="created_desc">Сначала новые</option>
+              <option value="name">По названию</option>
+              <option value="price">По стоимости</option>
+              <option value="qty">По количеству</option>
+              <option value="last_used">По последнему использованию</option>
+            </Select>
+          </Field>
+          <div>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">Цена за единицу, ₸</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input className={inputCls} inputMode="decimal" placeholder="от" value={draftPriceFrom}
+                onChange={(e) => setDraftPriceFrom(e.target.value)} aria-label="Минимальная цена материала" />
+              <input className={inputCls} inputMode="decimal" placeholder="до" value={draftPriceTo}
+                onChange={(e) => setDraftPriceTo(e.target.value)} aria-label="Максимальная цена материала" />
+            </div>
+          </div>
+          <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>Только в наличии</Pill>
+          <div className="sticky bottom-0 -mx-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+            <GhostButton className="flex-1" onClick={resetFilters}>Сбросить</GhostButton>
+            <PrimaryButton className="flex-1" onClick={applyFilters}>Показать</PrimaryButton>
+          </div>
+        </div>
+      </Sheet>
+      <QuickMaterialSheet open={addOpen} onClose={() => setAddOpen(false)} />
+    </div>
+  );
+}
+
+export function MaterialDetailPage({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const categories = useCategories();
+  const query = useQuery({ queryKey: ["material", id], queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`) });
+  const m = query.data;
+  const [edit, setEdit] = useState<AnyRec | null>(null);
+  const [batchQty, setBatchQty] = useState("");
+  const [batchCost, setBatchCost] = useState("");
+  const [cutLengthM, setCutLengthM] = useState("");
+  const [splitFor, setSplitFor] = useState<string | null>(null);
+  const [splitMm, setSplitMm] = useState("");
+  const [lightbox, setLightbox] = useState<number | null>(null);
+
+  useEffect(() => { if (m && !edit) setEdit({ ...m }); }, [m]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = useMutation({
+    mutationFn: () => patch(`/api/v1/materials/${id}`, {
+      name: edit.name, category_id: edit.category_id || null, material_type: edit.material_type,
+      base_unit: edit.base_unit, description: edit.description || "",
+      colors: edit.colors || [], tags: edit.tags || [],
+      manufacturer: edit.manufacturer || "", sku: edit.sku || "",
+      supplier: edit.supplier || "", product_url: edit.product_url || "",
+      notes: edit.notes || "", fabric_type: edit.fabric_type || "",
+      composition: edit.composition || "", width_mm: edit.width_mm ? Number(edit.width_mm) : null,
+      density_gm2: edit.density_gm2 ? Number(edit.density_gm2) : null,
+      stretch: edit.stretch || "", stretch_direction: edit.stretch_direction || "",
+      shrinkage_percent: edit.shrinkage_percent || null,
+      repeat_mm: edit.repeat_mm ? Number(edit.repeat_mm) : null,
+      transparency: edit.transparency || "", season: edit.season || "",
+      care: edit.care || "", decatized: !!edit.decatized,
+      cutting_notes: edit.cutting_notes || "",
+      primary_media_id: edit.primary_media_id || null,
+      storage_location_id: edit.storage_location_id || null,
+    }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); qc.invalidateQueries({ queryKey: ["materials"] }); toast("Материал сохранён"); },
+    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка сохранения"),
+  });
+
+  const addBatch = useMutation({
+    mutationFn: () => post(`/api/v1/materials/${id}/batches`, {
+      qty: batchQty, unit: m.base_unit, unit_cost: batchCost || null,
+      cuts: cutLengthM ? [{ length_mm: Math.round(Number(cutLengthM) * 1000), width_mm: m.width_mm || 1500 }] : [],
+    }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); setBatchQty(""); setBatchCost(""); setCutLengthM(""); toast("Партия добавлена"); },
+    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка"),
+  });
+
+  if (query.isPending) return <SkeletonGrid count={2} />;
+  if (query.isError || !m) return <ErrorState message="Материал не найден" onRetry={() => query.refetch()} />;
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Link to="/" className="text-sm font-medium text-[var(--color-muted)]">← Каталог материалов</Link>
+      <div className="mt-3 overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+        <ImgWithFallback src={m.primary_media_url} alt={m.name} width={m.primary_media_width} height={m.primary_media_height} className="max-h-[26rem]" />
+      </div>
+
+      {m.media?.length > 0 && (
+        <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
+          {m.media.map((x: AnyRec, idx: number) => (
+            <div key={x.id} className="shrink-0">
+              <button className="block overflow-hidden rounded-2xl" onClick={() => setLightbox(idx)}
+                aria-label="Открыть фотографию">
+                <img src={x.url} alt="" className={`h-24 w-24 object-cover ${edit?.primary_media_id === x.id ? "ring-2 ring-[var(--color-sage)]" : ""}`} />
+              </button>
+              {m.media.length > 1 && (
+                <div className="mt-1 flex justify-between">
+                  <button aria-label="Сместить фото влево" disabled={idx === 0}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
+                    onClick={async () => {
+                      const ids = m.media.map((y: AnyRec) => y.id);
+                      [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+                      await post("/api/v1/media/reorder", { ids });
+                      qc.invalidateQueries({ queryKey: ["material", id] });
+                    }}><ChevronLeft size={16} /></button>
+                  <button aria-label="Сместить фото вправо" disabled={idx === m.media.length - 1}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
+                    onClick={async () => {
+                      const ids = m.media.map((y: AnyRec) => y.id);
+                      [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
+                      await post("/api/v1/media/reorder", { ids });
+                      qc.invalidateQueries({ queryKey: ["material", id] });
+                    }}><ChevronRight size={16} /></button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {lightbox !== null && (m.media || []).length > 0 && (
+        <Lightbox
+          images={(m.media || []).map((x: AnyRec) => ({ src: `/api/v1/media/${x.id}/content`, alt: m.name }))}
+          index={lightbox}
+          onClose={() => setLightbox(null)}
+          onIndex={setLightbox}
+        >
+          {(m.media[lightbox] && edit?.primary_media_id !== m.media[lightbox].id) && (
+            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast("Главное фото выбрано — сохраните карточку"); }}>
+              Сделать главным фото
+            </PrimaryButton>
+          )}
+        </Lightbox>
+      )}
+
+      <label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] font-medium">
+        <Camera size={18} /> Добавить фотографии
+        <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
+          for (const f of Array.from(e.target.files || [])) { await uploadMedia(f, "material", id); }
+          qc.invalidateQueries({ queryKey: ["material", id] });
+          toast("Фотографии добавлены");
+        }} />
+      </label>
+
+      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+        {[
+          ["Фактически", `${num(m.actual_qty)} ${UNITS[m.base_unit] || ""}`],
+          ["В резерве", `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
+          ["Свободно", `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
+        ].map(([label, v]) => (
+          <div key={label} className="rounded-3xl bg-[var(--color-surface)] p-3">
+            <div className="text-lg font-bold">{v}</div>
+            <div className="text-xs text-[var(--color-muted)]">{label}</div>
+          </div>
+        ))}
+      </div>
+
+      {edit && (
+        <form className="mt-6 space-y-4 rounded-3xl bg-[var(--color-surface)] p-5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <h2 className="font-display text-2xl">Карточка материала</h2>
+          <Field label="Название">
+            <input className={inputCls} value={edit.name || ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Категория">
+              <Select className={inputCls} value={edit.category_id || ""} onChange={(e) => setEdit({ ...edit, category_id: e.target.value || null })} aria-label="Категория">
+                <option value="">Не выбрана</option>
+                {(categories.data || []).map((c: AnyRec) => <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Цвета (через запятую)">
+              <input className={inputCls} value={(edit.colors || []).join(", ")}
+                onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Производитель"><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
+            <Field label="Артикул"><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
+          </div>
+          <Field label="Теги (через запятую)">
+            <input className={inputCls} value={(edit.tags || []).join(", ")}
+              onChange={(e) => setEdit({ ...edit, tags: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
+          </Field>
+          <Field label="Описание">
+            <textarea className={inputCls} rows={3} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
+          </Field>
+          <details>
+            <summary className="cursor-pointer py-2 font-semibold">Характеристики ткани</summary>
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <Field label="Тип ткани"><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
+              <Field label="Состав"><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
+              <Field label="Ширина, мм"><input className={inputCls} inputMode="numeric" value={edit.width_mm || ""} onChange={(e) => setEdit({ ...edit, width_mm: e.target.value })} /></Field>
+              <Field label="Плотность, г/м²"><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
+              <Field label="Растяжимость">
+                <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label="Растяжимость">
+                  <option value="">Не указано</option><option value="none">Нет</option><option value="low">Слабая</option>
+                  <option value="medium">Средняя</option><option value="high">Сильная</option>
+                </Select>
+              </Field>
+              <Field label="Сезонность"><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
+              <Field label="Усадка, %"><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
+              <Field label="Раппорт, мм"><input className={inputCls} inputMode="numeric" value={edit.repeat_mm || ""} onChange={(e) => setEdit({ ...edit, repeat_mm: e.target.value })} /></Field>
+            </div>
+            <label className="mt-3 flex min-h-11 items-center gap-2">
+              <input type="checkbox" checked={!!edit.decatized} onChange={(e) => setEdit({ ...edit, decatized: e.target.checked })} className="h-5 w-5" />
+              Проведена предварительная декатировка
+            </label>
+            <Field label="Уход"><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
+            <Field label="Особенности раскроя"><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
+          </details>
+          <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? "Сохранение…" : "Сохранить"}</PrimaryButton>
+          <GhostButton className="w-full text-red-600 dark:text-red-300"
+            onClick={async () => {
+              await patch(`/api/v1/materials/${id}`, { ...edit, name: edit.name, archived: true });
+              toast("Материал архивирован, история сохранена");
+              qc.invalidateQueries({ queryKey: ["materials"] });
+            }}>
+            <Trash2 size={16} /> Архивировать материал
+          </GhostButton>
+        </form>
+      )}
+
+      <section className="mt-6 rounded-3xl bg-[var(--color-surface)] p-5">
+        <h2 className="font-display text-2xl">Партии и отрезы</h2>
+        <ul className="mt-3 space-y-2">
+          {(m.batches || []).map((b: AnyRec) => (
+            <li key={b.id} className="flex flex-wrap justify-between gap-2 rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm">
+              <span>Куплено {num(b.qty_received)} {UNITS[b.unit] || b.unit}</span>
+              <span className="text-[var(--color-muted)]">{b.unit_cost ? `${money(b.unit_cost)}/${UNITS[b.unit] || b.unit}` : "цена не указана"}</span>
+            </li>
+          ))}
+        </ul>
+        <form className="mt-4 grid grid-cols-3 gap-2" onSubmit={(e) => { e.preventDefault(); addBatch.mutate(); }}>
+          <input className={inputCls} inputMode="decimal" placeholder="Кол-во" value={batchQty} onChange={(e) => setBatchQty(e.target.value)} required aria-label="Количество партии" />
+          <input className={inputCls} inputMode="decimal" placeholder="Цена за ед." value={batchCost} onChange={(e) => setBatchCost(e.target.value)} aria-label="Цена за единицу" />
+          <input className={inputCls} inputMode="decimal" placeholder="Отрез, м" value={cutLengthM} onChange={(e) => setCutLengthM(e.target.value)} aria-label="Длина отреза в метрах" />
+          <PrimaryButton type="submit" disabled={addBatch.isPending} className="col-span-3">Добавить покупку</PrimaryButton>
+        </form>
+
+        <h3 className="mt-6 font-semibold">Физические отрезы</h3>
+        <ul className="mt-2 space-y-2">
+          {(m.all_cuts || []).map((c: AnyRec) => (
+            <li key={c.id} className="rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>Осталось {(c.remaining_length_mm / 1000).toFixed(2)} м из {(c.length_mm / 1000).toFixed(2)} м · ширина {c.width_mm} мм{c.is_irregular ? " · нерегулярный" : ""}</span>
+                {c.status === "active" && (
+                  <GhostButton onClick={() => setSplitFor(splitFor === c.id ? null : c.id)}>Разделить</GhostButton>
+                )}
+              </div>
+              {splitFor === c.id && (
+                <div className="mt-2 flex gap-2">
+                  <input className={inputCls} inputMode="numeric" placeholder="Новая часть, мм" value={splitMm} onChange={(e) => setSplitMm(e.target.value)} aria-label="Длина новой части отреза, миллиметры" />
+                  <PrimaryButton onClick={async () => {
+                    await post(`/api/v1/fabric-cuts/${c.id}/split`, { new_length_mm: Number(splitMm) });
+                    qc.invalidateQueries({ queryKey: ["material", id] });
+                    setSplitFor(null); setSplitMm("");
+                    toast("Отрез разделён");
+                  }}>Готово</PrimaryButton>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="mt-6 rounded-3xl bg-[var(--color-surface)] p-5">
+        <h2 className="font-display text-2xl">История использования</h2>
+        {(m.usage || []).length === 0 ? (
+          <p className="mt-2 text-[var(--color-muted)]">Этот материал ещё не расходовался на изделия.</p>
+        ) : (
+          <ul className="mt-3 space-y-2 text-sm">
+            {m.usage.map((u: AnyRec) => (
+              <li key={u.id} className="flex justify-between rounded-2xl bg-[var(--color-bg)] px-4 py-3">
+                <span>{new Date(u.created_at).toLocaleDateString("ru-KZ")} · списание</span>
+                <span className="font-medium">{num(u.qty)} {UNITS[u.unit] || u.unit}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,255 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class TestEmailIn(BaseModel):
+    to: str
+
+
+class SettingsPatch(BaseModel):
+    display_name: str | None = None
+    currency: str | None = None
+    timezone: str | None = None
+    hourly_rate: Decimal | None = None
+    theme: str | None = None
+    length_unit: str | None = None
+    width_unit: str | None = None
+    project_types: list[str] | None = None
+    long_session_warn_hours: int | None = None
+
+
+class NameIn(BaseModel):
+    name: str
+    parent_id: str | None = None
+    sort_order: int = 0
+
+
+class BatchIn(BaseModel):
+    qty: Decimal
+    unit: str
+    unit_cost: Decimal | None = None
+    currency: str = "KZT"
+    supplier: str = ""
+    purchased_at: datetime | None = None
+    comment: str = ""
+    cuts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CutIn(BaseModel):
+    length_mm: int
+    width_mm: int
+    is_irregular: bool = False
+    description: str = ""
+    batch_id: str | None = None
+
+
+class MaterialIn(BaseModel):
+    name: str
+    category_id: str | None = None
+    material_type: str = "fabric"
+    base_unit: str = "m"
+    units_per_package: Decimal | None = None
+    description: str = ""
+    colors: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    manufacturer: str = ""
+    sku: str = ""
+    storage_location_id: str | None = None
+    supplier: str = ""
+    product_url: str = ""
+    notes: str = ""
+    fabric_type: str = ""
+    composition: str = ""
+    width_mm: int | None = None
+    density_gm2: int | None = None
+    stretch: str = ""
+    stretch_direction: str = ""
+    shrinkage_percent: Decimal | None = None
+    repeat_mm: int | None = None
+    transparency: str = ""
+    season: str = ""
+    care: str = ""
+    decatized: bool = False
+    cutting_notes: str = ""
+    primary_media_id: str | None = None
+    archived: bool | None = None
+
+
+class QuickMaterialIn(BaseModel):
+    name: str
+    category_id: str | None = None
+    material_type: str = "fabric"
+    qty: Decimal | None = None
+    unit: str = "m"
+    unit_cost: Decimal | None = None
+    total_cost: Decimal | None = None
+    width_mm: int | None = None
+    media_id: str | None = None
+    cuts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ReservationIn(BaseModel):
+    project_id: str
+    material_id: str
+    batch_id: str | None = None
+    cut_id: str | None = None
+    project_material_id: str | None = None
+    qty: Decimal
+    unit: str
+
+
+class AdjustmentIn(BaseModel):
+    material_id: str
+    batch_id: str | None = None
+    qty_delta: Decimal
+    unit: str
+    comment: str = ""
+    idempotency_key: str | None = None
+
+
+class ProjectIn(BaseModel):
+    name: str
+    project_type: str = "Прочее"
+    size: str = ""
+    description: str = ""
+    status: str | None = None
+    planned_deadline: datetime | None = None
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    hourly_rate: Decimal | None = None
+    planned_duration_seconds: int | None = None
+    primary_media_id: str | None = None
+    archived: bool | None = None
+
+
+class ProjectMaterialIn(BaseModel):
+    material_id: str | None = None
+    batch_id: str | None = None
+    cut_id: str | None = None
+    temp_name: str = ""
+    planned_qty: Decimal = Decimal(0)
+    unit: str = "m"
+    planned_unit_cost: Decimal | None = None
+    comment: str = ""
+
+
+class ConsumptionIn(BaseModel):
+    material_id: str
+    batch_id: str | None = None
+    cut_id: str | None = None
+    project_material_id: str | None = None
+    actual_qty: Decimal
+    waste_qty: Decimal = Decimal(0)
+    unit: str | None = None
+    idempotency_key: str | None = None
+
+
+class CompleteIn(BaseModel):
+    consumptions: list[ConsumptionIn] = Field(default_factory=list)
+
+
+class ExpenseIn(BaseModel):
+    name: str
+    amount: Decimal
+    currency: str = "KZT"
+    comment: str = ""
+
+
+class SessionStartIn(BaseModel):
+    project_id: str
+    stage_id: str | None = None
+    hourly_rate: Decimal | None = None
+
+
+class SessionManualIn(BaseModel):
+    project_id: str
+    duration_seconds: int
+    stage_id: str | None = None
+    hourly_rate: Decimal | None = None
+    comment: str = ""
+
+
+class SessionPatch(BaseModel):
+    duration_seconds: int | None = None
+    hourly_rate: Decimal | None = None
+    comment: str | None = None
+    stage_id: str | None = None
+
+
+class StageChangeIn(BaseModel):
+    stage_id: str | None = None
+
+
+class CollectionIn(BaseModel):
+    name: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    cover_media_id: str | None = None
+
+
+class CollectionItemIn(BaseModel):
+    kind: str
+    ref_id: str | None = None
+    media_id: str | None = None
+    url: str = ""
+    title: str = ""
+    text: str = ""
+    sort_order: int | None = None
+
+
+class ReorderIn(BaseModel):
+    item_ids: list[str]
+
+
+class PatternIn(BaseModel):
+    name: str
+    project_type: str = ""
+    author: str = ""
+    sizes: str = ""
+    purchase_cost: Decimal | None = None
+    recommended_usage: str = ""
+    recommended_width_mm: int | None = None
+    recommended_materials: str = ""
+    url: str = ""
+    instructions: str = ""
+    notes: str = ""
+    primary_media_id: str | None = None
+
+
+class JournalIn(BaseModel):
+    text: str = ""
+    kind: str = "note"
+    media_ids: list[str] = Field(default_factory=list)
+    stage_id: str | None = None
+
+
+class ShoppingIn(BaseModel):
+    name: str
+    material_id: str | None = None
+    project_id: str | None = None
+    qty: Decimal | None = None
+    unit: str = "m"
+    estimated_cost: Decimal | None = None
+    store: str = ""
+    url: str = ""
+
+
+class PurchaseIn(BaseModel):
+    material_id: str | None = None
+    name: str | None = None
+    material_type: str = "fabric"
+    category_id: str | None = None
+    qty: Decimal
+    unit: str
+    unit_cost: Decimal | None = None
+    project_id: str | None = None
+    reserve_for_project: bool = False
+    width_mm: int | None = None

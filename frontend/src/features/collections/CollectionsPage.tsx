@@ -1,0 +1,273 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Camera, GripVertical, Link2, NotebookPen, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import {
+  EmptyState, ErrorState, Field, GhostButton, ImgWithFallback, Pill, PrimaryButton,
+  Sheet, SkeletonGrid, inputCls,
+} from "../../components/ui";
+import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { toast } from "../../lib/hooks";
+
+export function CollectionsPage() {
+  const search = useSearch({ strict: false }) as { add?: string };
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  useEffect(() => {
+    if (search.add === "collection") { setOpen(true); navigate({ to: "/collections", search: {} }); }
+  }, [search.add, navigate]);
+
+  const query = useQuery({ queryKey: ["collections"], queryFn: () => get<AnyRec[]>("/api/v1/collections") });
+  const create = useMutation({
+    mutationFn: () => post("/api/v1/collections", { name: name.trim(), description: desc }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); setOpen(false); setName(""); setDesc(""); toast("Подборка создана"); },
+    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка"),
+  });
+
+  return (
+    <div>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">Подборки</h1>
+          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">Мудборды тканей, референсов и идей</p>
+        </div>
+        <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={18} /> Новая</GhostButton>
+      </div>
+      {query.isPending ? <SkeletonGrid /> :
+        query.isError ? <ErrorState message="Не удалось загрузить подборки" onRetry={() => query.refetch()} /> :
+        !(query.data || []).length ? (
+          <EmptyState title="Соберите свою первую доску"
+            text="Соберите ткани, выкройки и референсы для будущего проекта."
+            action={<PrimaryButton onClick={() => setOpen(true)}>Создать подборку</PrimaryButton>} />
+        ) : (
+          <div className="masonry">
+            {(query.data || []).map((c: AnyRec) => (
+              <Link key={c.id} to="/collections/$id" params={{ id: c.id }}
+                className="block overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+                {c.cover_url ? (
+                  <img src={c.cover_url} alt={c.name} className="w-full object-cover" loading="lazy" />
+                ) : (
+                  <div className="grid grid-cols-2">
+                    {(c.thumb_urls || []).slice(0, 4).map((u: string, i: number) => (
+                      <img key={i} src={u} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                    ))}
+                    {!(c.thumb_urls || []).length && (
+                      <div className="col-span-2 flex aspect-[4/3] items-center justify-center bg-[var(--color-sage)] font-display text-2xl">{c.name}</div>
+                    )}
+                  </div>
+                )}
+                <div className="p-3">
+                  <h3 className="font-semibold">{c.name}</h3>
+                  <p className="text-sm text-[var(--color-muted)]">{c.items_count} эл. · подборка не резервирует материалы</p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      <Sheet open={open} onClose={() => setOpen(false)} title="Новая подборка">
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+          <Field label="Название"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="Летний гардероб" /></Field>
+          <Field label="Описание"><textarea className={inputCls} rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+          <PrimaryButton type="submit" disabled={create.isPending} className="w-full">Создать</PrimaryButton>
+        </form>
+      </Sheet>
+    </div>
+  );
+}
+
+export function CollectionDetailPage({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const query = useQuery({ queryKey: ["collection", id], queryFn: () => get<AnyRec>(`/api/v1/collections/${id}`) });
+  const c = query.data;
+  const [addOpen, setAddOpen] = useState(false);
+  const [tab, setTab] = useState<"material" | "link" | "note" | "photo">("material");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkTitle, setLinkTitle] = useState("");
+  const [noteText, setNoteText] = useState("");
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [touchDragId, setTouchDragId] = useState<string | null>(null);
+  const [touchOverId, setTouchOverId] = useState<string | null>(null);
+
+  const materials = useQuery({ queryKey: ["materials-picker"], queryFn: () => get<AnyRec>("/api/v1/materials?page_size=100"), enabled: addOpen && tab === "material" });
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["collection", id] });
+
+  const reorderTo = async (targetIndex: number) => {
+    if (!dragId || !c) return;
+    const ids = c.items.map((i: AnyRec) => i.id).filter((x: string) => x !== dragId);
+    ids.splice(targetIndex, 0, dragId);
+    await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids });
+    setDragId(null);
+    invalidate();
+  };
+
+  // Сенсорное перетаскивание (Pointer Events): ручка захватывает указатель,
+  // цель определяется по elementFromPoint, порядок сохраняется на отпускании.
+  const finishTouchDrag = async () => {
+    if (touchDragId && touchOverId && touchDragId !== touchOverId && c) {
+      const ids = c.items.map((i: AnyRec) => i.id).filter((x: string) => x !== touchDragId);
+      const targetIdx = c.items.findIndex((i: AnyRec) => i.id === touchOverId);
+      ids.splice(targetIdx, 0, touchDragId);
+      await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids });
+      invalidate();
+      qc.invalidateQueries({ queryKey: ["collections"] });
+    }
+    setTouchDragId(null);
+    setTouchOverId(null);
+  };
+
+  if (query.isPending) return <SkeletonGrid count={4} />;
+  if (query.isError || !c) return <ErrorState message="Подборка не найдена" onRetry={() => query.refetch()} />;
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <Link to="/collections" className="text-sm font-medium text-[var(--color-muted)]">← Подборки</Link>
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">{c.name}</h1>
+          {c.description && <p className="text-[var(--color-muted)]">{c.description}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <GhostButton onClick={() => setAddOpen(true)}><Plus size={16} /> Добавить</GhostButton>
+          <PrimaryButton onClick={async () => {
+            const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
+            toast("Изделие создано из подборки");
+            navigate({ to: "/projects/$id", params: { id: p.id } });
+          }}>Создать изделие</PrimaryButton>
+        </div>
+      </div>
+
+      {(c.items || []).length === 0 ? (
+        <div className="mt-6">
+          <EmptyState title="Пока пусто" text="Добавьте ткани из каталога, ссылку на референс или собственное фото."
+            action={<PrimaryButton onClick={() => setAddOpen(true)}>Добавить элемент</PrimaryButton>} />
+        </div>
+      ) : (
+        <div className="masonry mt-6">
+          {c.items.map((it: AnyRec, idx: number) => (
+            <div key={it.id} draggable data-item-id={it.id}
+              onDragStart={() => setDragId(it.id)}
+              onDragEnd={() => setDragId(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => reorderTo(idx)}
+              className={`overflow-hidden rounded-3xl bg-[var(--color-surface)] ${
+                touchOverId === it.id && touchDragId !== it.id ? "ring-2 ring-[var(--color-sage)]" : ""
+              } ${touchDragId === it.id ? "opacity-60" : ""}`}>
+              <div className="flex items-center justify-between px-3 pt-2 text-[var(--color-muted)]">
+                <button type="button" aria-label="Перетащить элемент"
+                  className="flex h-12 w-12 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* синтетические события */ }
+                    setTouchDragId(it.id);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!touchDragId) return;
+                    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-item-id]");
+                    setTouchOverId(el?.getAttribute("data-item-id") ?? null);
+                  }}
+                  onPointerUp={() => { void finishTouchDrag(); }}
+                  onPointerCancel={() => { setTouchDragId(null); setTouchOverId(null); }}>
+                  <GripVertical size={18} aria-hidden="true" />
+                </button>
+                <span className="text-xs">{it.kind}</span>
+                <button aria-label="Удалить элемент подборки" className="flex h-12 w-12 items-center justify-center text-red-600 dark:text-red-300"
+                  onClick={async () => { await del(`/api/v1/collections/${id}/items/${it.id}`); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] }); }}>
+                  <Trash2 size={16} />
+                </button>
+              </div>
+              {it.thumb_url ? (
+                <img src={it.thumb_url} alt={it.ref_name || "Элемент подборки"} className="w-full object-cover" loading="lazy" />
+              ) : it.kind === "link" ? (
+                <a href={it.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 p-4 font-medium text-[var(--color-success)]">
+                  <Link2 size={18} /> {it.title || it.url}
+                </a>
+              ) : it.kind === "note" ? (
+                <p className="flex items-start gap-2 p-4"><NotebookPen size={18} className="mt-0.5 shrink-0" /> {it.text}</p>
+              ) : (
+                <ImgWithFallback src={null} alt={it.ref_name || "Элемент"} />
+              )}
+              {(it.ref_name || it.title) && it.kind !== "link" && (
+                <div className="p-3 font-medium">{it.ref_name || it.title}</div>
+              )}
+              <div className="flex gap-1 px-3 pb-3 md:hidden">
+                <button className="rounded-full border border-[var(--color-line)] px-3 py-2 text-xs" disabled={idx === 0}
+                  onClick={async () => {
+                    const ids = c.items.map((x: AnyRec) => x.id);
+                    [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+                    await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids }); invalidate();
+                  }}>Выше</button>
+                <button className="rounded-full border border-[var(--color-line)] px-3 py-2 text-xs" disabled={idx === c.items.length - 1}
+                  onClick={async () => {
+                    const ids = c.items.map((x: AnyRec) => x.id);
+                    [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
+                    await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids }); invalidate();
+                  }}>Ниже</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title="Элемент подборки">
+        <div className="mb-4 flex flex-wrap gap-2">
+          <Pill active={tab === "material"} onClick={() => setTab("material")}>Ткань из каталога</Pill>
+          <Pill active={tab === "photo"} onClick={() => setTab("photo")}>Фото</Pill>
+          <Pill active={tab === "link"} onClick={() => setTab("link")}>Ссылка</Pill>
+          <Pill active={tab === "note"} onClick={() => setTab("note")}>Заметка</Pill>
+        </div>
+        {tab === "material" && (
+          <div className="grid max-h-[55dvh] grid-cols-3 gap-2 overflow-y-auto">
+            {(materials.data?.items || []).map((m: AnyRec) => (
+              <button key={m.id} className="overflow-hidden rounded-2xl bg-[var(--color-bg)] text-left"
+                onClick={async () => {
+                  await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
+                  setAddOpen(false); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] });
+                }}>
+                <ImgWithFallback src={m.primary_media_url} alt={m.name} />
+                <span className="block p-2 text-xs font-medium">{m.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === "photo" && (
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-3xl border border-dashed border-[var(--color-line)] py-10">
+            <Camera size={26} /> Загрузить фото референса
+            <input type="file" accept="image/*" className="sr-only" onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              const media = await uploadMedia(f, "collection", id);
+              await post(`/api/v1/collections/${id}/items`, { kind: "media", media_id: media.id, title: f.name });
+              setAddOpen(false); invalidate();
+            }} />
+          </label>
+        )}
+        {tab === "link" && (
+          <form className="space-y-3" onSubmit={async (e) => {
+            e.preventDefault();
+            await post(`/api/v1/collections/${id}/items`, { kind: "link", url: linkUrl, title: linkTitle });
+            setAddOpen(false); setLinkUrl(""); setLinkTitle(""); invalidate();
+          }}>
+            <Field label="Ссылка"><input className={inputCls} type="url" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} required placeholder="https://…" /></Field>
+            <Field label="Подпись"><input className={inputCls} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} /></Field>
+            <PrimaryButton type="submit" className="w-full">Добавить ссылку</PrimaryButton>
+          </form>
+        )}
+        {tab === "note" && (
+          <form className="space-y-3" onSubmit={async (e) => {
+            e.preventDefault();
+            await post(`/api/v1/collections/${id}/items`, { kind: "note", text: noteText });
+            setAddOpen(false); setNoteText(""); invalidate();
+          }}>
+            <Field label="Заметка"><textarea className={inputCls} rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} required /></Field>
+            <PrimaryButton type="submit" className="w-full">Добавить заметку</PrimaryButton>
+          </form>
+        )}
+      </Sheet>
+    </div>
+  );
+}

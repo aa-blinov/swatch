@@ -1,0 +1,71 @@
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function csrfToken(): string {
+  const m = document.cookie.match(/(?:^|;\s*)swatch_csrf=([^;]*)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && typeof init.body === "string") headers.set("Content-Type", "application/json");
+  const method = (init.method || "GET").toUpperCase();
+  if (!["GET", "HEAD"].includes(method)) {
+    const token = csrfToken();
+    if (token) headers.set("X-CSRF-Token", token);
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "offline", "Нет соединения с сервером");
+  }
+  if (!res.ok) {
+    let code = "http_error";
+    let message = `Ошибка ${res.status}`;
+    try {
+      const data = await res.json();
+      code = data?.error?.code || code;
+      message = data?.error?.message || message;
+    } catch { /* не JSON */ }
+    throw new ApiError(res.status, code, message);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const get = <T>(path: string) => api<T>(path);
+export const post = <T>(path: string, body: unknown) =>
+  api<T>(path, { method: "POST", body: JSON.stringify(body) });
+export const patch = <T>(path: string, body: unknown) =>
+  api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+export const del = <T>(path: string) => api<T>(path, { method: "DELETE" });
+
+export async function uploadMedia(file: File, ownerType?: string, ownerId?: string) {
+  const form = new FormData();
+  form.append("file", file);
+  const qs = new URLSearchParams();
+  if (ownerType) qs.set("owner_type", ownerType);
+  if (ownerId) qs.set("owner_id", ownerId);
+  const path = `/api/v1/media/upload${qs.toString() ? `?${qs}` : ""}`;
+  const headers = new Headers();
+  const token = csrfToken();
+  if (token) headers.set("X-CSRF-Token", token);
+  const res = await fetch(path, { method: "POST", body: form, headers, credentials: "same-origin" });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.error?.code || "upload_failed", data?.error?.message || "Не удалось загрузить файл");
+  }
+  return res.json();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyRec = any;

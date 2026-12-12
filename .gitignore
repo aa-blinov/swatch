@@ -1,0 +1,15 @@
+.env
+backend/.venv/
+backend/swatch.db
+backend/media/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+workers/api/node_modules/
+workers/api/.wrangler/
+__pycache__/
+*.pyc
+.pytest_cache/
+backups/
+# Приватные ключи и сертификаты локальной проверки HTTPS
+infrastructure/certs/*.pem
