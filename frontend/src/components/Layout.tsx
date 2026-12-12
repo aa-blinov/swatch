@@ -1,11 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Check, FolderOpen, Layers, Pause, Play, Plus, Scissors, Share, Square, User, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
+import { get, type AnyRec } from "../lib/api";
 import { clock } from "../lib/format";
-import { toast } from "../lib/hooks";
-import { useMe } from "../lib/hooks";
+import { toast, useMe, useStages } from "../lib/hooks";
+import { Field, PrimaryButton, Select, Sheet, inputCls } from "./ui";
 import { useTheme } from "../lib/theme";
 
 function NavItem({ to, icon, label, active, indicator = false }: {
@@ -40,6 +42,22 @@ export function Layout() {
   const [deferredInstall, setDeferredInstall] = useState<any>(null);
   const [installVisible, setInstallVisible] = useState(false);
   const [isIos, setIsIos] = useState(false);
+  const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  const [timerProjectId, setTimerProjectId] = useState("");
+  const [timerStageId, setTimerStageId] = useState("");
+  const stages = useStages();
+  const timerProjectsQuery = useQuery({
+    queryKey: ["timer-picker-projects"],
+    queryFn: () => get<AnyRec>("/api/v1/projects?page_size=100"),
+    enabled: timerSheetOpen,
+  });
+  const pickableProjects = ((timerProjectsQuery.data?.items || []) as AnyRec[]).filter(
+    (p) => !["completed", "cancelled", "archived"].includes(p.status),
+  );
+  const pickedProjectId = timerProjectId
+    || pickableProjects.find((p) => p.status === "in_progress")?.id
+    || pickableProjects[0]?.id
+    || "";
 
   useEffect(() => {
     try {
@@ -99,8 +117,35 @@ export function Layout() {
     }
   };
 
+  const startCentralTimer = async () => {
+    const project = pickableProjects.find((p) => p.id === pickedProjectId);
+    if (!project) return;
+    const localId = crypto.randomUUID();
+    const stageName = (stages.data || []).find((s: AnyRec) => s.id === timerStageId)?.name || "";
+    try {
+      await act(
+        "start",
+        { project_id: pickedProjectId, stage_id: timerStageId || null, __local_id: localId },
+        {
+          id: localId, project_id: pickedProjectId, project_name: project.name,
+          status: "running", accumulated_seconds: 0, started_at: new Date().toISOString(),
+          stage_name: stageName, hourly_rate: project.hourly_rate ?? null,
+        },
+      );
+      setTimerSheetOpen(false);
+      toast(`Таймер запущен: ${project.name}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Не удалось запустить таймер");
+    }
+  };
+
+  const onCenterTimer = () => {
+    if (!session) { setTimerSheetOpen(true); return; }
+    void pauseOrResume();
+  };
+
   return (
-    <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(5.5rem+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-8">
+    <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(6.5rem+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-8">
       {/* Десктоп + шапка мобильной */}
       <header className="sticky top-0 z-30 border-b border-[var(--color-line)] bg-[var(--color-bg)] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3">
@@ -201,6 +246,41 @@ export function Layout() {
         </div>
       )}
 
+      {/* Центральный таймер: запуск из шита (изделие+этап), пауза/продолжить — повторным нажатием */}
+      <Sheet open={timerSheetOpen} onClose={() => setTimerSheetOpen(false)} title="Таймер работы">
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--color-muted)]">
+            Выберите изделие и этап. Во время работы таймер можно ставить на паузу центральной кнопкой внизу экрана.
+          </p>
+          {pickableProjects.length === 0 ? (
+            <p className="rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
+              Активных изделий нет — сначала создайте изделие в разделе «Изделия».
+            </p>
+          ) : (
+            <>
+              <Field label="Изделие">
+                <Select className={inputCls} value={pickedProjectId} onChange={(e) => setTimerProjectId(e.target.value)} aria-label="Изделие для таймера">
+                  {pickableProjects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}{p.status === "in_progress" ? " — в работе" : ""}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Этап работы (необязательно)">
+                <Select className={inputCls} value={timerStageId} onChange={(e) => setTimerStageId(e.target.value)} aria-label="Этап работы">
+                  <option value="">Без этапа</option>
+                  {(stages.data || []).map((s: AnyRec) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </Select>
+              </Field>
+              <PrimaryButton className="w-full" disabled={!pickedProjectId} onClick={() => void startCentralTimer()}>
+                <Play size={18} /> Начать работу
+              </PrimaryButton>
+            </>
+          )}
+        </div>
+      </Sheet>
+
       {/* FAB */}
       <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
         {addOpen && (
@@ -221,7 +301,22 @@ export function Layout() {
         <div className="grid grid-cols-5">
           <NavItem to="/" indicator icon={<Layers size={22} />} label="Материалы" active={pathname === "/"} />
           <NavItem to="/collections" indicator icon={<FolderOpen size={22} />} label="Подборки" active={pathname.startsWith("/collections")} />
-          <span className="flex items-center justify-center" aria-hidden="true"><span className="h-12 w-12" /></span>
+          <span className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onCenterTimer}
+              aria-label={session ? (session.status === "running" ? "Пауза таймера" : "Продолжить таймер") : "Запустить таймер"}
+              title={session ? (session.status === "running" ? "Пауза" : "Продолжить") : "Запустить таймер"}
+              className="absolute -top-5 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
+            >
+              {session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
+              {session && (
+                <span className="font-mono text-[10px] font-bold leading-none tabular-nums">
+                  {clock(elapsed).replace(/^00:/, "")}
+                </span>
+              )}
+            </button>
+          </span>
           <NavItem to="/projects" indicator icon={<Scissors size={22} />} label="Изделия" active={pathname.startsWith("/projects")} />
           <NavItem to="/profile" indicator icon={<User size={22} />} label="Профиль" active={pathname.startsWith("/profile")} />
         </div>

@@ -377,7 +377,9 @@ function SettingsTab() {
           <textarea className={inputCls} rows={5} value={typesText ?? (s.project_types || []).join("\n")} onChange={(e) => setTypesText(e.target.value)} />
         </Field>
         <p className="text-sm text-[var(--color-muted)]">Длина ткани по умолчанию — метры, ширина — сантиметры. Смена валюты не пересчитывает историю.</p>
-        <PrimaryButton type="submit">Сохранить настройки</PrimaryButton>
+        <div className="sticky bottom-[calc(9rem+env(safe-area-inset-bottom))] z-10 -mx-5 bg-[var(--color-surface)] px-5 pb-3 pt-3 md:bottom-24">
+          <PrimaryButton type="submit" className="w-full">Сохранить настройки</PrimaryButton>
+        </div>
       </form>
 
       <section className="rounded-3xl bg-[var(--color-surface)] p-5">

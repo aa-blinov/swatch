@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Camera, ChevronLeft, ChevronRight, List, LayoutGrid, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, ImagePlus, List, LayoutGrid, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -24,6 +24,11 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
   const [widthCm, setWidthCm] = useState("150");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string>("");
+  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) { setFile(f); setPreview(URL.createObjectURL(f)); }
+    e.target.value = "";
+  };
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -51,24 +56,37 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
 
   return (
     <Sheet open={open} onClose={onClose} title="Новый материал">
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
-        <label className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-3xl border border-dashed border-[var(--color-line)] py-8 text-center ${preview ? "" : ""}`}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
+        <div className="rounded-3xl border border-dashed border-[var(--color-line)] p-3">
           {preview ? (
-            <img src={preview} alt="Фото ткани" className="max-h-48 w-full rounded-2xl object-cover" />
+            <div className="relative">
+              <img src={preview} alt="Фото ткани" className="h-28 w-full rounded-2xl object-cover" />
+              <button type="button" aria-label="Убрать фотографию" title="Убрать фотографию"
+                className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
+                onClick={() => { setFile(null); setPreview(""); }}>
+                <X size={18} />
+              </button>
+            </div>
           ) : (
-            <>
-              <Camera size={28} className="text-[var(--color-muted)]" />
-              <span className="font-medium">Сфотографировать или выбрать фото</span>
-              <span className="text-sm text-[var(--color-muted)]">Ткань можно будет дополнить позже</span>
-            </>
+            <div className="flex flex-col items-center gap-1 py-3 text-center">
+              <Camera size={26} className="text-[var(--color-muted)]" />
+              <span className="font-medium">Добавьте фотографию ткани</span>
+              <span className="text-sm text-[var(--color-muted)]">С камеры или из галереи телефона</span>
+            </div>
           )}
-          <input type="file" accept="image/*" capture="environment" className="sr-only"
-            aria-label="Фотография материала"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) { setFile(f); setPreview(URL.createObjectURL(f)); }
-            }} />
-        </label>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
+              <Camera size={18} /> Камера
+              <input type="file" accept="image/*" capture="environment" className="sr-only"
+                aria-label="Сфотографировать ткань" onChange={handlePhoto} />
+            </label>
+            <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
+              <ImagePlus size={18} /> Галерея
+              <input type="file" accept="image/*" className="sr-only"
+                aria-label="Выбрать ткань из галереи" onChange={handlePhoto} />
+            </label>
+          </div>
+        </div>
         <Field label="Название">
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="Например, лён шалфейный" />
         </Field>
@@ -516,7 +534,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <Field label="Уход"><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
             <Field label="Особенности раскроя"><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
           </details>
-          <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? "Сохранение…" : "Сохранить"}</PrimaryButton>
+          <div className="sticky bottom-[calc(9rem+env(safe-area-inset-bottom))] z-10 -mx-5 bg-[var(--color-surface)] px-5 pb-3 pt-3 md:bottom-24">
+            <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? "Сохранение…" : "Сохранить"}</PrimaryButton>
+          </div>
           <GhostButton className="w-full text-red-600 dark:text-red-300"
             onClick={async () => {
               await patch(`/api/v1/materials/${id}`, { ...edit, name: edit.name, archived: true });

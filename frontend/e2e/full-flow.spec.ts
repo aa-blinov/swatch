@@ -45,7 +45,7 @@ test("полный сценарий пошива", async ({ page }) => {
   // 2. Материал с фотографией (быстрая форма)
   await page.getByRole("button", { name: "Добавить", exact: true }).first().click();
   const sheet = page.getByRole("dialog", { name: "Новый материал" });
-  await sheet.locator('input[type="file"]').setInputFiles(
+  await sheet.locator('input[aria-label="Выбрать ткань из галереи"]').setInputFiles(
     path.join(process.cwd(), "e2e", "fixtures", "fabric.png"),
   );
   await sheet.getByPlaceholder("Например, лён шалфейный").fill(matName);

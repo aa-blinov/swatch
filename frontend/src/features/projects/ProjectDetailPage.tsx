@@ -509,7 +509,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           <h2 className="font-display text-2xl">Галерея{gallery.length ? ` · ${gallery.length}` : ""}</h2>
           <label className="flex min-h-12 cursor-pointer shrink-0 items-center gap-2 rounded-full border border-[var(--color-line)] px-4 text-sm font-medium">
             <Camera size={18} /> Добавить фото
-            <input type="file" accept="image/*" capture="environment" multiple className="sr-only" aria-label="Фотографии изделия"
+            <input type="file" accept="image/*" multiple className="sr-only" aria-label="Фотографии изделия из галереи или камеры"
               onChange={async (e) => {
                 for (const f of Array.from(e.target.files || [])) {
                   await uploadMedia(f, "project", id);
