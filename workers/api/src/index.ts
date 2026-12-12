@@ -22,7 +22,7 @@ const MONEY_COLS = new Set([
   "purchase_cost", "cost_share", "estimated_cost", "total_cost", "total_price", "prepayment",
 ]);
 const JSON_COLS = new Set(["tags", "colors", "project_types", "media_ids", "breakdown"]);
-const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs"]);
+const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs", "is_current"]);
 
 function mapRow(row: any): any {
   if (!row) return row;
@@ -1064,12 +1064,6 @@ async function validateOrder(db: D1Database, userId: string, data: any, currentI
   if (total !== null && prepay !== null && prepay > total) {
     throw err("prepayment_exceeds_price", "Предоплата больше цены заказа", 400);
   }
-  const projectId = data.project_id || null;
-  if (projectId) {
-    await own(db, "projects", userId, projectId, "Изделие");
-    const ex = await one(db, "SELECT id FROM orders WHERE project_id=? AND id<>?", projectId, currentId || "");
-    if (ex) throw err("order_for_project_exists", "У этого изделия уже есть заказ", 409);
-  }
   let currency = String(data.currency || "").toUpperCase();
   if (!currency) {
     const settings = await one(db, "SELECT currency FROM user_settings WHERE user_id=?", userId);
@@ -1077,37 +1071,93 @@ async function validateOrder(db: D1Database, userId: string, data: any, currentI
   }
   return {
     client_name: client, contact: data.contact || "", description: data.description || "",
-    project_id: projectId, status, deadline: data.deadline || null,
+    status, deadline: data.deadline || null,
     total_price: total, prepayment: prepay, currency: currency.slice(0, 8), notes: data.notes || "",
   };
 }
+async function orderProjectLinks(db: D1Database, orderId: string) {
+  return all(db, "SELECT * FROM order_projects WHERE order_id=? ORDER BY sort_order, created_at", orderId);
+}
+async function resolveOrderProjects(db: D1Database, userId: string, data: any,
+  currentOrderId: string | null = null, existingIds: string[] = [], existingCurrent: string | null = null) {
+  let rawIds: any[] | null = null;
+  if (data.project_ids !== undefined && data.project_ids !== null) rawIds = [...data.project_ids];
+  else if (data.project_id) rawIds = [data.project_id];
+  else if (existingIds.length) rawIds = [...existingIds];
+  else rawIds = [];
+  if (data.project_id && rawIds && !rawIds.map(String).includes(String(data.project_id))) {
+    rawIds.push(data.project_id);
+  }
+  const ids: string[] = [];
+  for (const raw of rawIds) {
+    const pid = String(raw || "");
+    if (pid && !ids.includes(pid)) ids.push(pid);
+  }
+  for (const pid of ids) {
+    await own(db, "projects", userId, pid, "Изделие");
+    const ex = await one(db, "SELECT id FROM order_projects WHERE project_id=? AND order_id<>?", pid, currentOrderId || "");
+    if (ex) throw err("order_for_project_exists", "У этого изделия уже есть заказ", 409);
+  }
+  let current = data.current_project_id ? String(data.current_project_id) : null;
+  if (!current && existingCurrent && ids.includes(existingCurrent)) current = existingCurrent;
+  if (!current && ids.length) current = ids[0];
+  if (current && !ids.includes(current)) {
+    throw err("invalid_order_current_project", "Текущее изделие должно быть в списке изделий заказа", 400);
+  }
+  return { ids, current };
+}
+async function syncOrderProjects(db: D1Database, userId: string, orderId: string, ids: string[], current: string | null) {
+  await run(db, "DELETE FROM order_projects WHERE order_id=?", orderId);
+  for (let i = 0; i < ids.length; i++) {
+    await insert(db, "order_projects", {
+      id: uuid(), user_id: userId, order_id: orderId, project_id: ids[i],
+      sort_order: i, is_current: ids[i] === current, created_at: nowISO(),
+    });
+  }
+}
 async function orderExtra(db: D1Database, userId: string, o: any) {
   const extra: any = {
-    project_name: null, project_status: null, balance_due: null,
+    project_id: null, current_project_id: null, project_name: null, project_status: null,
+    project_ids: [], projects: [], balance_due: null,
     planned_cost: null, actual_cost: null, profit: null, profit_basis: null, has_unknown_costs: false,
   };
   if (o.total_price !== null && o.total_price !== undefined) {
     extra.balance_due = round2(Number(o.total_price) - Number(o.prepayment || 0));
   }
-  if (o.project_id) {
-    const p = await one(db, "SELECT * FROM projects WHERE id=? AND user_id=?", o.project_id, userId);
-    if (p) {
-      const cost = await projectCost(db, userId, p);
-      const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
-      extra.project_name = p.name;
-      extra.project_status = p.status;
-      extra.planned_cost = cost.planned_total;
-      extra.actual_cost = snap ? Number(snap.total_cost) : cost.actual_total;
-      extra.has_unknown_costs = cost.has_unknown_costs;
-      if (o.total_price !== null && o.total_price !== undefined) {
-        if (snap) {
-          extra.profit = round2(Number(o.total_price) - Number(snap.total_cost));
-          extra.profit_basis = "snapshot";
-        } else {
-          extra.profit = round2(Number(o.total_price) - Number(cost.planned_total));
-          extra.profit_basis = "planned";
-        }
-      }
+  const links = await orderProjectLinks(db, o.id);
+  let plannedTotal = 0;
+  let actualTotal = 0;
+  let allSnapshot = links.length > 0;
+  for (const link of links) {
+    const p = await one(db, "SELECT * FROM projects WHERE id=? AND user_id=?", link.project_id, userId);
+    if (!p) { allSnapshot = false; continue; }
+    const cost = await projectCost(db, userId, p);
+    const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
+    const planned = Number(cost.planned_total || 0);
+    const actual = snap ? Number(snap.total_cost || 0) : Number(cost.actual_total || 0);
+    plannedTotal += planned;
+    actualTotal += actual;
+    if (!snap) allSnapshot = false;
+    if (cost.has_unknown_costs) extra.has_unknown_costs = true;
+    extra.projects.push({
+      id: p.id, project_id: p.id, name: p.name, status: p.status,
+      is_current: !!link.is_current, sort_order: Number(link.sort_order || 0),
+      planned_cost: round2(planned), actual_cost: round2(actual),
+      has_snapshot: !!snap, primary_media_url: mediaUrl(p.primary_media_id),
+    });
+  }
+  extra.project_ids = extra.projects.map((p: any) => p.project_id);
+  if (extra.projects.length) {
+    extra.planned_cost = round2(plannedTotal);
+    extra.actual_cost = round2(actualTotal);
+    const current = extra.projects.find((p: any) => p.is_current) || extra.projects[0];
+    extra.project_id = current.project_id;
+    extra.current_project_id = current.project_id;
+    extra.project_name = current.name;
+    extra.project_status = current.status;
+    if (o.total_price !== null && o.total_price !== undefined) {
+      extra.profit = round2(Number(o.total_price) - (allSnapshot ? actualTotal : plannedTotal));
+      extra.profit_basis = allSnapshot ? "snapshot" : "planned";
     }
   }
   return extra;
@@ -1133,10 +1183,12 @@ app.post("/api/v1/orders", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
   const b = await c.req.json();
   const data = await validateOrder(db, userId, b);
+  const { ids, current } = await resolveOrderProjects(db, userId, b);
   const row = await insert(db, "orders", {
     id: uuid(), user_id: userId, ...data, archived: !!b.archived,
     created_at: nowISO(), updated_at: nowISO(),
   });
+  await syncOrderProjects(db, userId, row.id, ids, current);
   const saved = await one(db, "SELECT * FROM orders WHERE id=?", row.id);
   return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
 });
@@ -1150,9 +1202,27 @@ app.patch("/api/v1/orders/:id", async (c) => {
   const o = await own(db, "orders", userId, c.req.param("id"), "Заказ");
   const b = await c.req.json();
   const data = await validateOrder(db, userId, { ...o, ...b }, o.id);
+  const links = await orderProjectLinks(db, o.id);
+  const existingCurrent = links.find((l: any) => l.is_current)?.project_id || null;
+  const { ids, current } = await resolveOrderProjects(
+    db, userId, b, o.id, links.map((l: any) => l.project_id), existingCurrent);
   const patch: any = { ...data, updated_at: nowISO(), version: Number(o.version || 1) + 1 };
   if (b.archived !== undefined) patch.archived = b.archived;
   await updateById(db, "orders", o.id, patch);
+  await syncOrderProjects(db, userId, o.id, ids, current);
+  const saved = await one(db, "SELECT * FROM orders WHERE id=?", o.id);
+  return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
+});
+app.post("/api/v1/orders/:id/current-project", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const o = await own(db, "orders", userId, c.req.param("id"), "Заказ");
+  const b = await c.req.json();
+  const target = String(b.project_id || "");
+  const link = await one(db, "SELECT * FROM order_projects WHERE order_id=? AND project_id=?", o.id, target);
+  if (!link) throw err("not_found", "Изделие не связано с заказом", 404);
+  await run(db, "UPDATE order_projects SET is_current=0 WHERE order_id=?", o.id);
+  await run(db, "UPDATE order_projects SET is_current=1 WHERE order_id=? AND project_id=?", o.id, target);
+  await updateById(db, "orders", o.id, { updated_at: nowISO(), version: Number(o.version || 1) + 1 });
   const saved = await one(db, "SELECT * FROM orders WHERE id=?", o.id);
   return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
 });
@@ -1814,7 +1884,7 @@ const BACKUP_TABLES = [
   "material_batches", "fabric_cuts", "projects", "project_materials", "stock_movements",
   "stock_reservations", "work_stages", "work_sessions", "project_expenses",
   "material_consumptions", "project_cost_snapshots", "collections", "collection_items",
-  "patterns", "project_patterns", "journal_entries", "shopping_items", "orders",
+  "patterns", "project_patterns", "journal_entries", "shopping_items", "orders", "order_projects",
 ];
 app.get("/api/v1/backup/export", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);

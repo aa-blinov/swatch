@@ -61,6 +61,14 @@ jobs:
           workingDirectory: workers/api
           wranglerVersion: "4.173.1"
           command: d1 execute swatch-db --remote --file=migrations/0001_orders.sql
+      - name: Apply D1 migrations (order projects)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: workers/api
+          wranglerVersion: "4.173.1"
+          command: d1 execute swatch-db --remote --file=migrations/0002_order_projects.sql
       - name: Deploy Worker (API + Assets) with D1 and R2 bindings
         uses: cloudflare/wrangler-action@v3
         with:

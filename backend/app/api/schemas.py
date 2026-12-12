@@ -260,6 +260,8 @@ class OrderIn(BaseModel):
     contact: str = ""
     description: str = ""
     project_id: str | None = None
+    project_ids: list[str] = Field(default_factory=list)
+    current_project_id: str | None = None
     status: str = "new"
     deadline: datetime | None = None
     total_price: Decimal | None = None
@@ -274,6 +276,8 @@ class OrderPatch(BaseModel):
     contact: str | None = None
     description: str | None = None
     project_id: str | None = None
+    project_ids: list[str] | None = None
+    current_project_id: str | None = None
     status: str | None = None
     deadline: datetime | None = None
     total_price: Decimal | None = None
@@ -281,3 +285,7 @@ class OrderPatch(BaseModel):
     currency: str | None = None
     notes: str | None = None
     archived: bool | None = None
+
+
+class CurrentProjectIn(BaseModel):
+    project_id: str

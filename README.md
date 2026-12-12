@@ -105,8 +105,10 @@ uv run python -m app.cli seed-demo --username owner
   reservations, actual consumption, extra expenses, patterns, sewing
   journal, gallery, one-transaction completion with a cost snapshot.
 - Client orders: client, contact, deadline, price and prepayment with the
-  remaining balance, linked to a project (one order per project); planned
-  profit before completion and actual profit from the cost snapshot after.
+  remaining balance; one order can contain several projects (a project
+  still belongs to a single order), with a switchable "current" item being
+  sewn now; profit sums the linked projects — planned before completion,
+  actual from cost snapshots after every linked project is completed.
 - Timer: one active session, pause/resume, stage changes, manual time,
   global timer bar, a central timer button in the bottom navigation,
   recovery after restart; offline actions go through an IndexedDB outbox

@@ -23,6 +23,7 @@ from app.api.schemas import (
     CollectionItemIn,
     CompleteIn,
     ConsumptionIn,
+    CurrentProjectIn,
     CutIn,
     ExpenseIn,
     JournalIn,
@@ -60,6 +61,7 @@ from app.database.models import (
     MaterialConsumption,
     MediaAsset,
     Order,
+    OrderProject,
     Pattern,
     Project,
     ProjectCostSnapshot,
@@ -889,32 +891,62 @@ ORDER_STATUSES = {
 }
 
 
+def order_project_links(db: Session, order_id) -> list[OrderProject]:
+    return db.execute(select(OrderProject).where(
+        OrderProject.order_id == order_id).order_by(
+        OrderProject.sort_order, OrderProject.created_at)).scalars().all()
+
+
 def order_extra(db: Session, user: User, o: Order) -> dict:
     extra: dict = {
+        "project_id": None, "current_project_id": None,
         "project_name": None, "project_status": None,
+        "project_ids": [], "projects": [],
         "balance_due": None, "planned_cost": None, "actual_cost": None,
         "profit": None, "profit_basis": None, "has_unknown_costs": False,
     }
     if o.total_price is not None:
         extra["balance_due"] = float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
-    if o.project_id:
-        p = db.get(Project, o.project_id)
-        if p and p.user_id == user.id:
-            cost = project_cost(db, user.id, p)
-            snap = db.execute(select(ProjectCostSnapshot).where(
-                ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
-            extra["project_name"] = p.name
-            extra["project_status"] = p.status
-            extra["planned_cost"] = cost["planned_total"]
-            extra["actual_cost"] = float(snap.total_cost) if snap else cost["actual_total"]
-            extra["has_unknown_costs"] = cost["has_unknown_costs"]
-            if o.total_price is not None:
-                if snap:
-                    extra["profit"] = float(money(Decimal(o.total_price) - Decimal(snap.total_cost)))
-                    extra["profit_basis"] = "snapshot"
-                else:
-                    extra["profit"] = float(money(Decimal(o.total_price) - Decimal(str(cost["planned_total"]))))
-                    extra["profit_basis"] = "planned"
+    links = order_project_links(db, o.id)
+    planned_total = Decimal(0)
+    actual_total = Decimal(0)
+    all_snapshot = bool(links)
+    for link in links:
+        p = db.get(Project, link.project_id)
+        if not p or p.user_id != user.id:
+            all_snapshot = False
+            continue
+        cost = project_cost(db, user.id, p)
+        snap = db.execute(select(ProjectCostSnapshot).where(
+            ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
+        planned = Decimal(str(cost["planned_total"]))
+        actual = Decimal(snap.total_cost) if snap else Decimal(str(cost["actual_total"]))
+        planned_total += planned
+        actual_total += actual
+        if not snap:
+            all_snapshot = False
+        extra["projects"].append({
+            "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
+            "is_current": bool(link.is_current), "sort_order": link.sort_order,
+            "planned_cost": float(money(planned)), "actual_cost": float(money(actual)),
+            "has_snapshot": snap is not None,
+            "primary_media_url": primary_media_url(db, p.primary_media_id),
+        })
+        if cost["has_unknown_costs"]:
+            extra["has_unknown_costs"] = True
+    extra["project_ids"] = [entry["project_id"] for entry in extra["projects"]]
+    if extra["projects"]:
+        extra["planned_cost"] = float(money(planned_total))
+        extra["actual_cost"] = float(money(actual_total))
+        current = next((e for e in extra["projects"] if e["is_current"]), extra["projects"][0])
+        extra["project_id"] = current["project_id"]
+        extra["current_project_id"] = current["project_id"]
+        extra["project_name"] = current["name"]
+        extra["project_status"] = current["status"]
+        if o.total_price is not None:
+            basis_total = actual_total if all_snapshot else planned_total
+            extra["profit"] = float(money(Decimal(o.total_price) - basis_total))
+            extra["profit_basis"] = "snapshot" if all_snapshot else "planned"
     return extra
 
 
@@ -932,20 +964,11 @@ def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict
             raise err("invalid_order_price", "Цена и предоплата не могут быть отрицательными", 400)
     if total is not None and prepay is not None and Decimal(prepay) > Decimal(total):
         raise err("prepayment_exceeds_price", "Предоплата больше цены заказа", 400)
-    project_id = uq(data.get("project_id"))
-    if project_id:
-        get_project(db, user.id, project_id)
-        stmt = select(Order).where(Order.project_id == project_id)
-        if current_id:
-            stmt = stmt.where(Order.id != current_id)
-        if db.execute(stmt).scalar_one_or_none():
-            raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
     currency = (data.get("currency") or (user.settings.currency if user.settings else "KZT") or "KZT").upper()
     return {
         "client_name": client,
         "contact": data.get("contact") or "",
         "description": data.get("description") or "",
-        "project_id": project_id,
         "status": status,
         "deadline": data.get("deadline"),
         "total_price": Decimal(total) if total is not None else None,
@@ -953,6 +976,59 @@ def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict
         "currency": currency[:8],
         "notes": data.get("notes") or "",
     }
+
+
+def resolve_order_projects(db: Session, user: User, data: dict, current_order_id=None,
+                           existing_ids=None, existing_current=None,
+                           current_explicit=False) -> tuple[list[uuid.UUID], uuid.UUID | None]:
+    """Список изделий заказа: явный project_ids, legacy project_id или существующие связи."""
+    if data.get("project_ids") is not None:
+        raw_ids = list(data["project_ids"])
+    elif data.get("project_id"):
+        raw_ids = [data["project_id"]]
+    elif existing_ids is not None:
+        raw_ids = list(existing_ids)
+    else:
+        raw_ids = []
+    if (data.get("project_id") and data.get("project_ids") is not None
+            and str(data["project_id"]) not in [str(x) for x in raw_ids]):
+        raw_ids.append(data["project_id"])
+    ids: list[uuid.UUID] = []
+    for raw in raw_ids:
+        pid = uq(raw)
+        if pid and pid not in ids:
+            ids.append(pid)
+    for pid in ids:
+        get_project(db, user.id, pid)
+        stmt = select(OrderProject).where(OrderProject.project_id == pid)
+        if current_order_id:
+            stmt = stmt.where(OrderProject.order_id != current_order_id)
+        if db.execute(stmt).scalar_one_or_none():
+            raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    current = None
+    if current_explicit:
+        current = uq(data.get("current_project_id"))
+    if current is None and existing_current is not None:
+        existing_uuid = uq(existing_current)
+        if existing_uuid in ids:
+            current = existing_uuid
+    if current is None and ids:
+        current = ids[0]
+    if current is not None and current not in ids:
+        raise err("invalid_order_current_project",
+                  "Текущее изделие должно быть в списке изделий заказа", 400)
+    return ids, current
+
+
+def sync_order_projects(db: Session, user: User, order: Order,
+                        ids: list[uuid.UUID], current_id) -> None:
+    for link in order_project_links(db, order.id):
+        db.delete(link)
+    db.flush()
+    for idx, pid in enumerate(ids):
+        db.add(OrderProject(
+            user_id=user.id, order_id=order.id, project_id=pid,
+            sort_order=idx, is_current=(pid == current_id)))
 
 
 @router.get("/orders")
@@ -976,9 +1052,14 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
 
 @router.post("/orders")
 def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    data = validate_order(db, user, body.model_dump())
+    payload = body.model_dump()
+    data = validate_order(db, user, payload)
+    project_ids, current_id = resolve_order_projects(
+        db, user, payload, current_explicit="current_project_id" in payload)
     o = Order(user_id=user.id, archived=bool(body.archived), **data)
     db.add(o)
+    db.flush()
+    sync_order_projects(db, user, o, project_ids, current_id)
     try:
         db.commit()
     except IntegrityError:
@@ -997,21 +1078,42 @@ def get_order_ep(item_id: str, db: Session = Depends(get_db), user: User = Depen
 def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
     o = own(db, Order, user.id, item_id, "Заказ")
-    merged = {**{c.name: getattr(o, c.name) for c in o.__table__.columns},
-              **body.model_dump(exclude_unset=True)}
-    if "archived" not in body.model_dump(exclude_unset=True):
-        merged.pop("archived", None)
+    updates = body.model_dump(exclude_unset=True)
+    merged = {**{c.name: getattr(o, c.name) for c in o.__table__.columns}, **updates}
     data = validate_order(db, user, merged, current_id=o.id)
+    links = order_project_links(db, o.id)
+    existing_current = next((link.project_id for link in links if link.is_current), None)
+    project_ids, current_id = resolve_order_projects(
+        db, user, updates, current_order_id=o.id,
+        existing_ids=[link.project_id for link in links],
+        existing_current=existing_current,
+        current_explicit="current_project_id" in updates)
     for k, v in data.items():
         setattr(o, k, v)
     if body.archived is not None:
         o.archived = body.archived
     o.version += 1
+    sync_order_projects(db, user, o, project_ids, current_id)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    return ser(o, order_extra(db, user, o))
+
+
+@router.post("/orders/{item_id}/current-project")
+def set_order_current_project(item_id: str, body: CurrentProjectIn,
+                              db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    o = own(db, Order, user.id, item_id, "Заказ")
+    target = uq(body.project_id)
+    links = order_project_links(db, o.id)
+    if target not in [link.project_id for link in links]:
+        raise err("not_found", "Изделие не связано с заказом", 404)
+    for link in links:
+        link.is_current = link.project_id == target
+    o.version += 1
+    db.commit()
     return ser(o, order_extra(db, user, o))
 
 

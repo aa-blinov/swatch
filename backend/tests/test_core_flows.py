@@ -313,6 +313,68 @@ def test_orders_crud_balance_and_profit(auth_client):
     assert in_archive["total"] == 1
 
 
+def test_order_multiple_projects_and_current_switch(auth_client):
+    m1 = make_material(auth_client, name="Лён комплекта", qty="5", unit_cost="3500")
+    p1 = make_project(auth_client, "Платье комплекта")
+    pm1 = auth_client.post(f"/api/v1/projects/{p1['id']}/materials", json={
+        "material_id": m1["id"], "planned_qty": "1", "unit": "m",
+        "planned_unit_cost": "3500"}).json()
+    m2 = make_material(auth_client, name="Шерсть комплекта", qty="3", unit_cost="1000")
+    p2 = make_project(auth_client, "Жакет комплекта")
+    pm2 = auth_client.post(f"/api/v1/projects/{p2['id']}/materials", json={
+        "material_id": m2["id"], "planned_qty": "1", "unit": "m",
+        "planned_unit_cost": "1000"}).json()
+
+    r = auth_client.post("/api/v1/orders", json={
+        "client_name": "Вера", "description": "Комплект: платье и жакет",
+        "project_ids": [p1["id"], p2["id"]], "current_project_id": p2["id"],
+        "total_price": "20000", "prepayment": "5000", "status": "confirmed"})
+    assert r.status_code == 200, r.text
+    order = r.json()
+    assert order["project_ids"] == [p1["id"], p2["id"]]
+    assert order["current_project_id"] == p2["id"]
+    assert order["project_name"] == "Жакет комплекта"
+    assert len(order["projects"]) == 2
+    assert order["projects"][1]["is_current"] is True
+    assert order["planned_cost"] == 4500
+    assert order["profit"] == 15500 and order["profit_basis"] == "planned"
+
+    switched = auth_client.post(f"/api/v1/orders/{order['id']}/current-project",
+                                json={"project_id": p1["id"]})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["current_project_id"] == p1["id"]
+    assert switched.json()["project_name"] == "Платье комплекта"
+
+    p3 = make_project(auth_client, "Чужое изделие")
+    bad_current = auth_client.patch(f"/api/v1/orders/{order['id']}",
+                                    json={"current_project_id": p3["id"]})
+    assert bad_current.status_code == 400
+    assert bad_current.json()["error"]["code"] == "invalid_order_current_project"
+
+    dup = auth_client.post("/api/v1/orders", json={
+        "client_name": "Борис", "project_ids": [p1["id"]], "total_price": "9000"})
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "order_for_project_exists"
+
+    done1 = auth_client.post(f"/api/v1/projects/{p1['id']}/complete", json={
+        "consumptions": [{
+            "material_id": m1["id"], "project_material_id": pm1["id"],
+            "actual_qty": "1", "unit": "m", "idempotency_key": "multi-complete-1"}]})
+    assert done1.status_code == 200, done1.text
+    mixed = auth_client.get(f"/api/v1/orders/{order['id']}").json()
+    assert mixed["profit_basis"] == "planned" and mixed["profit"] == 15500
+
+    done2 = auth_client.post(f"/api/v1/projects/{p2['id']}/complete", json={
+        "consumptions": [{
+            "material_id": m2["id"], "project_material_id": pm2["id"],
+            "actual_qty": "0.5", "unit": "m", "idempotency_key": "multi-complete-2"}]})
+    assert done2.status_code == 200, done2.text
+    fresh = auth_client.get(f"/api/v1/orders/{order['id']}").json()
+    assert fresh["profit_basis"] == "snapshot"
+    assert fresh["actual_cost"] == 4000
+    assert fresh["profit"] == 16000
+
+
 def test_unauthorized_without_session(client):
     r = client.get("/api/v1/materials")
     # у module-клиента cookies общего auth фикстура уже выставила; проверяем код ошибки формата

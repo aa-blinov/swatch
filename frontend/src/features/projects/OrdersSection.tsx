@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Archive, Calendar, Pencil, Plus, RotateCcw, Scissors, Search } from "lucide-react";
+import { Archive, Calendar, Pencil, Play, Plus, RotateCcw, Scissors, Search } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -34,7 +34,8 @@ export function OrdersSection() {
   const [client, setClient] = useState("");
   const [contact, setContact] = useState("");
   const [description, setDescription] = useState("");
-  const [projectId, setProjectId] = useState("");
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [currentProjectId, setCurrentProjectId] = useState("");
   const [orderStatus, setOrderStatus] = useState("new");
   const [deadline, setDeadline] = useState("");
   const [price, setPrice] = useState("");
@@ -59,8 +60,18 @@ export function OrdersSection() {
   });
   const projects: AnyRec[] = projectsQuery.data?.items || [];
 
+  const linkedElsewhere = new Set(items.flatMap((o: AnyRec) => (o.project_ids || []).map(String)));
+
+  const toggleProject = (id: string, checked: boolean) => {
+    const next = checked ? [...selectedProjectIds, id] : selectedProjectIds.filter((x) => x !== id);
+    setSelectedProjectIds(next);
+    if (!checked && currentProjectId === id) setCurrentProjectId(next[0] || "");
+    if (checked && !currentProjectId) setCurrentProjectId(id);
+  };
+
   const resetForm = () => {
-    setClient(""); setContact(""); setDescription(""); setProjectId("");
+    setClient(""); setContact(""); setDescription("");
+    setSelectedProjectIds([]); setCurrentProjectId("");
     setOrderStatus("new"); setDeadline(""); setPrice(""); setPrepayment(""); setNotes("");
   };
   const openCreate = () => { setEditing(null); resetForm(); setSheetOpen(true); };
@@ -69,7 +80,9 @@ export function OrdersSection() {
     setClient(o.client_name || "");
     setContact(o.contact || "");
     setDescription(o.description || "");
-    setProjectId(o.project_id || "");
+    const selected = (o.project_ids?.length ? o.project_ids : (o.project_id ? [o.project_id] : [])).map(String);
+    setSelectedProjectIds(selected);
+    setCurrentProjectId(o.current_project_id || o.project_id || selected[0] || "");
     setOrderStatus(o.status || "new");
     setDeadline(o.deadline ? String(o.deadline).slice(0, 10) : "");
     setPrice(o.total_price != null ? String(o.total_price) : "");
@@ -113,7 +126,8 @@ export function OrdersSection() {
       client_name: client.trim(),
       contact: contact.trim(),
       description: description.trim(),
-      project_id: projectId || null,
+      project_ids: selectedProjectIds,
+      current_project_id: currentProjectId || null,
       status: orderStatus,
       deadline: deadline ? new Date(`${deadline}T12:00:00`).toISOString() : null,
       total_price: total,
@@ -122,15 +136,30 @@ export function OrdersSection() {
     });
   };
 
+  const switchCurrent = useMutation({
+    mutationFn: ({ orderId, projectId }: { orderId: string; projectId: string }) =>
+      post<AnyRec>(`/api/v1/orders/${orderId}/current-project`, { project_id: projectId }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      toast(t("orders.currentChanged"));
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка")),
+  });
+
   const createProjectForOrder = async (o: AnyRec) => {
     setCreatingFor(o.id);
     try {
-      const title = (o.description || "").trim().split("\n")[0].slice(0, 80) || o.client_name;
+      const existingIds: string[] = o.project_ids?.length ? o.project_ids.map(String)
+        : (o.project_id ? [String(o.project_id)] : []);
+      const baseTitle = (o.description || "").trim().split("\n")[0].slice(0, 80) || o.client_name;
+      const title = existingIds.length ? `${baseTitle} ${existingIds.length + 1}`.slice(0, 80) : baseTitle;
       const p = await post<AnyRec>("/api/v1/projects", {
         name: title,
         project_type: me.data?.settings?.project_types?.[0] || "Прочее",
       });
-      await patch<AnyRec>(`/api/v1/orders/${o.id}`, { project_id: p.id });
+      await patch<AnyRec>(`/api/v1/orders/${o.id}`, {
+        project_ids: [...existingIds, p.id], current_project_id: p.id,
+      });
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["orders-projects"] });
@@ -140,6 +169,14 @@ export function OrdersSection() {
     } finally {
       setCreatingFor(null);
     }
+  };
+
+  const orderProjectsOf = (o: AnyRec): AnyRec[] => {
+    if (o.projects?.length) return o.projects;
+    if (o.project_id) {
+      return [{ project_id: o.project_id, id: o.project_id, name: o.project_name, status: o.project_status, is_current: true }];
+    }
+    return [];
   };
 
   const moneyOf = (o: AnyRec, v: number | null | undefined) =>
@@ -187,7 +224,9 @@ export function OrdersSection() {
           action={!archivedView ? <PrimaryButton onClick={openCreate}>{t("orders.newOrder")}</PrimaryButton> : undefined} />
       ) : (
         <div className="space-y-3">
-          {items.map((o: AnyRec) => (
+          {items.map((o: AnyRec) => {
+            const orderProjects = orderProjectsOf(o);
+            return (
             <article key={o.id} className="rounded-3xl bg-[var(--color-surface)] p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -250,28 +289,58 @@ export function OrdersSection() {
               </dl>
               {o.has_unknown_costs && <p className="mt-1 text-xs text-[var(--color-muted)]">{t("orders.unknownCosts")}</p>}
 
-              <div className="mt-3">
-                {o.project_id ? (
-                  <Link to="/projects/$id" params={{ id: o.project_id }}
-                    className="flex min-h-12 items-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-bg)] px-4 text-sm font-medium">
-                    <Scissors size={16} className="shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {o.project_name || t("orders.openProject")}
-                      {o.project_status ? ` · ${PROJECT_STATUSES[o.project_status] || o.project_status}` : ""}
-                    </span>
-                  </Link>
-                ) : !o.archived ? (
+              <div className="mt-3 space-y-2">
+                {orderProjects.length > 0 && (
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                    {t("orders.projects")} · {orderProjects.length}
+                  </p>
+                )}
+                {orderProjects.map((p: AnyRec) => {
+                  const pid = String(p.project_id || p.id);
+                  return (
+                    <div key={pid}
+                      className={`flex min-h-12 items-center gap-2 rounded-2xl border px-3 py-2 ${p.is_current ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)] bg-[var(--color-bg)]/60"}`}>
+                      <Link to="/projects/$id" params={{ id: pid }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+                        <Scissors size={16} className="shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {p.name || t("orders.openProject")}
+                          {p.status ? ` · ${PROJECT_STATUSES[p.status] || p.status}` : ""}
+                        </span>
+                      </Link>
+                      {p.is_current ? (
+                        <span className="shrink-0 rounded-full bg-[var(--color-ink)] px-2 py-0.5 text-xs font-semibold text-[var(--color-bg)]">
+                          {t("orders.currentNow")}
+                        </span>
+                      ) : !o.archived ? (
+                        <GhostButton className="shrink-0"
+                          onClick={() => switchCurrent.mutate({ orderId: o.id, projectId: pid })}>
+                          <Play size={14} /> {t("orders.makeCurrent")}
+                        </GhostButton>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {orderProjects.length > 1 && !o.archived && (
+                  <p className="text-xs text-[var(--color-muted)]">{t("orders.switchHint")}</p>
+                )}
+                {!o.archived && (
                   <>
                     <GhostButton className="w-full"
                       onClick={() => { if (creatingFor !== o.id) void createProjectForOrder(o); }}>
-                      <Scissors size={16} /> {creatingFor === o.id ? t("orders.createProject") + "…" : t("orders.createProject")}
+                      <Scissors size={16} /> {creatingFor === o.id
+                        ? t("orders.createProject") + "…"
+                        : orderProjects.length ? t("orders.createAnotherProject") : t("orders.createProject")}
                     </GhostButton>
-                    <p className="mt-1 text-center text-xs text-[var(--color-muted)]">{t("orders.createProjectHint")}</p>
+                    {orderProjects.length === 0 && (
+                      <p className="text-center text-xs text-[var(--color-muted)]">{t("orders.createProjectHint")}</p>
+                    )}
                   </>
-                ) : null}
+                )}
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -288,20 +357,53 @@ export function OrdersSection() {
           <Field label={t("orders.whatToSew")}>
             <textarea className={inputCls} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("orders.linkedProject")}>
-              <Select className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)}
-                aria-label={t("orders.linkedProject")}>
-                <option value="">{t("orders.noProject")}</option>
-                {projects.map((p: AnyRec) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </Select>
-            </Field>
-            <Field label={t("orders.status")}>
-              <Select className={inputCls} value={orderStatus} onChange={(e) => setOrderStatus(e.target.value)}
-                aria-label={t("orders.status")}>
-                {Object.entries(ORDER_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </Select>
-            </Field>
+          <Field label={t("orders.status")}>
+            <Select className={inputCls} value={orderStatus} onChange={(e) => setOrderStatus(e.target.value)}
+              aria-label={t("orders.status")}>
+              {Object.entries(ORDER_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+          </Field>
+          <div>
+            <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{t("orders.projects")}</span>
+            <p className="mb-2 text-xs text-[var(--color-muted)]">{t("orders.selectProjectsHint")}</p>
+            {projects.length === 0 ? (
+              <p className="text-sm text-[var(--color-muted)]">{t("orders.noProjectsAvailable")}</p>
+            ) : (
+              <div className="space-y-2">
+                {projects.map((p: AnyRec) => {
+                  const selected = selectedProjectIds.includes(String(p.id));
+                  const disabledElsewhere = linkedElsewhere.has(String(p.id)) && !selected;
+                  const isCurrent = selected && currentProjectId === String(p.id);
+                  return (
+                    <div key={p.id}
+                      className={`flex min-h-12 items-center gap-2 rounded-2xl border px-3 ${selected ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)]"} ${disabledElsewhere ? "opacity-50" : ""}`}>
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
+                        <input type="checkbox" checked={selected} disabled={disabledElsewhere}
+                          onChange={(e) => toggleProject(String(p.id), e.target.checked)}
+                          className="h-5 w-5 shrink-0"
+                          aria-label={p.name} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{p.name}</span>
+                          <span className="block text-xs text-[var(--color-muted)]">
+                            {PROJECT_STATUSES[p.status] || p.status}
+                            {disabledElsewhere ? ` · ${t("orders.inAnotherOrder")}` : ""}
+                          </span>
+                        </span>
+                      </label>
+                      {isCurrent ? (
+                        <span className="shrink-0 rounded-full bg-[var(--color-ink)] px-2 py-0.5 text-xs font-semibold text-[var(--color-bg)]">
+                          {t("orders.currentNow")}
+                        </span>
+                      ) : selected ? (
+                        <GhostButton className="shrink-0" onClick={() => setCurrentProjectId(String(p.id))}>
+                          <Play size={14} /> {t("orders.makeCurrent")}
+                        </GhostButton>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <Field label={t("orders.deadline")}>
             <input className={inputCls} type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />

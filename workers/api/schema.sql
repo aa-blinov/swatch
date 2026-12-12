@@ -142,10 +142,16 @@ CREATE TABLE journal_entries (
 );
 CREATE TABLE orders (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, client_name TEXT NOT NULL,
-  contact TEXT DEFAULT '', description TEXT DEFAULT '', project_id TEXT UNIQUE,
+  contact TEXT DEFAULT '', description TEXT DEFAULT '',
   status TEXT DEFAULT 'new', deadline TEXT, total_price INTEGER, prepayment INTEGER,
   currency TEXT DEFAULT 'KZT', notes TEXT DEFAULT '', archived INTEGER DEFAULT 0,
   created_at TEXT, updated_at TEXT, version INTEGER DEFAULT 1
+);
+CREATE TABLE order_projects (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, order_id TEXT NOT NULL REFERENCES orders(id),
+  project_id TEXT NOT NULL UNIQUE REFERENCES projects(id),
+  sort_order INTEGER DEFAULT 0, is_current INTEGER DEFAULT 0, created_at TEXT,
+  UNIQUE(order_id, project_id)
 );
 CREATE TABLE shopping_items (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, material_id TEXT,
@@ -160,3 +166,4 @@ CREATE INDEX idx_sessions_user_status ON work_sessions(user_id, status);
 CREATE INDEX idx_consumptions_project ON material_consumptions(project_id);
 CREATE INDEX idx_project_materials_project ON project_materials(project_id);
 CREATE INDEX idx_orders_user ON orders(user_id, archived);
+CREATE INDEX idx_order_projects_order ON order_projects(order_id);
