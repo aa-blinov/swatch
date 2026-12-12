@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Check, FolderOpen, Layers, Pause, Play, Plus, Scissors, Share, Square, User, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,6 +30,7 @@ function NavItem({ to, icon, label, active, indicator = false }: {
 }
 
 export function Layout() {
+  const { t } = useTranslation();
   const me = useMe();
   useTheme(me.data?.settings?.theme);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -113,7 +115,7 @@ export function Layout() {
         await act("resume", { session_id: session.id }, { ...session, status: "running", started_at: new Date().toISOString() });
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Не удалось выполнить действие таймера");
+      toast(e instanceof Error ? e.message : t("timer.actionFailed"));
     }
   };
 
@@ -133,9 +135,9 @@ export function Layout() {
         },
       );
       setTimerSheetOpen(false);
-      toast(`Таймер запущен: ${project.name}`);
+      toast(t("timer.started", { name: project.name }));
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Не удалось запустить таймер");
+      toast(e instanceof Error ? e.message : t("timer.startFailed"));
     }
   };
 
@@ -149,7 +151,7 @@ export function Layout() {
       {/* Десктоп + шапка мобильной */}
       <header className="sticky top-0 z-30 border-b border-[var(--color-line)] bg-[var(--color-bg)] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3">
-          <Link to="/" className="flex items-center gap-2" aria-label="Swatch — на главную">
+          <Link to="/" className="flex items-center gap-2" aria-label={t("nav.homeAria")}>
             <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--color-sage)] text-[var(--color-ink)]">
               <Scissors size={20} />
             </span>
@@ -157,14 +159,14 @@ export function Layout() {
           </Link>
           {!online && (
             <span className="rounded-full bg-[var(--color-powder)] px-3 py-1 text-xs font-semibold" role="status">
-              Нет сети{localPending ? " · таймер офлайн" : ""}
+              Нет сети{localPending ? t("· таймер офлайн") : ""}
             </span>
           )}
-          <nav className="ml-auto hidden items-center gap-1 md:flex" aria-label="Основная">
-            <NavItem to="/" icon={<Layers size={20} />} label="Материалы" active={pathname === "/"} />
-            <NavItem to="/collections" icon={<FolderOpen size={20} />} label="Подборки" active={pathname.startsWith("/collections")} />
-            <NavItem to="/projects" icon={<Scissors size={20} />} label="Изделия" active={pathname.startsWith("/projects")} />
-            <NavItem to="/profile" icon={<User size={20} />} label="Профиль" active={pathname.startsWith("/profile")} />
+          <nav className="ml-auto hidden items-center gap-1 md:flex" aria-label={t("nav.mainAria")}>
+            <NavItem to="/" icon={<Layers size={20} />} label={t("nav.materials")} active={pathname === "/"} />
+            <NavItem to="/collections" icon={<FolderOpen size={20} />} label={t("nav.collections")} active={pathname.startsWith("/collections")} />
+            <NavItem to="/projects" icon={<Scissors size={20} />} label={t("nav.projects")} active={pathname.startsWith("/projects")} />
+            <NavItem to="/profile" icon={<User size={20} />} label={t("nav.profile")} active={pathname.startsWith("/profile")} />
           </nav>
         </div>
       </header>
@@ -178,16 +180,16 @@ export function Layout() {
                 <Scissors size={22} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="font-semibold">Установить Swatch</p>
+                <p className="font-semibold">{t("install.title")}</p>
                 {isIos ? (
                   <p className="flex flex-wrap items-center gap-1 text-sm text-[var(--color-muted)]">
-                    Нажмите <Share size={14} className="inline" /> «Поделиться», затем «На экран „Домой“»
+                    {t("install.iosText")} <Share size={14} className="inline" /> {t("install.iosText2")}
                   </p>
                 ) : (
-                  <p className="text-sm text-[var(--color-muted)]">Приложение на домашнем экране и работает офлайн</p>
+                  <p className="text-sm text-[var(--color-muted)]">{t("install.androidText")}</p>
                 )}
               </div>
-              <button type="button" aria-label="Закрыть подсказку установки" title="Закрыть"
+              <button type="button" aria-label={t("install.dismiss")} title={t("common.close")}
                 className="-mr-2 -mt-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--color-muted)]"
                 onClick={dismissInstall}>
                 <X size={18} />
@@ -202,7 +204,7 @@ export function Layout() {
                   } catch { /* пользователь отказался */ }
                   dismissInstall();
                 }}>
-                Установить
+                {t("install.install")}
               </button>
             )}
           </div>
@@ -212,27 +214,27 @@ export function Layout() {
 
       {/* Глобальный таймер над навигацией */}
       {session && (
-        <div className="fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label="Активная сессия таймера">
+        <div className="fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label={t("timer.activeLabel")}>
           <div className="flex items-center gap-3 rounded-full bg-[var(--color-ink)] py-2 pl-3 pr-2 text-[var(--color-bg)]">
             <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => navigate({ to: "/projects/$id", params: { id: session.project_id } })}>
               {session.project_name ? (
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{session.project_name}</span>
-                  <span className="block text-xs opacity-70">{session.stage_name || "Работа над изделием"}{localPending ? " · офлайн" : ""}</span>
+                  <span className="block text-xs opacity-70">{session.stage_name || t("timer.workNoStage")}{localPending ? ` · ${t("timer.offlineSuffix")}` : ""}</span>
                 </span>
               ) : (
-                <span className="text-sm font-semibold">Рабочая сессия</span>
+                <span className="text-sm font-semibold">{t("timer.activeSessionFallback")}</span>
               )}
               <span className="ml-auto font-mono text-lg font-bold tabular-nums">{clock(elapsed)}</span>
             </button>
-            <button onClick={pauseOrResume} aria-label={session.status === "running" ? "Пауза" : "Продолжить"}
+            <button onClick={pauseOrResume} aria-label={session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--color-bg)] text-[var(--color-ink)]">
               {session.status === "running" ? <Pause size={18} /> : <Play size={18} />}
             </button>
-            <button aria-label="Завершить сессию"
+            <button aria-label={t("timer.stopSession")}
               onClick={async () => {
-                try { await act("complete", { session_id: session.id }, null); toast("Рабочая сессия завершена"); }
-                catch (e) { toast(e instanceof Error ? e.message : "Ошибка"); }
+                try { await act("complete", { session_id: session.id }, null); toast(t("timer.sessionFinished")); }
+                catch (e) { toast(e instanceof Error ? e.message : t("common.error")); }
               }}
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/30">
               <Square size={16} />
@@ -240,41 +242,41 @@ export function Layout() {
           </div>
           {session.is_long_running && (
             <p className="mt-2 rounded-2xl bg-[var(--color-powder)] px-4 py-2 text-center text-sm text-[var(--color-ink)]">
-              Таймер работает уже {Math.floor(elapsed / 3600)} ч. Проверьте, не забыли ли вы его остановить.
+              {t("timer.longRunning", { hours: Math.floor(elapsed / 3600) })}
             </p>
           )}
         </div>
       )}
 
       {/* Центральный таймер: запуск из шита (изделие+этап), пауза/продолжить — повторным нажатием */}
-      <Sheet open={timerSheetOpen} onClose={() => setTimerSheetOpen(false)} title="Таймер работы">
+      <Sheet open={timerSheetOpen} onClose={() => setTimerSheetOpen(false)} title={t("timer.sheetTitle")}>
         <div className="space-y-4">
           <p className="text-sm text-[var(--color-muted)]">
-            Выберите изделие и этап. Во время работы таймер можно ставить на паузу центральной кнопкой внизу экрана.
+            {t("timer.sheetHint")}
           </p>
           {pickableProjects.length === 0 ? (
             <p className="rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
-              Активных изделий нет — сначала создайте изделие в разделе «Изделия».
+              {t("timer.noActiveProjects")}
             </p>
           ) : (
             <>
-              <Field label="Изделие">
-                <Select className={inputCls} value={pickedProjectId} onChange={(e) => setTimerProjectId(e.target.value)} aria-label="Изделие для таймера">
+              <Field label={t("timer.project")}>
+                <Select className={inputCls} value={pickedProjectId} onChange={(e) => setTimerProjectId(e.target.value)} aria-label={t("timer.projectAria")}>
                   {pickableProjects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}{p.status === "in_progress" ? " — в работе" : ""}</option>
+                    <option key={p.id} value={p.id}>{p.name}{p.status === "in_progress" ? ` — ${t("timer.inWork")}` : ""}</option>
                   ))}
                 </Select>
               </Field>
-              <Field label="Этап работы (необязательно)">
-                <Select className={inputCls} value={timerStageId} onChange={(e) => setTimerStageId(e.target.value)} aria-label="Этап работы">
-                  <option value="">Без этапа</option>
+              <Field label={t("timer.stageOptional")}>
+                <Select className={inputCls} value={timerStageId} onChange={(e) => setTimerStageId(e.target.value)} aria-label={t("timer.stageAria")}>
+                  <option value="">{t("timer.stageNone")}</option>
                   {(stages.data || []).map((s: AnyRec) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </Select>
               </Field>
               <PrimaryButton className="w-full" disabled={!pickedProjectId} onClick={() => void startCentralTimer()}>
-                <Play size={18} /> Начать работу
+                <Play size={18} /> {t("timer.startWork")}
               </PrimaryButton>
             </>
           )}
@@ -285,28 +287,28 @@ export function Layout() {
       <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
         {addOpen && (
           <div className="animate-fade mb-3 flex gap-2 whitespace-nowrap rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-2" role="menu">
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>Материал</button>
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>Изделие</button>
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>Подборку</button>
+            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>{t("timer.menuMaterial")}</button>
+            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>{t("timer.menuProject")}</button>
+            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>{t("timer.menuCollection")}</button>
           </div>
         )}
-        <button onClick={() => setAddOpen((v) => !v)} aria-label="Добавить" title="Добавить" aria-expanded={addOpen}
+        <button onClick={() => setAddOpen((v) => !v)} aria-label={t("common.add")} title={t("common.add")} aria-expanded={addOpen}
           className="ml-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
           <Plus size={26} className={addOpen ? "rotate-45 transition" : "transition"} />
         </button>
       </div>
 
       {/* Нижняя навигация (моб.) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-line)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Основная мобильная">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-line)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] md:hidden" aria-label={t("nav.mainMobileAria")}>
         <div className="grid grid-cols-5">
-          <NavItem to="/" indicator icon={<Layers size={22} />} label="Материалы" active={pathname === "/"} />
-          <NavItem to="/collections" indicator icon={<FolderOpen size={22} />} label="Подборки" active={pathname.startsWith("/collections")} />
+          <NavItem to="/" indicator icon={<Layers size={22} />} label={t("nav.materials")} active={pathname === "/"} />
+          <NavItem to="/collections" indicator icon={<FolderOpen size={22} />} label={t("nav.collections")} active={pathname.startsWith("/collections")} />
           <span className="relative flex items-center justify-center">
             <button
               type="button"
               onClick={onCenterTimer}
-              aria-label={session ? (session.status === "running" ? "Пауза таймера" : "Продолжить таймер") : "Запустить таймер"}
-              title={session ? (session.status === "running" ? "Пауза" : "Продолжить") : "Запустить таймер"}
+              aria-label={session ? (session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")) : t("timer.startTimer")}
+              title={session ? (session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")) : t("timer.startTimer")}
               className="absolute -top-5 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
             >
               {session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
@@ -317,20 +319,20 @@ export function Layout() {
               )}
             </button>
           </span>
-          <NavItem to="/projects" indicator icon={<Scissors size={22} />} label="Изделия" active={pathname.startsWith("/projects")} />
-          <NavItem to="/profile" indicator icon={<User size={22} />} label="Профиль" active={pathname.startsWith("/profile")} />
+          <NavItem to="/projects" indicator icon={<Scissors size={22} />} label={t("nav.projects")} active={pathname.startsWith("/projects")} />
+          <NavItem to="/profile" indicator icon={<User size={22} />} label={t("nav.profile")} active={pathname.startsWith("/profile")} />
         </div>
       </nav>
 
       {/* Тосты */}
       <div className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col gap-2 md:inset-x-auto md:bottom-6 md:left-auto md:right-6 md:w-96" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className="flex items-center gap-2 rounded-full bg-[var(--color-ink)] py-2 pl-4 pr-2 text-sm font-medium text-[var(--color-bg)]">
+        {toasts.map((toastItem) => (
+          <div key={toastItem.id} className="flex items-center gap-2 rounded-full bg-[var(--color-ink)] py-2 pl-4 pr-2 text-sm font-medium text-[var(--color-bg)]">
             <Check size={16} className="shrink-0 text-[var(--color-sage)]" />
-            <span className="min-w-0 flex-1">{t.text}</span>
-            <button type="button" aria-label="Закрыть уведомление" title="Закрыть"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-              onClick={() => setToasts((list) => list.filter((x) => x.id !== t.id))}>
+            <span className="min-w-0 flex-1">{toastItem.text}</span>
+            <button type="button" aria-label={t("common.closeNotification")} title={t("common.close")}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
+              onClick={() => setToasts((list) => list.filter((x) => x.id !== toastItem.id))}>
               <X size={16} />
             </button>
           </div>

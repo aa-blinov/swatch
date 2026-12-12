@@ -10,6 +10,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8080",
     viewport: { width: 375, height: 812 },
+    locale: "ru-RU",
   },
   projects: [{ name: "mobile" }],
 });

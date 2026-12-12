@@ -1,3 +1,5 @@
+import i18n from "./i18n";
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -25,11 +27,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     res = await fetch(path, { ...init, headers, credentials: "same-origin" });
   } catch {
-    throw new ApiError(0, "offline", "Нет соединения с сервером");
+    throw new ApiError(0, "offline", i18n.t("Нет соединения с сервером"));
   }
   if (!res.ok) {
     let code = "http_error";
-    let message = `Ошибка ${res.status}`;
+    let message = i18n.t("Ошибка {{status}}", { status: res.status });
     try {
       const data = await res.json();
       code = data?.error?.code || code;
@@ -62,7 +64,7 @@ export async function uploadMedia(file: File, ownerType?: string, ownerId?: stri
   const res = await fetch(path, { method: "POST", body: form, headers, credentials: "same-origin" });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error?.code || "upload_failed", data?.error?.message || "Не удалось загрузить файл");
+    throw new ApiError(res.status, data?.error?.code || "upload_failed", data?.error?.message || i18n.t("Не удалось загрузить файл"));
   }
   return res.json();
 }

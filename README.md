@@ -1,42 +1,59 @@
-# Swatch — персональная швейная мастерская
+# Swatch — personal sewing workshop
 
-PWA для учёта тканей и фурнитуры, планирования изделий, таймера рабочего
-времени и расчёта себестоимости. Русский интерфейс, валюта по умолчанию KZT (₸),
-настраивается в профиле.
+![Catalog on a phone](docs/screenshots/mobile-home-final.png)
 
-## Запуск (Docker Compose)
+A PWA for tracking fabrics and notions, planning sewing projects, timing
+work, and calculating the full cost of each garment. The interface supports
+**English and Russian** (switchable in Profile → Settings; browser language
+is auto-detected). Default currency is KZT (₸) and is configurable.
+
+## Run with Docker Compose
 
 ```bash
-cp .env.example .env   # замените POSTGRES_PASSWORD
+cp .env.example .env   # replace POSTGRES_PASSWORD
 docker compose up --build -d
 ```
 
-Приложение: http://localhost:8080 (порт — `HTTP_PORT` в `.env`).
-За обратным прокси с HTTPS поставьте `COOKIE_SECURE=true` и публикуйте только
-frontend-порт; nginx проксирует `/api/` на backend с того же origin.
+App: http://localhost:8080 (port set by `HTTP_PORT` in `.env`).
+Behind an HTTPS reverse proxy set `COOKIE_SECURE=true` and publish only the
+frontend port; nginx proxies `/api/` to the backend on the same origin.
 
-HTTPS локально (reverse proxy с самоподписанным сертификатом, TLS 1.3):
+Local HTTPS (reverse proxy with a self-signed certificate, TLS 1.3):
 
 ```bash
-bash scripts/gen-cert.sh            # или сгенерируйте сертификаты своим способом
+bash scripts/gen-cert.sh            # or generate certificates your own way
 bash -c "docker compose -f docker-compose.yml -f docker-compose.https.yml up -d"
 # https://localhost:8443
 ```
 
-На Windows запускайте compose из Git Bash/WSL: PowerShell ломает относительные
-volume-пути оверлея. В продакшене поставьте сертификат доверенного ЦС и
-`COOKIE_SECURE=true` в `.env`.
+On Windows run compose from Git Bash/WSL: PowerShell breaks relative paths
+in the overlay volumes. In production use a certificate from a trusted CA
+and `COOKIE_SECURE=true` in `.env`.
 
-Первый вход: откройте приложение — форма предложит создать единственного
-владельца (публичной регистрации нет). Либо через CLI:
+First sign-in: open the app — the form will offer to create the single owner
+(there is no public registration yet), or use the CLI:
 
 ```bash
 docker compose exec backend python -m app.cli create-owner --username owner
 ```
 
-Миграции применяются автоматически при старте backend (`alembic upgrade head`).
+Migrations run automatically when the backend starts (`alembic upgrade head`).
 
-## Локальная разработка
+## Cloudflare deployment (free tier)
+
+An alternative implementation of the same app runs entirely on Cloudflare's
+free tier: one Worker (API + frontend assets), D1 instead of PostgreSQL,
+R2 + Images instead of Pillow and disk volumes. The API contract is identical,
+so the frontend does not change. See [`docs/cloudflare.md`](docs/cloudflare.md)
+for the step-by-step deployment guide and the access requirements
+(`wrangler login` or an API token with Workers/D1/R2 edit rights).
+
+CI/CD is configured in `.github/workflows/deploy-cloudflare.yml`: every push
+to `main` runs the backend and frontend tests, then deploys to Cloudflare
+via Wrangler (requires the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` repository secrets).
+
+## Local development
 
 Backend (Python 3.12+, uv):
 
@@ -44,7 +61,7 @@ Backend (Python 3.12+, uv):
 cd backend
 uv sync
 uv run uvicorn app.main:app --reload   # http://localhost:8000, OpenAPI: /docs
-uv run pytest                          # тесты: SQLite, без PostgreSQL
+uv run pytest                          # tests run on SQLite, no PostgreSQL needed
 DATABASE_URL=sqlite:///./dev.db uv run python -m app.cli create-owner --username owner
 ```
 
@@ -53,48 +70,55 @@ Frontend (Node 20+):
 ```bash
 cd frontend
 npm install
-npm run dev     # http://localhost:5173 (проксирует /api на :8000)
-npm test        # Vitest
-npm run test:e2e  # Playwright против запущенного стека (:8080)
-npm run build   # продакшн-сборка + PWA
+npm run dev       # http://localhost:5173 (proxies /api to :8000)
+npm test          # Vitest unit tests
+npm run test:e2e  # Playwright against the running stack (:8080)
+npm run build     # production build + PWA
 ```
 
-## Демо-данные
+## Demo data
 
-Отдельной командой (в рабочую базу автоматически не попадают):
+Only via an explicit command (never seeded into a working database automatically):
 
 ```bash
 cd backend
 uv run python -m app.cli seed-demo --username owner
 ```
 
-## Резервное копирование
+## Backups
 
-- Из интерфейса: Профиль → Резервная копия → скачать архив (данные + фото, SHA-256).
-- Серверные скрипты: `scripts/backup.sh`, `scripts/verify-backup.sh <каталог>`,
-  `scripts/restore.sh <каталог> --yes`. Подробности — `docs/backup.md`;
-  фактическая проверка восстановления на отдельном стеке — `docs/restore-test.md`.
+- From the UI: Profile → Backup → download the archive (data + photos, SHA-256).
+- Server scripts: `scripts/backup.sh`, `scripts/verify-backup.sh <dir>`,
+  `scripts/restore.sh <dir> --yes`. Details in [`docs/backup.md`](docs/backup.md);
+  a verified restore on a separate stack is recorded in
+  [`docs/restore-test.md`](docs/restore-test.md).
 
-## Реализованные сценарии
+## Implemented scenarios
 
-- Каталог материалов: фото (камера/галерея, несколько, главное), masonry и список,
-  поиск и фильтры, сортировка, расширенные характеристики ткани.
-- Склад: партии с разной ценой, физические отрезы (мм), разделение отреза,
-  резервирование, списание по конкретной партии, журнал операций, корректировки.
-- Изделия: статусы с валидированными переходами, материалы из каталога и
-  временные позиции, резервы, фактический расход, дополнительные расходы,
-  выкройки, дневник пошива, завершение одной транзакцией со снимком себестоимости.
-- Таймер: одна активная сессия, пауза/продолжение, смена этапа, ручное время,
-  глобальная панель, восстановление после перезагрузки; офлайн-действия — outbox
-  в IndexedDB с синхронизацией при появлении сети.
-- Себестоимость: план и факт, Decimal-расчёты backend, флаг неполного расчёта.
-- Подборки: материалы, фото, ссылки, заметки; порядок drag-and-drop; изделие из подборки.
-- Список покупок: автоматический дефицит по проектам + ручные позиции; покупка
-  создаёт партию и при желании резервирует под проект.
-- Статистика, настройки (валюта, ставка, тема, категории, этапы, типы изделий),
-  тёмная тема, PWA-установка.
+- Material catalog: photos (camera/gallery, multiple, main photo), masonry
+  and list views, search and filters (bottom sheet on phones), sorting,
+  extended fabric characteristics.
+- Inventory: batches at different prices, physical fabric cuts (mm), cut
+  splitting, reservations, consumption from a specific batch, operation
+  journal, manual adjustments.
+- Projects: validated status transitions, catalog and temporary materials,
+  reservations, actual consumption, extra expenses, patterns, sewing
+  journal, gallery, one-transaction completion with a cost snapshot.
+- Timer: one active session, pause/resume, stage changes, manual time,
+  global timer bar, a central timer button in the bottom navigation,
+  recovery after restart; offline actions go through an IndexedDB outbox
+  and sync when the connection returns.
+- Costing: planned vs. actual, Decimal calculations on the backend
+  (integer tiyn in the Worker/D1 version), incomplete-calculation flag.
+- Collections: materials, photos, links, notes; drag-and-drop ordering
+  (touch-friendly); create a project from a collection.
+- Shopping list: automatic deficits by project plus manual items; buying an
+  item creates a batch and optionally reserves it for the project.
+- Statistics, settings (language, currency, hourly rate, theme, categories,
+  stages, project types), dark theme, PWA install.
 
-## Известные ограничения
+## Known limitations
 
-См. `docs/architecture.md` (раздел «Ограничения первой версии») и список P1/P2
-в `docs/roadmap.md`.
+See `docs/architecture.md` ("Ограничения первой версии" — limitations of the
+first version) and the P1/P2 list in `docs/roadmap.md`. Most internal
+documentation is in Russian; this README is the English entry point.

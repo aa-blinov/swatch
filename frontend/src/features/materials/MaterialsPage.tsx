@@ -10,8 +10,10 @@ import {
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { MATERIAL_TYPES, UNITS, money, num } from "../../lib/format";
 import { useCategories, toast } from "../../lib/hooks";
+import { useTranslation } from "react-i18next";
 
 export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const categories = useCategories();
   const [name, setName] = useState("");
@@ -47,21 +49,21 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["materials"] });
-      toast("Материал добавлен");
+      toast(t("Материал добавлен"));
       onClose();
       setName(""); setQty(""); setPrice(""); setFile(null); setPreview("");
     },
-    onError: (e) => toast(e instanceof Error ? e.message : "Не удалось сохранить"),
+    onError: (e) => toast(e instanceof Error ? e.message : t("Не удалось сохранить")),
   });
 
   return (
-    <Sheet open={open} onClose={onClose} title="Новый материал">
+    <Sheet open={open} onClose={onClose} title={t("Новый материал")}>
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit.mutate(); }}>
         <div className="rounded-3xl border border-dashed border-[var(--color-line)] p-3">
           {preview ? (
             <div className="relative">
-              <img src={preview} alt="Фото ткани" className="h-28 w-full rounded-2xl object-cover" />
-              <button type="button" aria-label="Убрать фотографию" title="Убрать фотографию"
+              <img src={preview} alt={t("Фото ткани")} className="h-28 w-full rounded-2xl object-cover" />
+              <button type="button" aria-label={t("Убрать фотографию")} title={t("Убрать фотографию")}
                 className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
                 onClick={() => { setFile(null); setPreview(""); }}>
                 <X size={18} />
@@ -70,68 +72,68 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
           ) : (
             <div className="flex flex-col items-center gap-1 py-3 text-center">
               <Camera size={26} className="text-[var(--color-muted)]" />
-              <span className="font-medium">Добавьте фотографию ткани</span>
-              <span className="text-sm text-[var(--color-muted)]">С камеры или из галереи телефона</span>
+              <span className="font-medium">{t("Добавьте фотографию ткани")}</span>
+              <span className="text-sm text-[var(--color-muted)]">{t("С камеры или из галереи телефона")}</span>
             </div>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2">
             <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
-              <Camera size={18} /> Камера
+              <Camera size={18} /> {t("Камера")}
               <input type="file" accept="image/*" capture="environment" className="sr-only"
-                aria-label="Сфотографировать ткань" onChange={handlePhoto} />
+                aria-label={t("Сфотографировать ткань")} onChange={handlePhoto} />
             </label>
             <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-sm font-medium">
-              <ImagePlus size={18} /> Галерея
+              <ImagePlus size={18} /> {t("Галерея")}
               <input type="file" accept="image/*" className="sr-only"
-                aria-label="Выбрать ткань из галереи" onChange={handlePhoto} />
+                aria-label={t("Выбрать ткань из галереи")} onChange={handlePhoto} />
             </label>
           </div>
         </div>
-        <Field label="Название">
-          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="Например, лён шалфейный" />
+        <Field label={t("Название")}>
+          <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder={t("Например, лён шалфейный")} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Категория">
-            <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Категория">
-              <option value="">Не выбрана</option>
+          <Field label={t("Категория")}>
+            <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label={t("Категория")}>
+              <option value="">{t("Не выбрана")}</option>
               {(categories.data || []).map((c: AnyRec) => (
                 <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Тип">
-            <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label="Тип материала">
+          <Field label={t("Тип")}>
+            <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип материала")}>
               {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
         </div>
         <div className="grid grid-cols-[1fr_110px] gap-3">
-          <Field label="Количество">
+          <Field label={t("Количество")}>
             <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="2,5" />
           </Field>
-          <Field label="Единица">
-            <Select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="Единица измерения">
+          <Field label={t("Единица")}>
+            <Select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label={t("Единица измерения")}>
               {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
         </div>
         {type === "fabric" && (
-          <Field label="Ширина ткани, см">
+          <Field label={t("Ширина ткани, см")}>
             <input className={inputCls} inputMode="numeric" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} />
           </Field>
         )}
         <div>
-          <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">Стоимость</span>
+          <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{t("Стоимость")}</span>
           <div className="mb-2 flex gap-2">
-            <Pill active={priceMode === "unit"} onClick={() => setPriceMode("unit")}>За единицу</Pill>
-            <Pill active={priceMode === "total"} onClick={() => setPriceMode("total")}>Общая</Pill>
+            <Pill active={priceMode === "unit"} onClick={() => setPriceMode("unit")}>{t("За единицу")}</Pill>
+            <Pill active={priceMode === "total"} onClick={() => setPriceMode("total")}>{t("Общая")}</Pill>
           </div>
           <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
-            placeholder="Необязательно — можно указать позже" />
+            placeholder={t("Необязательно — можно указать позже")} />
         </div>
         <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
           <PrimaryButton type="submit" disabled={submit.isPending || !name.trim()} className="w-full">
-            {submit.isPending ? "Сохранение…" : "Добавить в каталог"}
+            {submit.isPending ? t("Сохранение…") : t("Добавить в каталог")}
           </PrimaryButton>
         </div>
       </form>
@@ -140,6 +142,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
 }
 
 export function MaterialsPage() {
+  const { t } = useTranslation();
   const search = useSearch({ strict: false }) as { add?: string };
   const navigate = useNavigate();
   const [q, setQ] = useState("");
@@ -204,19 +207,19 @@ export function MaterialsPage() {
     <div>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">Материалы</h1>
-          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">Ваша коллекция тканей и фурнитуры</p>
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Материалы")}</h1>
+          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">{t("Ваша коллекция тканей и фурнитуры")}</p>
         </div>
-        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> Добавить</GhostButton>
+        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Добавить")}</GhostButton>
       </div>
 
       <div className="mb-4 flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
-          <input className={`${inputCls} rounded-full pl-11 pr-12`} placeholder="Поиск…" value={q}
-            onChange={(e) => setQ(e.target.value)} aria-label="Поиск материалов" />
+          <input className={`${inputCls} rounded-full pl-11 pr-12`} placeholder={t("Поиск…")} value={q}
+            onChange={(e) => setQ(e.target.value)} aria-label={t("Поиск материалов")} />
           {q && (
-            <button type="button" aria-label="Очистить поиск" title="Очистить поиск"
+            <button type="button" aria-label={t("Очистить поиск")} title={t("Очистить поиск")}
               className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-[var(--color-muted)]"
               onClick={() => setQ("")}>
               <X size={18} />
@@ -224,15 +227,15 @@ export function MaterialsPage() {
           )}
         </label>
         <span className="hidden shrink-0 md:block">
-          <Select className={`${inputCls} w-auto rounded-full`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Сортировка">
-            <option value="created_desc">Сначала новые</option>
-            <option value="name">По названию</option>
-            <option value="price">По стоимости</option>
-            <option value="qty">По количеству</option>
-            <option value="last_used">По последнему использованию</option>
+          <Select className={`${inputCls} w-auto rounded-full`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label={t("Сортировка")}>
+            <option value="created_desc">{t("Сначала новые")}</option>
+            <option value="name">{t("По названию")}</option>
+            <option value="price">{t("По стоимости")}</option>
+            <option value="qty">{t("По количеству")}</option>
+            <option value="last_used">{t("По последнему использованию")}</option>
           </Select>
         </span>
-        <button type="button" onClick={openFilters} aria-label="Фильтры" title="Фильтры"
+        <button type="button" onClick={openFilters} aria-label={t("Фильтры")} title={t("Фильтры")}
           className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] md:hidden">
           <SlidersHorizontal size={20} />
           {activeFilterCount > 0 && (
@@ -241,35 +244,35 @@ export function MaterialsPage() {
             </span>
           )}
         </button>
-        <button onClick={() => setView(view === "grid" ? "list" : "grid")} aria-label="Переключить вид"
+        <button onClick={() => setView(view === "grid" ? "list" : "grid")} aria-label={t("Переключить вид")}
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)]">
           {view === "grid" ? <List size={20} /> : <LayoutGrid size={20} />}
         </button>
       </div>
 
       <div className="no-scrollbar mb-5 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">
-        <Pill active={!categoryId} onClick={() => setCategoryId("")}>Все</Pill>
+        <Pill active={!categoryId} onClick={() => setCategoryId("")}>{t("Все")}</Pill>
         {topCats.map((c: AnyRec) => (
           <Pill key={c.id} active={categoryId === c.id} onClick={() => setCategoryId(c.id)}>{c.name}</Pill>
         ))}
-        <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>Только в наличии</Pill>
+        <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
       </div>
 
       <div className="no-scrollbar mb-5 hidden items-center gap-2 overflow-x-auto pb-1 md:flex">
-        <span className="shrink-0 text-sm font-medium text-[var(--color-muted)]">Цена, ₸:</span>
+        <span className="shrink-0 text-sm font-medium text-[var(--color-muted)]">{t("Цена, ₸:")}</span>
         <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-          inputMode="decimal" placeholder="от" value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label="Минимальная цена материала" />
+          inputMode="decimal" placeholder={t("от")} value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
         <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-          inputMode="decimal" placeholder="до" value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label="Максимальная цена материала" />
-        {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>Сбросить цену</GhostButton>}
+          inputMode="decimal" placeholder={t("до")} value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
+        {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>{t("Сбросить цену")}</GhostButton>}
       </div>
 
       {query.isPending ? <SkeletonGrid /> :
-        query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : "Ошибка загрузки"} onRetry={() => query.refetch()} /> :
+        query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : t("Ошибка загрузки")} onRetry={() => query.refetch()} /> :
         items.length === 0 ? (
-          <EmptyState title="Здесь будет ваша коллекция тканей"
-            text="Добавьте первый материал — сфотографируйте ткань, и она появится здесь."
-            action={<PrimaryButton onClick={() => setAddOpen(true)}>Добавить материал</PrimaryButton>} />
+          <EmptyState title={t("Здесь будет ваша коллекция тканей")}
+            text={t("Добавьте первый материал — сфотографируйте ткань, и она появится здесь.")}
+            action={<PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить материал")}</PrimaryButton>} />
         ) : view === "grid" ? (
           <div className="masonry">
             {items.map((m: AnyRec) => (
@@ -282,11 +285,11 @@ export function MaterialsPage() {
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-semibold leading-snug">{m.name}</h3>
                     {m.reserved_qty > 0 && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">резерв</span>
+                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">{t("резерв")}</span>
                     )}
                   </div>
                   <p className="mt-1 text-sm text-[var(--color-muted)]">
-                    Остаток: {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}
+                    {t("Остаток:")} {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}
                     {m.unit_cost ? ` · ${money(m.unit_cost)}/${UNITS[m.base_unit] || m.base_unit}` : ""}
                   </p>
                 </div>
@@ -304,7 +307,7 @@ export function MaterialsPage() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold">{m.name}</span>
                     <span className="block text-sm text-[var(--color-muted)]">
-                      {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit} свободно · {num(m.actual_qty)} фактически
+                      {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit} {t("свободно")} · {num(m.actual_qty)} {t("фактически")}
                     </span>
                   </span>
                   <span className="text-sm font-medium">{m.unit_cost ? money(m.unit_cost) : ""}</span>
@@ -313,39 +316,39 @@ export function MaterialsPage() {
             ))}
           </ul>
         )}
-      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title="Фильтры">
+      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
         <div className="space-y-5">
           <div>
-            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="filter-category-label">Категория</p>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="filter-category-label">{t("Категория")}</p>
             <div className="flex flex-wrap gap-2" role="group" aria-labelledby="filter-category-label">
-              <Pill active={!draftCategory} onClick={() => setDraftCategory("")}>Все</Pill>
+              <Pill active={!draftCategory} onClick={() => setDraftCategory("")}>{t("Все")}</Pill>
               {topCats.map((c: AnyRec) => (
                 <Pill key={c.id} active={draftCategory === c.id} onClick={() => setDraftCategory(c.id)}>{c.name}</Pill>
               ))}
             </div>
           </div>
-          <Field label="Сортировка">
-            <Select className={inputCls} value={draftSort} onChange={(e) => setDraftSort(e.target.value)} aria-label="Сортировка">
-              <option value="created_desc">Сначала новые</option>
-              <option value="name">По названию</option>
-              <option value="price">По стоимости</option>
-              <option value="qty">По количеству</option>
-              <option value="last_used">По последнему использованию</option>
+          <Field label={t("Сортировка")}>
+            <Select className={inputCls} value={draftSort} onChange={(e) => setDraftSort(e.target.value)} aria-label={t("Сортировка")}>
+              <option value="created_desc">{t("Сначала новые")}</option>
+              <option value="name">{t("По названию")}</option>
+              <option value="price">{t("По стоимости")}</option>
+              <option value="qty">{t("По количеству")}</option>
+              <option value="last_used">{t("По последнему использованию")}</option>
             </Select>
           </Field>
           <div>
-            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">Цена за единицу, ₸</p>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">{t("Цена за единицу, ₸")}</p>
             <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} inputMode="decimal" placeholder="от" value={draftPriceFrom}
-                onChange={(e) => setDraftPriceFrom(e.target.value)} aria-label="Минимальная цена материала" />
-              <input className={inputCls} inputMode="decimal" placeholder="до" value={draftPriceTo}
-                onChange={(e) => setDraftPriceTo(e.target.value)} aria-label="Максимальная цена материала" />
+              <input className={inputCls} inputMode="decimal" placeholder={t("от")} value={draftPriceFrom}
+                onChange={(e) => setDraftPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
+              <input className={inputCls} inputMode="decimal" placeholder={t("до")} value={draftPriceTo}
+                onChange={(e) => setDraftPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
             </div>
           </div>
-          <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>Только в наличии</Pill>
+          <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
           <div className="sticky bottom-0 -mx-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-            <GhostButton className="flex-1" onClick={resetFilters}>Сбросить</GhostButton>
-            <PrimaryButton className="flex-1" onClick={applyFilters}>Показать</PrimaryButton>
+            <GhostButton className="flex-1" onClick={resetFilters}>{t("Сбросить")}</GhostButton>
+            <PrimaryButton className="flex-1" onClick={applyFilters}>{t("Показать")}</PrimaryButton>
           </div>
         </div>
       </Sheet>
@@ -355,6 +358,7 @@ export function MaterialsPage() {
 }
 
 export function MaterialDetailPage({ id }: { id: string }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const categories = useCategories();
   const query = useQuery({ queryKey: ["material", id], queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`) });
@@ -388,8 +392,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
       primary_media_id: edit.primary_media_id || null,
       storage_location_id: edit.storage_location_id || null,
     }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); qc.invalidateQueries({ queryKey: ["materials"] }); toast("Материал сохранён"); },
-    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка сохранения"),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); qc.invalidateQueries({ queryKey: ["materials"] }); toast(t("Материал сохранён")); },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка сохранения")),
   });
 
   const addBatch = useMutation({
@@ -397,16 +401,16 @@ export function MaterialDetailPage({ id }: { id: string }) {
       qty: batchQty, unit: m.base_unit, unit_cost: batchCost || null,
       cuts: cutLengthM ? [{ length_mm: Math.round(Number(cutLengthM) * 1000), width_mm: m.width_mm || 1500 }] : [],
     }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); setBatchQty(""); setBatchCost(""); setCutLengthM(""); toast("Партия добавлена"); },
-    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка"),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); setBatchQty(""); setBatchCost(""); setCutLengthM(""); toast(t("Партия добавлена")); },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка")),
   });
 
   if (query.isPending) return <SkeletonGrid count={2} />;
-  if (query.isError || !m) return <ErrorState message="Материал не найден" onRetry={() => query.refetch()} />;
+  if (query.isError || !m) return <ErrorState message={t("Материал не найден")} onRetry={() => query.refetch()} />;
 
   return (
     <div className="mx-auto max-w-3xl">
-      <Link to="/" className="text-sm font-medium text-[var(--color-muted)]">← Каталог материалов</Link>
+      <Link to="/" className="text-sm font-medium text-[var(--color-muted)]"><ChevronLeft size={16} className="inline" /> {t("Каталог материалов")}</Link>
       <div className="mt-3 overflow-hidden rounded-3xl bg-[var(--color-surface)]">
         <ImgWithFallback src={m.primary_media_url} alt={m.name} width={m.primary_media_width} height={m.primary_media_height} className="max-h-[26rem]" />
       </div>
@@ -416,12 +420,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
           {m.media.map((x: AnyRec, idx: number) => (
             <div key={x.id} className="shrink-0">
               <button className="block overflow-hidden rounded-2xl" onClick={() => setLightbox(idx)}
-                aria-label="Открыть фотографию">
+                aria-label={t("Открыть фотографию")}>
                 <img src={x.url} alt="" className={`h-24 w-24 object-cover ${edit?.primary_media_id === x.id ? "ring-2 ring-[var(--color-sage)]" : ""}`} />
               </button>
               {m.media.length > 1 && (
                 <div className="mt-1 flex justify-between">
-                  <button aria-label="Сместить фото влево" disabled={idx === 0}
+                  <button aria-label={t("Сместить фото влево")} disabled={idx === 0}
                     className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
                     onClick={async () => {
                       const ids = m.media.map((y: AnyRec) => y.id);
@@ -429,7 +433,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       await post("/api/v1/media/reorder", { ids });
                       qc.invalidateQueries({ queryKey: ["material", id] });
                     }}><ChevronLeft size={16} /></button>
-                  <button aria-label="Сместить фото вправо" disabled={idx === m.media.length - 1}
+                  <button aria-label={t("Сместить фото вправо")} disabled={idx === m.media.length - 1}
                     className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
                     onClick={async () => {
                       const ids = m.media.map((y: AnyRec) => y.id);
@@ -452,27 +456,27 @@ export function MaterialDetailPage({ id }: { id: string }) {
           onIndex={setLightbox}
         >
           {(m.media[lightbox] && edit?.primary_media_id !== m.media[lightbox].id) && (
-            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast("Главное фото выбрано — сохраните карточку"); }}>
-              Сделать главным фото
+            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast(t("Главное фото выбрано — сохраните карточку")); }}>
+              {t("Сделать главным фото")}
             </PrimaryButton>
           )}
         </Lightbox>
       )}
 
       <label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] font-medium">
-        <Camera size={18} /> Добавить фотографии
+        <Camera size={18} /> {t("Добавить фотографии")}
         <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
           for (const f of Array.from(e.target.files || [])) { await uploadMedia(f, "material", id); }
           qc.invalidateQueries({ queryKey: ["material", id] });
-          toast("Фотографии добавлены");
+          toast(t("Фотографии добавлены"));
         }} />
       </label>
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         {[
-          ["Фактически", `${num(m.actual_qty)} ${UNITS[m.base_unit] || ""}`],
-          ["В резерве", `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
-          ["Свободно", `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
+          [t("Фактически"), `${num(m.actual_qty)} ${UNITS[m.base_unit] || ""}`],
+          [t("В резерве"), `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
+          [t("Свободно"), `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
         ].map(([label, v]) => (
           <div key={label} className="rounded-3xl bg-[var(--color-surface)] p-3">
             <div className="text-lg font-bold">{v}</div>
@@ -483,107 +487,107 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
       {edit && (
         <form className="mt-6 space-y-4 rounded-3xl bg-[var(--color-surface)] p-5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <h2 className="font-display text-2xl">Карточка материала</h2>
-          <Field label="Название">
+          <h2 className="font-display text-2xl">{t("Карточка материала")}</h2>
+          <Field label={t("Название")}>
             <input className={inputCls} value={edit.name || ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Категория">
-              <Select className={inputCls} value={edit.category_id || ""} onChange={(e) => setEdit({ ...edit, category_id: e.target.value || null })} aria-label="Категория">
-                <option value="">Не выбрана</option>
+            <Field label={t("Категория")}>
+              <Select className={inputCls} value={edit.category_id || ""} onChange={(e) => setEdit({ ...edit, category_id: e.target.value || null })} aria-label={t("Категория")}>
+                <option value="">{t("Не выбрана")}</option>
                 {(categories.data || []).map((c: AnyRec) => <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>)}
               </Select>
             </Field>
-            <Field label="Цвета (через запятую)">
+            <Field label={t("Цвета (через запятую)")}>
               <input className={inputCls} value={(edit.colors || []).join(", ")}
                 onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Производитель"><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
-            <Field label="Артикул"><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
+            <Field label={t("Производитель")}><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
+            <Field label={t("Артикул")}><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
           </div>
-          <Field label="Теги (через запятую)">
+          <Field label={t("Теги (через запятую)")}>
             <input className={inputCls} value={(edit.tags || []).join(", ")}
               onChange={(e) => setEdit({ ...edit, tags: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
           </Field>
-          <Field label="Описание">
+          <Field label={t("Описание")}>
             <textarea className={inputCls} rows={3} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
           </Field>
           <details>
-            <summary className="cursor-pointer py-2 font-semibold">Характеристики ткани</summary>
+            <summary className="cursor-pointer py-2 font-semibold">{t("Характеристики ткани")}</summary>
             <div className="grid grid-cols-2 gap-3 pt-2">
-              <Field label="Тип ткани"><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
-              <Field label="Состав"><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
-              <Field label="Ширина, мм"><input className={inputCls} inputMode="numeric" value={edit.width_mm || ""} onChange={(e) => setEdit({ ...edit, width_mm: e.target.value })} /></Field>
-              <Field label="Плотность, г/м²"><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
-              <Field label="Растяжимость">
-                <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label="Растяжимость">
-                  <option value="">Не указано</option><option value="none">Нет</option><option value="low">Слабая</option>
-                  <option value="medium">Средняя</option><option value="high">Сильная</option>
+              <Field label={t("Тип ткани")}><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
+              <Field label={t("Состав")}><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
+              <Field label={t("Ширина, мм")}><input className={inputCls} inputMode="numeric" value={edit.width_mm || ""} onChange={(e) => setEdit({ ...edit, width_mm: e.target.value })} /></Field>
+              <Field label={t("Плотность, г/м²")}><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
+              <Field label={t("Растяжимость")}>
+                <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label={t("Растяжимость")}>
+                  <option value="">{t("Не указано")}</option><option value="none">{t("Нет")}</option><option value="low">{t("Слабая")}</option>
+                  <option value="medium">{t("Средняя")}</option><option value="high">{t("Сильная")}</option>
                 </Select>
               </Field>
-              <Field label="Сезонность"><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
-              <Field label="Усадка, %"><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
-              <Field label="Раппорт, мм"><input className={inputCls} inputMode="numeric" value={edit.repeat_mm || ""} onChange={(e) => setEdit({ ...edit, repeat_mm: e.target.value })} /></Field>
+              <Field label={t("Сезонность")}><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
+              <Field label={t("Усадка, %")}><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
+              <Field label={t("Раппорт, мм")}><input className={inputCls} inputMode="numeric" value={edit.repeat_mm || ""} onChange={(e) => setEdit({ ...edit, repeat_mm: e.target.value })} /></Field>
             </div>
             <label className="mt-3 flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={!!edit.decatized} onChange={(e) => setEdit({ ...edit, decatized: e.target.checked })} className="h-5 w-5" />
-              Проведена предварительная декатировка
+              {t("Проведена предварительная декатировка")}
             </label>
-            <Field label="Уход"><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
-            <Field label="Особенности раскроя"><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
+            <Field label={t("Уход")}><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
+            <Field label={t("Особенности раскроя")}><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
           </details>
           <div className="sticky bottom-[calc(9rem+env(safe-area-inset-bottom))] z-10 -mx-5 bg-[var(--color-surface)] px-5 pb-3 pt-3 md:bottom-24">
-            <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? "Сохранение…" : "Сохранить"}</PrimaryButton>
+            <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
           </div>
           <GhostButton className="w-full text-red-600 dark:text-red-300"
             onClick={async () => {
               await patch(`/api/v1/materials/${id}`, { ...edit, name: edit.name, archived: true });
-              toast("Материал архивирован, история сохранена");
+              toast(t("Материал архивирован, история сохранена"));
               qc.invalidateQueries({ queryKey: ["materials"] });
             }}>
-            <Trash2 size={16} /> Архивировать материал
+            <Trash2 size={16} /> {t("Архивировать материал")}
           </GhostButton>
         </form>
       )}
 
       <section className="mt-6 rounded-3xl bg-[var(--color-surface)] p-5">
-        <h2 className="font-display text-2xl">Партии и отрезы</h2>
+        <h2 className="font-display text-2xl">{t("Партии и отрезы")}</h2>
         <ul className="mt-3 space-y-2">
           {(m.batches || []).map((b: AnyRec) => (
             <li key={b.id} className="flex flex-wrap justify-between gap-2 rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm">
-              <span>Куплено {num(b.qty_received)} {UNITS[b.unit] || b.unit}</span>
-              <span className="text-[var(--color-muted)]">{b.unit_cost ? `${money(b.unit_cost)}/${UNITS[b.unit] || b.unit}` : "цена не указана"}</span>
+              <span>{t("Куплено")} {num(b.qty_received)} {UNITS[b.unit] || b.unit}</span>
+              <span className="text-[var(--color-muted)]">{b.unit_cost ? `${money(b.unit_cost)}/${UNITS[b.unit] || b.unit}` : t("цена не указана")}</span>
             </li>
           ))}
         </ul>
         <form className="mt-4 grid grid-cols-3 gap-2" onSubmit={(e) => { e.preventDefault(); addBatch.mutate(); }}>
-          <input className={inputCls} inputMode="decimal" placeholder="Кол-во" value={batchQty} onChange={(e) => setBatchQty(e.target.value)} required aria-label="Количество партии" />
-          <input className={inputCls} inputMode="decimal" placeholder="Цена за ед." value={batchCost} onChange={(e) => setBatchCost(e.target.value)} aria-label="Цена за единицу" />
-          <input className={inputCls} inputMode="decimal" placeholder="Отрез, м" value={cutLengthM} onChange={(e) => setCutLengthM(e.target.value)} aria-label="Длина отреза в метрах" />
-          <PrimaryButton type="submit" disabled={addBatch.isPending} className="col-span-3">Добавить покупку</PrimaryButton>
+          <input className={inputCls} inputMode="decimal" placeholder={t("Кол-во")} value={batchQty} onChange={(e) => setBatchQty(e.target.value)} required aria-label={t("Количество партии")} />
+          <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед.")} value={batchCost} onChange={(e) => setBatchCost(e.target.value)} aria-label={t("Цена за единицу")} />
+          <input className={inputCls} inputMode="decimal" placeholder={t("Отрез, м")} value={cutLengthM} onChange={(e) => setCutLengthM(e.target.value)} aria-label={t("Длина отреза в метрах")} />
+          <PrimaryButton type="submit" disabled={addBatch.isPending} className="col-span-3">{t("Добавить покупку")}</PrimaryButton>
         </form>
 
-        <h3 className="mt-6 font-semibold">Физические отрезы</h3>
+        <h3 className="mt-6 font-semibold">{t("Физические отрезы")}</h3>
         <ul className="mt-2 space-y-2">
           {(m.all_cuts || []).map((c: AnyRec) => (
             <li key={c.id} className="rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>Осталось {(c.remaining_length_mm / 1000).toFixed(2)} м из {(c.length_mm / 1000).toFixed(2)} м · ширина {c.width_mm} мм{c.is_irregular ? " · нерегулярный" : ""}</span>
+                <span>{t("Осталось")} {(c.remaining_length_mm / 1000).toFixed(2)} {t("м из")} {(c.length_mm / 1000).toFixed(2)} {t("м · ширина")} {c.width_mm} {t("мм")}{c.is_irregular ? t("· нерегулярный") : ""}</span>
                 {c.status === "active" && (
-                  <GhostButton onClick={() => setSplitFor(splitFor === c.id ? null : c.id)}>Разделить</GhostButton>
+                  <GhostButton onClick={() => setSplitFor(splitFor === c.id ? null : c.id)}>{t("Разделить")}</GhostButton>
                 )}
               </div>
               {splitFor === c.id && (
                 <div className="mt-2 flex gap-2">
-                  <input className={inputCls} inputMode="numeric" placeholder="Новая часть, мм" value={splitMm} onChange={(e) => setSplitMm(e.target.value)} aria-label="Длина новой части отреза, миллиметры" />
+                  <input className={inputCls} inputMode="numeric" placeholder={t("Новая часть, мм")} value={splitMm} onChange={(e) => setSplitMm(e.target.value)} aria-label={t("Длина новой части отреза, миллиметры")} />
                   <PrimaryButton onClick={async () => {
                     await post(`/api/v1/fabric-cuts/${c.id}/split`, { new_length_mm: Number(splitMm) });
                     qc.invalidateQueries({ queryKey: ["material", id] });
                     setSplitFor(null); setSplitMm("");
-                    toast("Отрез разделён");
-                  }}>Готово</PrimaryButton>
+                    toast(t("Отрез разделён"));
+                  }}>{t("Готово")}</PrimaryButton>
                 </div>
               )}
             </li>
@@ -592,14 +596,14 @@ export function MaterialDetailPage({ id }: { id: string }) {
       </section>
 
       <section className="mt-6 rounded-3xl bg-[var(--color-surface)] p-5">
-        <h2 className="font-display text-2xl">История использования</h2>
+        <h2 className="font-display text-2xl">{t("История использования")}</h2>
         {(m.usage || []).length === 0 ? (
-          <p className="mt-2 text-[var(--color-muted)]">Этот материал ещё не расходовался на изделия.</p>
+          <p className="mt-2 text-[var(--color-muted)]">{t("Этот материал ещё не расходовался на изделия.")}</p>
         ) : (
           <ul className="mt-3 space-y-2 text-sm">
             {m.usage.map((u: AnyRec) => (
               <li key={u.id} className="flex justify-between rounded-2xl bg-[var(--color-bg)] px-4 py-3">
-                <span>{new Date(u.created_at).toLocaleDateString("ru-KZ")} · списание</span>
+                <span>{new Date(u.created_at).toLocaleDateString("ru-KZ")} {t("· списание")}</span>
                 <span className="font-medium">{num(u.qty)} {UNITS[u.unit] || u.unit}</span>
               </li>
             ))}

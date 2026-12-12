@@ -2,6 +2,7 @@ import {
   createRootRoute, createRoute, createRouter, redirect, useParams,
 } from "@tanstack/react-router";
 import { Suspense, lazy } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../features/auth/LoginPage";
@@ -17,7 +18,8 @@ const ProjectDetailPage = lazy(() => import("../features/projects/ProjectDetailP
 const ProfilePage = lazy(() => import("../features/profile/ProfilePage").then((m) => ({ default: m.ProfilePage })));
 
 function PageFallback() {
-  return <div className="p-6 text-[var(--color-muted)]" role="status">Загрузка…</div>;
+  const { t } = useTranslation();
+  return <div className="p-6 text-[var(--color-muted)]" role="status">{t("Загрузка…")}</div>;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function withSuspense(Comp: any) {

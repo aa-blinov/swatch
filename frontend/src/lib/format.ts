@@ -1,24 +1,32 @@
-const nf = new Intl.NumberFormat("ru-KZ", { maximumFractionDigits: 2 });
+import i18n from "./i18n";
+
+function locale(): string {
+  return (i18n.language || "ru").toLowerCase().startsWith("ru") ? "ru-KZ" : "en-US";
+}
+
+function numberFormat(): Intl.NumberFormat {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+}
 
 export function num(v: number | string | null | undefined): string {
   if (v === null || v === undefined || v === "") return "—";
   const n = typeof v === "string" ? Number(v) : v;
-  return nf.format(n);
+  return numberFormat().format(n);
 }
 
 export function money(v: number | string | null | undefined, currency = "₸"): string {
-  if (v === null || v === undefined || v === "") return "цена не указана";
+  if (v === null || v === undefined || v === "") return i18n.t("format.priceUnknown");
   const n = typeof v === "string" ? Number(v) : v;
-  return `${nf.format(n)} ${currency}`;
+  return `${numberFormat().format(n)} ${currency}`;
 }
 
 export function durationRu(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h} ч ${m} мин`;
-  if (m > 0) return `${m} мин`;
-  return `${s} сек`;
+  if (h > 0) return i18n.t("format.hoursMin", { h, m });
+  if (m > 0) return i18n.t("format.minutes", { m });
+  return i18n.t("format.seconds", { s });
 }
 
 export function clock(seconds: number): string {
@@ -31,31 +39,41 @@ export function clock(seconds: number): string {
 
 export function dateRu(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("ru-KZ", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
-export const UNITS: Record<string, string> = {
-  m: "м", cm: "см", pcs: "шт.", g: "г", kg: "кг", spool: "катушка", pack: "упаковка",
-};
+function localizedMap(map: Record<string, string>): Record<string, string> {
+  return new Proxy(map, {
+    get(target, prop) {
+      if (typeof prop === "string" && prop in target) return i18n.t(target[prop]);
+      return (target as any)[prop];
+    },
+  });
+}
 
-export const PROJECT_STATUSES: Record<string, string> = {
-  idea: "Идея",
-  planned: "Планируется",
-  waiting_materials: "Ожидает материалы",
-  in_progress: "В работе",
-  paused: "Приостановлено",
-  completed: "Завершено",
-  archived: "Архивировано",
-  cancelled: "Отменено",
-};
+export const UNITS: Record<string, string> = localizedMap({
+  m: "units.m", cm: "units.cm", pcs: "units.pcs", g: "units.g", kg: "units.kg",
+  spool: "units.spool", pack: "units.pack",
+});
 
-export const MATERIAL_TYPES: Record<string, string> = {
-  fabric: "Ткань",
-  accessory: "Фурнитура",
-  thread: "Нитки",
-  lining: "Подкладочная",
-  interfacing: "Прокладочная",
-  decorative: "Декоративная",
-  consumable: "Расходная",
-  other: "Прочее",
-};
+export const PROJECT_STATUSES: Record<string, string> = localizedMap({
+  idea: "statuses.idea",
+  planned: "statuses.planned",
+  waiting_materials: "statuses.waiting_materials",
+  in_progress: "statuses.in_progress",
+  paused: "statuses.paused",
+  completed: "statuses.completed",
+  archived: "statuses.archived",
+  cancelled: "statuses.cancelled",
+});
+
+export const MATERIAL_TYPES: Record<string, string> = localizedMap({
+  fabric: "materialTypes.fabric",
+  accessory: "materialTypes.accessory",
+  thread: "materialTypes.thread",
+  lining: "materialTypes.lining",
+  interfacing: "materialTypes.interfacing",
+  decorative: "materialTypes.decorative",
+  consumable: "materialTypes.consumable",
+  other: "materialTypes.other",
+});

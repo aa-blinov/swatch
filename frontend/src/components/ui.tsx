@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
 import {
   Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 
 /** Полноэкранный просмотр фото (lightbox): стрелки, Esc, счётчик. */
@@ -12,6 +13,7 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
   onIndex: (i: number) => void;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -24,10 +26,10 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
   if (!images.length) return null;
   const current = images[Math.min(index, images.length - 1)];
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label="Просмотр фотографии">
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label={t("lightbox.viewPhoto")}>
       <div className="flex items-center justify-between p-3">
         <span className="text-sm text-white/70">{index + 1} / {images.length}</span>
-        <button onClick={onClose} aria-label="Закрыть просмотр" className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
+        <button onClick={onClose} aria-label={t("lightbox.closeView")} className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
           <X size={22} />
         </button>
       </div>
@@ -35,11 +37,11 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
         <img src={current.src} alt={current.alt} className="max-h-full max-w-full object-contain" />
         {images.length > 1 && (
           <>
-            <button onClick={() => onIndex(Math.max(0, index - 1))} disabled={index === 0} aria-label="Предыдущее фото"
+            <button onClick={() => onIndex(Math.max(0, index - 1))} disabled={index === 0} aria-label={t("lightbox.previous")}
               className="absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 disabled:opacity-30">
               <ChevronLeft size={26} />
             </button>
-            <button onClick={() => onIndex(Math.min(images.length - 1, index + 1))} disabled={index === images.length - 1} aria-label="Следующее фото"
+            <button onClick={() => onIndex(Math.min(images.length - 1, index + 1))} disabled={index === images.length - 1} aria-label={t("lightbox.next")}
               className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 disabled:opacity-30">
               <ChevronRight size={26} />
             </button>
@@ -55,6 +57,7 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
 export function Sheet({ open, onClose, title, children }: {
   open: boolean; onClose: () => void; title: string; children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const [dragY, setDragY] = useState(0);
   const dragStart = useRef<number | null>(null);
   useEffect(() => {
@@ -67,7 +70,7 @@ export function Sheet({ open, onClose, title, children }: {
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Закрыть" className="absolute inset-0 bg-black/32 animate-fade" onClick={onClose} />
+      <button aria-label={t("common.close")} className="absolute inset-0 bg-black/32 animate-fade" onClick={onClose} />
       <div
         className={`${dragY === 0 ? "animate-sheet" : ""} sheet-max relative w-full overflow-y-auto rounded-t-[28px] bg-[var(--color-surface)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl sm:max-w-lg sm:rounded-[28px]`}
         style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
@@ -75,7 +78,7 @@ export function Sheet({ open, onClose, title, children }: {
         {/* MD3 drag handle: полоса 32×4 в 48dp-зоне, тянется вниз и закрывает шит */}
         <button
           type="button"
-          aria-label="Потянуть вниз, чтобы закрыть"
+          aria-label={t("common.dragToClose")}
           className="flex h-12 w-full cursor-grab touch-none items-start justify-center pt-4 active:cursor-grabbing sm:hidden"
           onPointerDown={(e) => {
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -95,7 +98,7 @@ export function Sheet({ open, onClose, title, children }: {
         </button>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-2xl">{title}</h2>
-          <button onClick={onClose} aria-label="Закрыть" className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-bg)]">
+          <button onClick={onClose} aria-label={t("common.close")} className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-bg)]">
             <X size={20} />
           </button>
         </div>
@@ -134,6 +137,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
   disabled?: boolean;
   [key: string]: unknown;
 }) {
+  const { t } = useTranslation();
   const options = useMemo<SelectOption[]>(() => {
     const out: SelectOption[] = [];
     const walk = (nodes: ReactNode) => {
@@ -241,7 +245,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
           ref={panelRef}
           tabIndex={-1}
           role="listbox"
-          aria-label={(rest["aria-label"] as string) || "Выбрать значение"}
+          aria-label={(rest["aria-label"] as string) || t("common.chooseValue")}
           onKeyDown={onKeyDown}
           className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
           style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width }}
@@ -263,7 +267,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
               {i === selectedIndex && <Check size={18} className="shrink-0 text-[var(--color-success)]" />}
             </button>
           ))}
-          {options.length === 0 && <p className="px-3 py-2 text-[var(--color-muted)]">Нет вариантов</p>}
+          {options.length === 0 && <p className="px-3 py-2 text-[var(--color-muted)]">{t("common.noOptions")}</p>}
         </div>,
         document.body,
       )}
@@ -316,8 +320,9 @@ export function EmptyState({ title, text, action }: { title: ReactNode; text: st
 }
 
 export function SkeletonGrid({ count = 6 }: { count?: number }) {
+  const { t } = useTranslation();
   return (
-    <div className="masonry" aria-label="Загрузка">
+    <div className="masonry" aria-label={t("common.loading")}>
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="overflow-hidden rounded-3xl bg-[var(--color-surface)]">
           <div className="animate-pulse bg-[var(--color-line)]" style={{ aspectRatio: i % 2 ? "3/4" : "4/5" }} />
@@ -332,10 +337,11 @@ export function SkeletonGrid({ count = 6 }: { count?: number }) {
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="rounded-3xl border border-red-200 bg-red-50 px-6 py-10 text-center text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
       <p className="mb-3">{message}</p>
-      {onRetry && <GhostButton onClick={onRetry}>Повторить</GhostButton>}
+      {onRetry && <GhostButton onClick={onRetry}>{t("common.retry")}</GhostButton>}
     </div>
   );
 }

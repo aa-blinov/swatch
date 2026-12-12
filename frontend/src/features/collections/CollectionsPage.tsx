@@ -9,8 +9,10 @@ import {
 } from "../../components/ui";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { toast } from "../../lib/hooks";
+import { useTranslation } from "react-i18next";
 
 export function CollectionsPage() {
+  const { t } = useTranslation();
   const search = useSearch({ strict: false }) as { add?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -24,25 +26,25 @@ export function CollectionsPage() {
   const query = useQuery({ queryKey: ["collections"], queryFn: () => get<AnyRec[]>("/api/v1/collections") });
   const create = useMutation({
     mutationFn: () => post("/api/v1/collections", { name: name.trim(), description: desc }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); setOpen(false); setName(""); setDesc(""); toast("Подборка создана"); },
-    onError: (e) => toast(e instanceof Error ? e.message : "Ошибка"),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); setOpen(false); setName(""); setDesc(""); toast(t("Подборка создана")); },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка")),
   });
 
   return (
     <div>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">Подборки</h1>
-          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">Мудборды тканей, референсов и идей</p>
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Подборки")}</h1>
+          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">{t("Мудборды тканей, референсов и идей")}</p>
         </div>
-        <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={18} /> Новая</GhostButton>
+        <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={18} /> {t("Новая")}</GhostButton>
       </div>
       {query.isPending ? <SkeletonGrid /> :
-        query.isError ? <ErrorState message="Не удалось загрузить подборки" onRetry={() => query.refetch()} /> :
+        query.isError ? <ErrorState message={t("Не удалось загрузить подборки")} onRetry={() => query.refetch()} /> :
         !(query.data || []).length ? (
-          <EmptyState title="Соберите свою первую доску"
-            text="Соберите ткани, выкройки и референсы для будущего проекта."
-            action={<PrimaryButton onClick={() => setOpen(true)}>Создать подборку</PrimaryButton>} />
+          <EmptyState title={t("Соберите свою первую доску")}
+            text={t("Соберите ткани, выкройки и референсы для будущего проекта.")}
+            action={<PrimaryButton onClick={() => setOpen(true)}>{t("Создать подборку")}</PrimaryButton>} />
         ) : (
           <div className="masonry">
             {(query.data || []).map((c: AnyRec) => (
@@ -62,17 +64,17 @@ export function CollectionsPage() {
                 )}
                 <div className="p-3">
                   <h3 className="font-semibold">{c.name}</h3>
-                  <p className="text-sm text-[var(--color-muted)]">{c.items_count} эл. · подборка не резервирует материалы</p>
+                  <p className="text-sm text-[var(--color-muted)]">{c.items_count} {t("эл. · подборка не резервирует материалы")}</p>
                 </div>
               </Link>
             ))}
           </div>
         )}
-      <Sheet open={open} onClose={() => setOpen(false)} title="Новая подборка">
+      <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая подборка")}>
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-          <Field label="Название"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder="Летний гардероб" /></Field>
-          <Field label="Описание"><textarea className={inputCls} rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
-          <PrimaryButton type="submit" disabled={create.isPending} className="w-full">Создать</PrimaryButton>
+          <Field label={t("Название")}><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder={t("Летний гардероб")} /></Field>
+          <Field label={t("Описание")}><textarea className={inputCls} rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+          <PrimaryButton type="submit" disabled={create.isPending} className="w-full">{t("Создать")}</PrimaryButton>
         </form>
       </Sheet>
     </div>
@@ -80,6 +82,7 @@ export function CollectionsPage() {
 }
 
 export function CollectionDetailPage({ id }: { id: string }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const query = useQuery({ queryKey: ["collection", id], queryFn: () => get<AnyRec>(`/api/v1/collections/${id}`) });
@@ -121,30 +124,30 @@ export function CollectionDetailPage({ id }: { id: string }) {
   };
 
   if (query.isPending) return <SkeletonGrid count={4} />;
-  if (query.isError || !c) return <ErrorState message="Подборка не найдена" onRetry={() => query.refetch()} />;
+  if (query.isError || !c) return <ErrorState message={t("Подборка не найдена")} onRetry={() => query.refetch()} />;
 
   return (
     <div className="mx-auto max-w-5xl">
-      <Link to="/collections" className="text-sm font-medium text-[var(--color-muted)]">← Подборки</Link>
+      <Link to="/collections" className="text-sm font-medium text-[var(--color-muted)]">{t("← Подборки")}</Link>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{c.name}</h1>
           {c.description && <p className="text-[var(--color-muted)]">{c.description}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <GhostButton onClick={() => setAddOpen(true)}><Plus size={16} /> Добавить</GhostButton>
+          <GhostButton onClick={() => setAddOpen(true)}><Plus size={16} /> {t("Добавить")}</GhostButton>
           <PrimaryButton onClick={async () => {
             const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
-            toast("Изделие создано из подборки");
+            toast(t("Изделие создано из подборки"));
             navigate({ to: "/projects/$id", params: { id: p.id } });
-          }}>Создать изделие</PrimaryButton>
+          }}>{t("Создать изделие")}</PrimaryButton>
         </div>
       </div>
 
       {(c.items || []).length === 0 ? (
         <div className="mt-6">
-          <EmptyState title="Пока пусто" text="Добавьте ткани из каталога, ссылку на референс или собственное фото."
-            action={<PrimaryButton onClick={() => setAddOpen(true)}>Добавить элемент</PrimaryButton>} />
+          <EmptyState title={t("Пока пусто")} text={t("Добавьте ткани из каталога, ссылку на референс или собственное фото.")}
+            action={<PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить элемент")}</PrimaryButton>} />
         </div>
       ) : (
         <div className="masonry mt-6">
@@ -158,7 +161,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 touchOverId === it.id && touchDragId !== it.id ? "ring-2 ring-[var(--color-sage)]" : ""
               } ${touchDragId === it.id ? "opacity-60" : ""}`}>
               <div className="flex items-center justify-between px-3 pt-2 text-[var(--color-muted)]">
-                <button type="button" aria-label="Перетащить элемент"
+                <button type="button" aria-label={t("Перетащить элемент")}
                   className="flex h-12 w-12 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
                   onPointerDown={(e) => {
                     e.preventDefault();
@@ -175,13 +178,13 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   <GripVertical size={18} aria-hidden="true" />
                 </button>
                 <span className="text-xs">{it.kind}</span>
-                <button aria-label="Удалить элемент подборки" className="flex h-12 w-12 items-center justify-center text-red-600 dark:text-red-300"
+                <button aria-label={t("Удалить элемент подборки")} className="flex h-12 w-12 items-center justify-center text-red-600 dark:text-red-300"
                   onClick={async () => { await del(`/api/v1/collections/${id}/items/${it.id}`); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] }); }}>
                   <Trash2 size={16} />
                 </button>
               </div>
               {it.thumb_url ? (
-                <img src={it.thumb_url} alt={it.ref_name || "Элемент подборки"} className="w-full object-cover" loading="lazy" />
+                <img src={it.thumb_url} alt={it.ref_name || t("Элемент подборки")} className="w-full object-cover" loading="lazy" />
               ) : it.kind === "link" ? (
                 <a href={it.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 p-4 font-medium text-[var(--color-success)]">
                   <Link2 size={18} /> {it.title || it.url}
@@ -189,7 +192,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
               ) : it.kind === "note" ? (
                 <p className="flex items-start gap-2 p-4"><NotebookPen size={18} className="mt-0.5 shrink-0" /> {it.text}</p>
               ) : (
-                <ImgWithFallback src={null} alt={it.ref_name || "Элемент"} />
+                <ImgWithFallback src={null} alt={it.ref_name || t("Элемент")} />
               )}
               {(it.ref_name || it.title) && it.kind !== "link" && (
                 <div className="p-3 font-medium">{it.ref_name || it.title}</div>
@@ -200,25 +203,25 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     const ids = c.items.map((x: AnyRec) => x.id);
                     [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
                     await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids }); invalidate();
-                  }}>Выше</button>
+                  }}>{t("Выше")}</button>
                 <button className="rounded-full border border-[var(--color-line)] px-3 py-2 text-xs" disabled={idx === c.items.length - 1}
                   onClick={async () => {
                     const ids = c.items.map((x: AnyRec) => x.id);
                     [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
                     await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids }); invalidate();
-                  }}>Ниже</button>
+                  }}>{t("Ниже")}</button>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title="Элемент подборки">
+      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Элемент подборки")}>
         <div className="mb-4 flex flex-wrap gap-2">
-          <Pill active={tab === "material"} onClick={() => setTab("material")}>Ткань из каталога</Pill>
-          <Pill active={tab === "photo"} onClick={() => setTab("photo")}>Фото</Pill>
-          <Pill active={tab === "link"} onClick={() => setTab("link")}>Ссылка</Pill>
-          <Pill active={tab === "note"} onClick={() => setTab("note")}>Заметка</Pill>
+          <Pill active={tab === "material"} onClick={() => setTab("material")}>{t("Ткань из каталога")}</Pill>
+          <Pill active={tab === "photo"} onClick={() => setTab("photo")}>{t("Фото")}</Pill>
+          <Pill active={tab === "link"} onClick={() => setTab("link")}>{t("Ссылка")}</Pill>
+          <Pill active={tab === "note"} onClick={() => setTab("note")}>{t("Заметка")}</Pill>
         </div>
         {tab === "material" && (
           <div className="grid max-h-[55dvh] grid-cols-3 gap-2 overflow-y-auto">
@@ -236,7 +239,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         )}
         {tab === "photo" && (
           <label className="flex cursor-pointer flex-col items-center gap-2 rounded-3xl border border-dashed border-[var(--color-line)] py-10">
-            <Camera size={26} /> Загрузить фото референса
+            <Camera size={26} /> {t("Загрузить фото референса")}
             <input type="file" accept="image/*" className="sr-only" onChange={async (e) => {
               const f = e.target.files?.[0];
               if (!f) return;
@@ -252,9 +255,9 @@ export function CollectionDetailPage({ id }: { id: string }) {
             await post(`/api/v1/collections/${id}/items`, { kind: "link", url: linkUrl, title: linkTitle });
             setAddOpen(false); setLinkUrl(""); setLinkTitle(""); invalidate();
           }}>
-            <Field label="Ссылка"><input className={inputCls} type="url" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} required placeholder="https://…" /></Field>
-            <Field label="Подпись"><input className={inputCls} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} /></Field>
-            <PrimaryButton type="submit" className="w-full">Добавить ссылку</PrimaryButton>
+            <Field label={t("Ссылка")}><input className={inputCls} type="url" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} required placeholder="https://…" /></Field>
+            <Field label={t("Подпись")}><input className={inputCls} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} /></Field>
+            <PrimaryButton type="submit" className="w-full">{t("Добавить ссылку")}</PrimaryButton>
           </form>
         )}
         {tab === "note" && (
@@ -263,8 +266,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
             await post(`/api/v1/collections/${id}/items`, { kind: "note", text: noteText });
             setAddOpen(false); setNoteText(""); invalidate();
           }}>
-            <Field label="Заметка"><textarea className={inputCls} rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} required /></Field>
-            <PrimaryButton type="submit" className="w-full">Добавить заметку</PrimaryButton>
+            <Field label={t("Заметка")}><textarea className={inputCls} rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} required /></Field>
+            <PrimaryButton type="submit" className="w-full">{t("Добавить заметку")}</PrimaryButton>
           </form>
         )}
       </Sheet>
