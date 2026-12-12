@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, verify_csrf
@@ -28,6 +29,8 @@ from app.api.schemas import (
     LoginIn,
     MaterialIn,
     NameIn,
+    OrderIn,
+    OrderPatch,
     PatternIn,
     ProjectIn,
     ProjectMaterialIn,
@@ -56,6 +59,7 @@ from app.database.models import (
     MaterialBatch,
     MaterialConsumption,
     MediaAsset,
+    Order,
     Pattern,
     Project,
     ProjectCostSnapshot,
@@ -877,6 +881,147 @@ def link_pattern(item_id: str, body: dict, db: Session = Depends(get_db),
     db.add(link)
     db.commit()
     return ser(link)
+
+
+# ---------------------------------------------------------------- orders
+ORDER_STATUSES = {
+    "new", "confirmed", "waiting_materials", "in_work", "ready", "issued", "cancelled",
+}
+
+
+def order_extra(db: Session, user: User, o: Order) -> dict:
+    extra: dict = {
+        "project_name": None, "project_status": None,
+        "balance_due": None, "planned_cost": None, "actual_cost": None,
+        "profit": None, "profit_basis": None, "has_unknown_costs": False,
+    }
+    if o.total_price is not None:
+        extra["balance_due"] = float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
+    if o.project_id:
+        p = db.get(Project, o.project_id)
+        if p and p.user_id == user.id:
+            cost = project_cost(db, user.id, p)
+            snap = db.execute(select(ProjectCostSnapshot).where(
+                ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
+            extra["project_name"] = p.name
+            extra["project_status"] = p.status
+            extra["planned_cost"] = cost["planned_total"]
+            extra["actual_cost"] = float(snap.total_cost) if snap else cost["actual_total"]
+            extra["has_unknown_costs"] = cost["has_unknown_costs"]
+            if o.total_price is not None:
+                if snap:
+                    extra["profit"] = float(money(Decimal(o.total_price) - Decimal(snap.total_cost)))
+                    extra["profit_basis"] = "snapshot"
+                else:
+                    extra["profit"] = float(money(Decimal(o.total_price) - Decimal(str(cost["planned_total"]))))
+                    extra["profit_basis"] = "planned"
+    return extra
+
+
+def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict:
+    client = (data.get("client_name") or "").strip()
+    if not client:
+        raise err("invalid_order", "Укажите имя клиента", 400)
+    status = data.get("status") or "new"
+    if status not in ORDER_STATUSES:
+        raise err("invalid_order_status", f"Неизвестный статус заказа: {status}", 400)
+    total = data.get("total_price")
+    prepay = data.get("prepayment")
+    for value in (total, prepay):
+        if value is not None and Decimal(value) < 0:
+            raise err("invalid_order_price", "Цена и предоплата не могут быть отрицательными", 400)
+    if total is not None and prepay is not None and Decimal(prepay) > Decimal(total):
+        raise err("prepayment_exceeds_price", "Предоплата больше цены заказа", 400)
+    project_id = uq(data.get("project_id"))
+    if project_id:
+        get_project(db, user.id, project_id)
+        stmt = select(Order).where(Order.project_id == project_id)
+        if current_id:
+            stmt = stmt.where(Order.id != current_id)
+        if db.execute(stmt).scalar_one_or_none():
+            raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    currency = (data.get("currency") or (user.settings.currency if user.settings else "KZT") or "KZT").upper()
+    return {
+        "client_name": client,
+        "contact": data.get("contact") or "",
+        "description": data.get("description") or "",
+        "project_id": project_id,
+        "status": status,
+        "deadline": data.get("deadline"),
+        "total_price": Decimal(total) if total is not None else None,
+        "prepayment": Decimal(prepay) if prepay is not None else None,
+        "currency": currency[:8],
+        "notes": data.get("notes") or "",
+    }
+
+
+@router.get("/orders")
+def list_orders(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    stmt = select(Order).where(Order.user_id == user.id)
+    if request.query_params.get("archived") == "true":
+        stmt = stmt.where(Order.archived.is_(True))
+    else:
+        stmt = stmt.where(Order.archived.is_(False))
+    if request.query_params.get("status"):
+        stmt = stmt.where(Order.status == request.query_params["status"])
+    q = (request.query_params.get("q") or "").lower()
+    rows = db.execute(stmt.order_by(Order.created_at.desc())).scalars().all()
+    if q:
+        rows = [o for o in rows if q in o.client_name.lower()
+                or q in (o.contact or "").lower() or q in (o.description or "").lower()]
+    out = [ser(o, order_extra(db, user, o)) for o in rows]
+    page, size = page_params(request)
+    return paginate(request, out[(page - 1) * size: page * size], len(out))
+
+
+@router.post("/orders")
+def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    data = validate_order(db, user, body.model_dump())
+    o = Order(user_id=user.id, archived=bool(body.archived), **data)
+    db.add(o)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    return ser(o, order_extra(db, user, o))
+
+
+@router.get("/orders/{item_id}")
+def get_order_ep(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    o = own(db, Order, user.id, item_id, "Заказ")
+    return ser(o, order_extra(db, user, o))
+
+
+@router.patch("/orders/{item_id}")
+def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user)):
+    o = own(db, Order, user.id, item_id, "Заказ")
+    merged = {**{c.name: getattr(o, c.name) for c in o.__table__.columns},
+              **body.model_dump(exclude_unset=True)}
+    if "archived" not in body.model_dump(exclude_unset=True):
+        merged.pop("archived", None)
+    data = validate_order(db, user, merged, current_id=o.id)
+    for k, v in data.items():
+        setattr(o, k, v)
+    if body.archived is not None:
+        o.archived = body.archived
+    o.version += 1
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    return ser(o, order_extra(db, user, o))
+
+
+@router.delete("/orders/{item_id}")
+def delete_order(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    o = own(db, Order, user.id, item_id, "Заказ")
+    o.archived = True
+    o.version += 1
+    db.commit()
+    return ser(o, order_extra(db, user, o))
 
 
 # ---------------------------------------------------------------- timer

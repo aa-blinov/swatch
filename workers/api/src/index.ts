@@ -19,7 +19,7 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 const MONEY_COLS = new Set([
   "unit_cost", "planned_unit_cost", "unit_cost_snapshot", "hourly_rate", "amount",
-  "purchase_cost", "cost_share", "estimated_cost", "total_cost",
+  "purchase_cost", "cost_share", "estimated_cost", "total_cost", "total_price", "prepayment",
 ]);
 const JSON_COLS = new Set(["tags", "colors", "project_types", "media_ids", "breakdown"]);
 const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs"]);
@@ -1046,6 +1046,124 @@ app.post("/api/v1/projects/:id/patterns", async (c) => {
   return c.json(await one(db, "SELECT * FROM project_patterns WHERE id=?", row.id));
 });
 
+/* ---------------- заказы клиентов ---------------- */
+const ORDER_STATUSES = new Set(["new", "confirmed", "waiting_materials", "in_work", "ready", "issued", "cancelled"]);
+function orderMoney(v: any): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(String(v).replace(/\s/g, "").replace(",", "."));
+  if (!Number.isFinite(n) || n < 0) throw err("invalid_order_price", "Цена и предоплата не могут быть отрицательными", 400);
+  return round2(n);
+}
+async function validateOrder(db: D1Database, userId: string, data: any, currentId: string | null = null) {
+  const client = String(data.client_name || "").trim();
+  if (!client) throw err("invalid_order", "Укажите имя клиента", 400);
+  const status = data.status || "new";
+  if (!ORDER_STATUSES.has(status)) throw err("invalid_order_status", `Неизвестный статус заказа: ${status}`, 400);
+  const total = orderMoney(data.total_price);
+  const prepay = orderMoney(data.prepayment);
+  if (total !== null && prepay !== null && prepay > total) {
+    throw err("prepayment_exceeds_price", "Предоплата больше цены заказа", 400);
+  }
+  const projectId = data.project_id || null;
+  if (projectId) {
+    await own(db, "projects", userId, projectId, "Изделие");
+    const ex = await one(db, "SELECT id FROM orders WHERE project_id=? AND id<>?", projectId, currentId || "");
+    if (ex) throw err("order_for_project_exists", "У этого изделия уже есть заказ", 409);
+  }
+  let currency = String(data.currency || "").toUpperCase();
+  if (!currency) {
+    const settings = await one(db, "SELECT currency FROM user_settings WHERE user_id=?", userId);
+    currency = settings?.currency || "KZT";
+  }
+  return {
+    client_name: client, contact: data.contact || "", description: data.description || "",
+    project_id: projectId, status, deadline: data.deadline || null,
+    total_price: total, prepayment: prepay, currency: currency.slice(0, 8), notes: data.notes || "",
+  };
+}
+async function orderExtra(db: D1Database, userId: string, o: any) {
+  const extra: any = {
+    project_name: null, project_status: null, balance_due: null,
+    planned_cost: null, actual_cost: null, profit: null, profit_basis: null, has_unknown_costs: false,
+  };
+  if (o.total_price !== null && o.total_price !== undefined) {
+    extra.balance_due = round2(Number(o.total_price) - Number(o.prepayment || 0));
+  }
+  if (o.project_id) {
+    const p = await one(db, "SELECT * FROM projects WHERE id=? AND user_id=?", o.project_id, userId);
+    if (p) {
+      const cost = await projectCost(db, userId, p);
+      const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
+      extra.project_name = p.name;
+      extra.project_status = p.status;
+      extra.planned_cost = cost.planned_total;
+      extra.actual_cost = snap ? Number(snap.total_cost) : cost.actual_total;
+      extra.has_unknown_costs = cost.has_unknown_costs;
+      if (o.total_price !== null && o.total_price !== undefined) {
+        if (snap) {
+          extra.profit = round2(Number(o.total_price) - Number(snap.total_cost));
+          extra.profit_basis = "snapshot";
+        } else {
+          extra.profit = round2(Number(o.total_price) - Number(cost.planned_total));
+          extra.profit_basis = "planned";
+        }
+      }
+    }
+  }
+  return extra;
+}
+app.get("/api/v1/orders", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  let sql = "SELECT * FROM orders WHERE user_id=?";
+  const params: any[] = [userId];
+  sql += c.req.query("archived") === "true" ? " AND archived=1" : " AND archived=0";
+  if (c.req.query("status")) { sql += " AND status=?"; params.push(c.req.query("status")); }
+  sql += " ORDER BY created_at DESC";
+  let rows = await all(db, sql, ...params);
+  const q = (c.req.query("q") || "").toLowerCase();
+  if (q) rows = rows.filter((o) =>
+    String(o.client_name || "").toLowerCase().includes(q) ||
+    String(o.contact || "").toLowerCase().includes(q) ||
+    String(o.description || "").toLowerCase().includes(q));
+  const out = [];
+  for (const o of rows) out.push({ ...o, ...(await orderExtra(db, userId, o)) });
+  return paged(c, out, out.length);
+});
+app.post("/api/v1/orders", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const data = await validateOrder(db, userId, b);
+  const row = await insert(db, "orders", {
+    id: uuid(), user_id: userId, ...data, archived: !!b.archived,
+    created_at: nowISO(), updated_at: nowISO(),
+  });
+  const saved = await one(db, "SELECT * FROM orders WHERE id=?", row.id);
+  return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
+});
+app.get("/api/v1/orders/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const o = await own(db, "orders", userId, c.req.param("id"), "Заказ");
+  return c.json({ ...o, ...(await orderExtra(db, userId, o)) });
+});
+app.patch("/api/v1/orders/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const o = await own(db, "orders", userId, c.req.param("id"), "Заказ");
+  const b = await c.req.json();
+  const data = await validateOrder(db, userId, { ...o, ...b }, o.id);
+  const patch: any = { ...data, updated_at: nowISO(), version: Number(o.version || 1) + 1 };
+  if (b.archived !== undefined) patch.archived = b.archived;
+  await updateById(db, "orders", o.id, patch);
+  const saved = await one(db, "SELECT * FROM orders WHERE id=?", o.id);
+  return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
+});
+app.delete("/api/v1/orders/:id", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const o = await own(db, "orders", userId, c.req.param("id"), "Заказ");
+  await updateById(db, "orders", o.id, { archived: 1, updated_at: nowISO(), version: Number(o.version || 1) + 1 });
+  const saved = await one(db, "SELECT * FROM orders WHERE id=?", o.id);
+  return c.json({ ...saved, ...(await orderExtra(db, userId, saved)) });
+});
+
 /* ---------------- таймер ---------------- */
 async function rateFor(db: D1Database, userId: string, project: any, override: any) {
   if (override !== undefined && override !== null) return Number(override);
@@ -1696,7 +1814,7 @@ const BACKUP_TABLES = [
   "material_batches", "fabric_cuts", "projects", "project_materials", "stock_movements",
   "stock_reservations", "work_stages", "work_sessions", "project_expenses",
   "material_consumptions", "project_cost_snapshots", "collections", "collection_items",
-  "patterns", "project_patterns", "journal_entries", "shopping_items",
+  "patterns", "project_patterns", "journal_entries", "shopping_items", "orders",
 ];
 app.get("/api/v1/backup/export", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);

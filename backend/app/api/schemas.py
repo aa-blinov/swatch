@@ -253,3 +253,31 @@ class PurchaseIn(BaseModel):
     project_id: str | None = None
     reserve_for_project: bool = False
     width_mm: int | None = None
+
+
+class OrderIn(BaseModel):
+    client_name: str
+    contact: str = ""
+    description: str = ""
+    project_id: str | None = None
+    status: str = "new"
+    deadline: datetime | None = None
+    total_price: Decimal | None = None
+    prepayment: Decimal | None = None
+    currency: str = "KZT"
+    notes: str = ""
+    archived: bool | None = None
+
+
+class OrderPatch(BaseModel):
+    client_name: str | None = None
+    contact: str | None = None
+    description: str | None = None
+    project_id: str | None = None
+    status: str | None = None
+    deadline: datetime | None = None
+    total_price: Decimal | None = None
+    prepayment: Decimal | None = None
+    currency: str | None = None
+    notes: str | None = None
+    archived: bool | None = None

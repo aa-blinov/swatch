@@ -257,6 +257,62 @@ def test_test_email_endpoint(monkeypatch, auth_client):
     assert bad.status_code == 400
 
 
+def test_orders_crud_balance_and_profit(auth_client):
+    m = make_material(auth_client, name="Лён для заказа", qty="5", unit_cost="3500")
+    p = make_project(auth_client, "Платье на заказ")
+    pm = auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": m["id"], "planned_qty": "2", "unit": "m",
+        "planned_unit_cost": "3500"}).json()
+
+    bad = auth_client.post("/api/v1/orders", json={
+        "client_name": "Анна", "project_id": p["id"],
+        "total_price": "1000", "prepayment": "2000"})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "prepayment_exceeds_price"
+
+    r = auth_client.post("/api/v1/orders", json={
+        "client_name": "Анна", "contact": "+7 700 000-00-00",
+        "description": "Льняное платье, размер 44", "project_id": p["id"],
+        "total_price": "20000", "prepayment": "5000", "status": "confirmed"})
+    assert r.status_code == 200, r.text
+    order = r.json()
+    assert order["balance_due"] == 15000
+    assert order["project_name"] == "Платье на заказ"
+    assert order["planned_cost"] == 7000
+    assert order["profit"] == 13000 and order["profit_basis"] == "planned"
+
+    dup = auth_client.post("/api/v1/orders", json={
+        "client_name": "Мария", "project_id": p["id"], "total_price": "9000"})
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "order_for_project_exists"
+
+    listed = auth_client.get("/api/v1/orders?q=анна").json()
+    assert listed["total"] == 1 and listed["items"][0]["id"] == order["id"]
+
+    patched = auth_client.patch(f"/api/v1/orders/{order['id']}", json={
+        "status": "in_work", "prepayment": "8000"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["balance_due"] == 12000
+
+    done = auth_client.post(f"/api/v1/projects/{p['id']}/complete", json={
+        "consumptions": [{
+            "material_id": m["id"], "project_material_id": pm["id"],
+            "actual_qty": "1.9", "waste_qty": "0.1", "unit": "m",
+            "idempotency_key": "order-complete-1"}]})
+    assert done.status_code == 200, done.text
+    fresh = auth_client.get(f"/api/v1/orders/{order['id']}").json()
+    assert fresh["profit_basis"] == "snapshot"
+    assert fresh["actual_cost"] == 6650
+    assert fresh["profit"] == 13350
+
+    archived = auth_client.patch(f"/api/v1/orders/{order['id']}", json={"archived": True})
+    assert archived.json()["archived"] is True
+    active = auth_client.get("/api/v1/orders?q=анна").json()
+    assert active["total"] == 0
+    in_archive = auth_client.get("/api/v1/orders?archived=true&q=анна").json()
+    assert in_archive["total"] == 1
+
+
 def test_unauthorized_without_session(client):
     r = client.get("/api/v1/materials")
     # у module-клиента cookies общего auth фикстура уже выставила; проверяем код ошибки формата

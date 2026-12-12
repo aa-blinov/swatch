@@ -12,14 +12,17 @@ import { PROJECT_STATUSES, durationRu } from "../../lib/format";
 import { useMe, toast } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
+import { OrdersSection } from "./OrdersSection";
+
 export function ProjectsPage() {
   const { t } = useTranslation();
-  const search = useSearch({ strict: false }) as { add?: string };
+  const search = useSearch({ strict: false }) as { add?: string; tab?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
   const [status, setStatus] = useState<string>("");
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"projects" | "orders">(search.tab === "orders" ? "orders" : "projects");
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState("");
   const [type, setType] = useState("Платье");
@@ -58,6 +61,17 @@ export function ProjectsPage() {
 
   return (
     <div>
+      <div className="mb-4 flex rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-1" role="group" aria-label={t("Изделия")}>
+        <button type="button" aria-pressed={tab === "projects"} onClick={() => setTab("projects")}
+          className={`min-h-12 flex-1 rounded-full text-sm font-semibold transition ${tab === "projects" ? "bg-[var(--color-ink)] text-[var(--color-bg)]" : "text-[var(--color-muted)]"}`}>
+          {t("Изделия")}
+        </button>
+        <button type="button" aria-pressed={tab === "orders"} onClick={() => setTab("orders")}
+          className={`min-h-12 flex-1 rounded-full text-sm font-semibold transition ${tab === "orders" ? "bg-[var(--color-ink)] text-[var(--color-bg)]" : "text-[var(--color-muted)]"}`}>
+          {t("orders.title")}
+        </button>
+      </div>
+      {tab === "orders" ? <OrdersSection /> : (<>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Изделия")}</h1>
@@ -136,6 +150,7 @@ export function ProjectsPage() {
           </div>
         </form>
       </Sheet>
+      </>)}
     </div>
   );
 }

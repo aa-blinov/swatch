@@ -104,6 +104,9 @@ uv run python -m app.cli seed-demo --username owner
 - Projects: validated status transitions, catalog and temporary materials,
   reservations, actual consumption, extra expenses, patterns, sewing
   journal, gallery, one-transaction completion with a cost snapshot.
+- Client orders: client, contact, deadline, price and prepayment with the
+  remaining balance, linked to a project (one order per project); planned
+  profit before completion and actual profit from the cost snapshot after.
 - Timer: one active session, pause/resume, stage changes, manual time,
   global timer bar, a central timer button in the bottom navigation,
   recovery after restart; offline actions go through an IndexedDB outbox

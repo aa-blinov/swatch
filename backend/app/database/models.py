@@ -426,3 +426,27 @@ class ShoppingItem(Base):
     auto_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     created_at = ts_col()
     version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class Order(Base):
+    """Заказ клиента на пошив; себестоимость и прибыль считаются от связанного изделия."""
+
+    __tablename__ = "orders"
+    __table_args__ = (UniqueConstraint("project_id", name="uq_order_project"),)
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    client_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    contact: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="new")
+    # new|confirmed|in_work|waiting_materials|ready|issued|cancelled
+    deadline = mapped_column(DateTime(timezone=True), nullable=True)
+    total_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    prepayment: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), default="KZT")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at = ts_col()
+    updated_at = ts_col(onupdate=utcnow)
+    version: Mapped[int] = mapped_column(Integer, default=1)

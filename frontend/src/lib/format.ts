@@ -67,6 +67,16 @@ export const PROJECT_STATUSES: Record<string, string> = localizedMap({
   cancelled: "statuses.cancelled",
 });
 
+export const ORDER_STATUSES: Record<string, string> = localizedMap({
+  new: "orderStatuses.new",
+  confirmed: "orderStatuses.confirmed",
+  waiting_materials: "orderStatuses.waiting_materials",
+  in_work: "orderStatuses.in_work",
+  ready: "orderStatuses.ready",
+  issued: "orderStatuses.issued",
+  cancelled: "orderStatuses.cancelled",
+});
+
 export const MATERIAL_TYPES: Record<string, string> = localizedMap({
   fabric: "materialTypes.fabric",
   accessory: "materialTypes.accessory",
