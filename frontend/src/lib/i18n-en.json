@@ -526,5 +526,6 @@
   "Фактический расход: {{name}}": "Actual usage: {{name}}",
   "{{name}} (план {{qty}} {{unit}}, уже списано {{used}})": "{{name}} (planned {{qty}} {{unit}}, already used {{used}})",
   "· ставка {{rate}}/ч": "· rate {{rate}}/h",
-  "Ошибка {{status}}": "Error {{status}}"
+  "Ошибка {{status}}": "Error {{status}}",
+  "Нет сети": "Offline"
 }

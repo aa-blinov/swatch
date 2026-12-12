@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Check, FolderOpen, Layers, Pause, Play, Plus, Scissors, Share, Square, User, X } from "lucide-react";
+import { Camera, Check, CheckCircle2, ChevronRight, FolderOpen, Layers, ListChecks, Pause, Play, Plus, Scissors, Share, Square, Timer, User, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
 import { get, type AnyRec } from "../lib/api";
 import { clock } from "../lib/format";
 import { toast, useMe, useStages } from "../lib/hooks";
-import { Field, PrimaryButton, Select, Sheet, inputCls } from "./ui";
+import { Field, GhostButton, PrimaryButton, Select, Sheet, inputCls } from "./ui";
 import { useTheme } from "../lib/theme";
 
 function NavItem({ to, icon, label, active, indicator = false }: {
@@ -146,6 +146,74 @@ export function Layout() {
     void pauseOrResume();
   };
 
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardMaterials = useQuery({
+    queryKey: ["onboarding-materials"],
+    queryFn: () => get<AnyRec>("/api/v1/materials?page_size=1"),
+    enabled: !!me.data,
+  });
+  const onboardCollections = useQuery({
+    queryKey: ["onboarding-collections"],
+    queryFn: () => get<AnyRec[]>("/api/v1/collections"),
+    enabled: onboardingOpen,
+  });
+  const onboardProjects = useQuery({
+    queryKey: ["onboarding-projects"],
+    queryFn: () => get<AnyRec>("/api/v1/projects?page_size=1"),
+    enabled: onboardingOpen,
+  });
+  const onboardSessions = useQuery({
+    queryKey: ["onboarding-sessions"],
+    queryFn: () => get<AnyRec[]>("/api/v1/work-sessions?page_size=1"),
+    enabled: onboardingOpen,
+  });
+  const dismissOnboarding = (persist = true) => {
+    setOnboardingOpen(false);
+    if (persist) {
+      try { localStorage.setItem("swatch-onboarding-done", "1"); } catch { /* noop */ }
+    }
+  };
+  useEffect(() => {
+    if (!me.data || !onboardMaterials.data) return;
+    try {
+      if (localStorage.getItem("swatch-onboarding-done")) return;
+    } catch { /* noop */ }
+    if (Number(onboardMaterials.data.total || 0) === 0) setOnboardingOpen(true);
+  }, [me.data, onboardMaterials.data]);
+  useEffect(() => {
+    const show = () => setOnboardingOpen(true);
+    window.addEventListener("swatch-show-onboarding", show);
+    return () => window.removeEventListener("swatch-show-onboarding", show);
+  }, []);
+  const firstMaterial = onboardMaterials.data?.items?.[0] as AnyRec | undefined;
+  const onboardingSteps = [
+    {
+      icon: <Camera size={20} />, title: t("onboarding.step1Title"), text: t("onboarding.step1Text"),
+      done: Number(onboardMaterials.data?.total || 0) > 0,
+      action: () => { setOnboardingOpen(false); navigate({ to: "/", search: { add: "material" } }); },
+    },
+    {
+      icon: <ListChecks size={20} />, title: t("onboarding.step2Title"), text: t("onboarding.step2Text"),
+      done: !!firstMaterial?.composition,
+      action: firstMaterial ? () => { setOnboardingOpen(false); (navigate as any)({ to: `/materials/${firstMaterial.id}` }); } : null,
+    },
+    {
+      icon: <FolderOpen size={20} />, title: t("onboarding.step3Title"), text: t("onboarding.step3Text"),
+      done: (onboardCollections.data || []).length > 0,
+      action: () => { setOnboardingOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); },
+    },
+    {
+      icon: <Scissors size={20} />, title: t("onboarding.step4Title"), text: t("onboarding.step4Text"),
+      done: Number(onboardProjects.data?.total || 0) > 0,
+      action: () => { setOnboardingOpen(false); navigate({ to: "/projects", search: { add: "project" } }); },
+    },
+    {
+      icon: <Timer size={20} />, title: t("onboarding.step5Title"), text: t("onboarding.step5Text"),
+      done: (onboardSessions.data || []).length > 0,
+      action: null,
+    },
+  ];
+
   return (
     <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(6.5rem+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-8">
       {/* Десктоп + шапка мобильной */}
@@ -159,7 +227,7 @@ export function Layout() {
           </Link>
           {!online && (
             <span className="rounded-full bg-[var(--color-powder)] px-3 py-1 text-xs font-semibold" role="status">
-              Нет сети{localPending ? t("· таймер офлайн") : ""}
+              {t("Нет сети")}{localPending ? ` · ${t("timer.offlineSuffix")}` : ""}
             </span>
           )}
           <nav className="ml-auto hidden items-center gap-1 md:flex" aria-label={t("nav.mainAria")}>
@@ -247,6 +315,42 @@ export function Layout() {
           )}
         </div>
       )}
+
+      {/* Онбординг: чек-лист первого запуска и повторный показ из настроек */}
+      <Sheet open={onboardingOpen} onClose={() => dismissOnboarding(true)} title={t("onboarding.title")}>
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--color-muted)]">{t("onboarding.subtitle")}</p>
+          <ol className="space-y-2">
+            {onboardingSteps.map((step) => (
+              <li key={step.title}>
+                <button
+                  type="button"
+                  disabled={!step.action}
+                  onClick={step.action || undefined}
+                  className={`flex w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-bg)] p-3 text-left transition ${step.action ? "active:scale-[0.99]" : "cursor-default opacity-80"}`}
+                >
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--color-sage)]/40 text-[var(--color-ink)]">
+                    {step.icon}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{step.title}</span>
+                    <span className="block text-sm text-[var(--color-muted)]">{step.text}</span>
+                  </span>
+                  {step.done ? (
+                    <CheckCircle2 size={22} className="shrink-0 text-[var(--color-success)]" aria-label={t("onboarding.done")} />
+                  ) : step.action ? (
+                    <ChevronRight size={20} className="shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
+                  ) : null}
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="flex gap-2">
+            <GhostButton className="flex-1" onClick={() => dismissOnboarding(true)}>{t("onboarding.skip")}</GhostButton>
+            <PrimaryButton className="flex-1" onClick={() => dismissOnboarding(true)}>{t("onboarding.done")}</PrimaryButton>
+          </div>
+        </div>
+      </Sheet>
 
       {/* Центральный таймер: запуск из шита (изделие+этап), пауза/продолжить — повторным нажатием */}
       <Sheet open={timerSheetOpen} onClose={() => setTimerSheetOpen(false)} title={t("timer.sheetTitle")}>

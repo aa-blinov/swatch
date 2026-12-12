@@ -199,6 +199,24 @@ const enExtra = {
   settings: {
     language: "Interface language",
   },
+  onboarding: {
+    title: "Let's start with the basics",
+    subtitle: "Five short steps — and your workshop is ready. You can reopen this guide anytime in Profile → Settings.",
+    step1Title: "Add your first fabric",
+    step1Text: "Photo, metres, width and price per metre — a minute in the quick form.",
+    step2Title: "Fill in the fabric details",
+    step2Text: "Composition, density and care notes live in the material card.",
+    step3Title: "Collect a moodboard",
+    step3Text: "Fabrics, references and photos for a future project in one place.",
+    step4Title: "Create your first project",
+    step4Text: "Pick materials, enter the planned metres — the cost estimate appears right away.",
+    step5Title: "Sew with the timer",
+    step5Text: "The central button at the bottom starts and pauses time tracking from any screen.",
+    skip: "Skip",
+    done: "Got it",
+    showAgain: "Show the guide again",
+    firstAddSlice: "Add fabric first",
+  },
 };
 
 const ruExtra = {
@@ -220,6 +238,24 @@ const ruExtra = {
   },
   settings: {
     language: "Язык интерфейса",
+  },
+  onboarding: {
+    title: "Начнём с основ",
+    subtitle: "Пять коротких шагов — и ваша мастерская готова. Гид можно открыть снова в Профиль → Настройки.",
+    step1Title: "Добавьте первую ткань",
+    step1Text: "Фото, метраж, ширина и цена за метр — быстрая форма на минуту.",
+    step2Title: "Заполните параметры ткани",
+    step2Text: "Состав, плотность и рекомендации по уходу лежат в карточке материала.",
+    step3Title: "Соберите подборку",
+    step3Text: "Ткани, референсы и фото для будущего проекта в одном месте.",
+    step4Title: "Создайте первое изделие",
+    step4Text: "Выберите материалы, введите плановый метраж — предварительная себестоимость появится сразу.",
+    step5Title: "Шейте с таймером",
+    step5Text: "Центральная кнопка внизу экрана запускает и ставит учёт времени на паузу с любого экрана.",
+    skip: "Пропустить",
+    done: "Понятно",
+    showAgain: "Показать обучение снова",
+    firstAddSlice: "Сначала добавить ткань",
   },
 };
 

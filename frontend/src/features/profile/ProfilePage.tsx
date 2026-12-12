@@ -395,6 +395,12 @@ function SettingsTab() {
         </div>
       </form>
 
+      <div className="mb-6">
+        <GhostButton onClick={() => window.dispatchEvent(new Event("swatch-show-onboarding"))}>
+          {t("onboarding.showAgain")}
+        </GhostButton>
+      </div>
+
       <section className="rounded-3xl bg-[var(--color-surface)] p-5">
         <h3 className="font-display text-2xl">{t("Категории")}</h3>
         <ul className="mt-3 space-y-1 text-sm">
