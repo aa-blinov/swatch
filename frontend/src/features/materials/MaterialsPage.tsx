@@ -412,20 +412,19 @@ export function MaterialsPage() {
           <div className="card-grid">
             {items.map((m: AnyRec) => (
               <Link key={m.id} to="/materials/$id" params={{ id: m.id }}
-                className="group md3-card block">
+                className="group md3-card relative block">
                 <ImgWithFallback src={m.primary_media_url} alt={m.name}
                   width={m.primary_media_width} height={m.primary_media_height}
                   className="transition-transform duration-300 group-hover:scale-[1.03]" />
+                {(m.archived || m.reserved_qty > 0) && (
+                  <span className={`absolute left-2 top-2 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm ${m.archived
+                    ? "bg-[var(--color-surface)] text-[var(--color-ink)]"
+                    : "bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)]"}`}>
+                    {m.archived ? t("В архиве") : t("отложено")}
+                  </span>
+                )}
                 <div className="p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="min-w-0 break-words font-semibold leading-snug">{m.name}</h3>
-                    {m.archived && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-2 py-0.5 text-xs font-semibold">{t("В архиве")}</span>
-                    )}
-                    {!m.archived && m.reserved_qty > 0 && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-2 py-0.5 text-xs font-semibold">{t("отложено")}</span>
-                    )}
-                  </div>
+                  <h3 className="font-semibold leading-snug">{m.name}</h3>
                   <p className="mt-1 text-sm text-[var(--color-muted)]">
                     <span className="block">{t("Остаток:")} {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
                     {m.unit_cost ? <span className="block">{money(m.unit_cost)}/{UNITS[m.base_unit] || m.base_unit}</span> : null}
