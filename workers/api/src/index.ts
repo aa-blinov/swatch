@@ -1621,10 +1621,26 @@ app.get("/api/v1/media/:id/content", async (c) => {
   const userId = uid(c);
   const asset = await own(c.env.DB, "media_assets", userId, c.req.param("id"), "Файл");
   const variant = c.req.query("variant") || "full";
-  const key = variant === "thumb" && asset.thumb_filename ? asset.thumb_filename : asset.filename;
+  // Старые загрузки лежат без миниатюры (оригинал на 1-5 МБ). Один раз делаем её по запросу и запоминаем.
+  if (variant === "thumb" && !asset.thumb_filename && asset.kind === "image") {
+    try {
+      const orig = await c.env.MEDIA.get(`${userId}/${asset.filename}`);
+      if (orig) {
+        const out = await (c.env.IMAGES as any).input(orig.body)
+          .transform({ width: 480, fit: "scale-down" }).output({ format: "image/webp", quality: 82 });
+        const bytes = new Uint8Array(await out.response().arrayBuffer());
+        const thumbName = `${String(asset.filename).replace(/\.[^.]+$/, "").replace(/_orig$/, "")}_thumb.webp`;
+        await c.env.MEDIA.put(`${userId}/${thumbName}`, bytes, { httpMetadata: { contentType: "image/webp" } });
+        await updateById(c.env.DB, "media_assets", asset.id, { thumb_filename: thumbName });
+        asset.thumb_filename = thumbName;
+      }
+    } catch (e) { console.error("lazy thumb failed", String(e)); }
+  }
+  const isThumb = variant === "thumb" && !!asset.thumb_filename;
+  const key = isThumb ? asset.thumb_filename : asset.filename;
   const obj = await c.env.MEDIA.get(`${userId}/${key}`);
   if (!obj) throw err("not_found", "Файл не найден в хранилище", 404);
-  return new Response(obj.body, { headers: { "Content-Type": asset.mime, "Cache-Control": "private, max-age=86400" } });
+  return new Response(obj.body, { headers: { "Content-Type": isThumb ? "image/webp" : asset.mime, "Cache-Control": "private, max-age=86400" } });
 });
 app.delete("/api/v1/media/:id", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
