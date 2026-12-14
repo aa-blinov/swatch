@@ -52,10 +52,9 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // Разделение бандла: тяжёлые вендоры отдельными чанками (P1 perf)
+        // Графики (recharts) не выносим в общий чанк: иначе он preload-ится на каждой странице, а нужен только в профиле
         manualChunks: {
           "react-vendor": ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-query"],
-          charts: ["recharts"],
         },
       },
     },
