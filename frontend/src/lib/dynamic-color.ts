@@ -37,6 +37,8 @@ export function applyDynamicColor(seedHex: string, dark: boolean) {
     "--color-on-primary-container": tone(primary, light ? 10 : 90),
     "--color-secondary": tone(secondary, light ? 40 : 80),
     "--color-tertiary": tone(tertiary, light ? 40 : 80),
+    "--color-tertiary-container": tone(tertiary, light ? 90 : 30),
+    "--color-on-tertiary-container": tone(tertiary, light ? 10 : 90),
     "--color-surface": tone(neutral, light ? 98 : 6),
     "--color-surface-container": tone(neutral, light ? 94 : 12),
     "--color-on-surface": tone(neutral, light ? 10 : 90),

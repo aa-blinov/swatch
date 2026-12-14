@@ -94,7 +94,7 @@ function ZoomableImage({ src, alt }: { src: string; alt: string }) {
         onPointerCancel={(e) => { pointers.current.delete(e.pointerId); gesture.current = null; }}
       >
         <img src={src} alt={alt} draggable={false}
-          className="max-h-full max-w-full select-none object-contain"
+          className="animate-fade max-h-full max-w-full select-none object-contain"
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
       </div>
       <div className="absolute bottom-3 right-3 flex flex-col gap-2">
@@ -105,6 +105,17 @@ function ZoomableImage({ src, alt }: { src: string; alt: string }) {
       </div>
     </>
   );
+}
+
+/** Держит компонент смонтированным на время анимации ухода. */
+export function usePresence(open: boolean, ms = 200) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) { setMounted(true); return; }
+    const id = window.setTimeout(() => setMounted(false), ms);
+    return () => window.clearTimeout(id);
+  }, [open, ms]);
+  return { mounted: open || mounted, closing: !open };
 }
 
 /** Полноэкранный просмотр фото (lightbox): стрелки, Esc, счётчик. */
@@ -129,7 +140,7 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
   if (!images.length) return null;
   const current = images[Math.min(index, images.length - 1)];
   return createPortal(
-    <div ref={panelRef} tabIndex={-1} className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label={t("lightbox.viewPhoto")}>
+    <div ref={panelRef} tabIndex={-1} className="animate-fade fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label={t("lightbox.viewPhoto")}>
       <div className="flex items-center justify-between p-3">
         <span className="text-sm text-white/70">{index + 1} / {images.length}</span>
         <button onClick={onClose} aria-label={t("lightbox.closeView")} className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
@@ -165,16 +176,17 @@ export function Sheet({ open, onClose, title, children }: {
   const dragStart = useRef<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const { mounted, closing } = usePresence(open, 200);
   useModalFocus(open, panelRef, onClose);
   useEffect(() => { if (open) setDragY(0); }, [open]);
-  if (!open) return null;
+  if (!mounted) return null;
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <button aria-label={t("common.close")} className="absolute inset-0 bg-black/32 animate-fade" onClick={onClose} />
+      <button aria-label={t("common.close")} className={`absolute inset-0 bg-black/32 ${closing ? "animate-fade-out" : "animate-fade"}`} onClick={onClose} />
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`${dragY === 0 ? "animate-sheet" : ""} sheet-max no-scrollbar relative w-full overflow-y-auto rounded-t-[28px] bg-[var(--color-surface)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl outline-none sm:max-w-lg sm:rounded-[28px]`}
+        className={`${closing ? "animate-sheet-out" : dragY === 0 ? "animate-sheet" : ""} sheet-max no-scrollbar relative w-full overflow-y-auto rounded-t-xl bg-[var(--color-surface)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl outline-none sm:max-w-lg sm:rounded-xl`}
         style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
       >
         {/* MD3 drag handle: полоса 32×4 в 48dp-зоне, тянется вниз и закрывает шит */}
@@ -214,6 +226,11 @@ export function Sheet({ open, onClose, title, children }: {
   );
 }
 
+/** Панель действий внизу шита: прижата к нижнему краю, закрывает поле шита целиком, отделена линией. */
+export function SheetActions({ className = "", children }: { className?: string; children: ReactNode }) {
+  return <div className={`sheet-actions ${className}`}>{children}</div>;
+}
+
 /** MD3 alertdialog вместо нативного window.confirm. */
 export function ConfirmDialog({ open, title, text, confirmLabel, cancelLabel, destructive = true, onConfirm, onCancel }: {
   open: boolean; title: string; text: string; confirmLabel?: string; cancelLabel?: string; destructive?: boolean;
@@ -223,14 +240,15 @@ export function ConfirmDialog({ open, title, text, confirmLabel, cancelLabel, de
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const textId = useId();
+  const { mounted, closing } = usePresence(open, 200);
   useModalFocus(open, panelRef, onCancel);
-  if (!open) return null;
+  if (!mounted) return null;
   return createPortal(
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
-      <button aria-label={t("common.close")} className="absolute inset-0 animate-fade bg-black/32" onClick={onCancel} />
+      <button aria-label={t("common.close")} className={`absolute inset-0 bg-black/32 ${closing ? "animate-fade-out" : "animate-fade"}`} onClick={onCancel} />
       <div ref={panelRef} tabIndex={-1} role="alertdialog" aria-modal="true"
         aria-labelledby={titleId} aria-describedby={textId}
-        className="animate-sheet relative w-full max-w-sm rounded-[28px] bg-[var(--color-surface)] p-6 shadow-xl outline-none">
+        className={`${closing ? "animate-sheet-out" : "animate-sheet"} relative w-full max-w-sm rounded-xl bg-[var(--color-surface)] p-6 shadow-xl outline-none`}>
         <h2 id={titleId} className="font-display text-xl">{title}</h2>
         <p id={textId} className="mt-2 text-sm text-[var(--color-muted)]">{text}</p>
         <div className="mt-4 flex justify-end gap-2">
@@ -278,7 +296,7 @@ export function Field({ label, children, hint, error }: { label: string; childre
 }
 
 export const inputCls =
-  "min-h-14 w-full rounded border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-3 text-[var(--color-ink)] placeholder:text-[var(--color-muted)]";
+  "min-h-14 w-full rounded-xs border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-3 text-[var(--color-ink)] placeholder:text-[var(--color-muted)]";
 
 interface SelectOption { value: string; label: string; disabled?: boolean }
 
@@ -442,7 +460,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
           aria-label={(rest["aria-label"] as string) || t("common.chooseValue")}
           aria-activedescendant={options[highlight] ? `${listId}-opt-${highlight}` : undefined}
           onKeyDown={onListKeyDown}
-          className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
+          className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-sm border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
           style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width }}
         >
           {options.map((opt, i) => (
@@ -456,7 +474,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
               disabled={opt.disabled}
               onMouseEnter={() => setHighlight(i)}
               onClick={() => choose(i)}
-              className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-base ${
+              className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-base ${
                 i === highlight ? "bg-[var(--color-bg)] font-semibold" : ""
               } ${opt.disabled ? "opacity-40" : ""}`}
             >
@@ -497,8 +515,8 @@ export function GhostButton({ children, onClick, className = "", title, disabled
 export function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button onClick={onClick} aria-pressed={active}
-      className={`inline-flex min-h-12 shrink-0 items-center justify-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition ${
-        active ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-bg)]"
+      className={`inline-flex min-h-12 shrink-0 items-center justify-center gap-1.5 rounded-sm border px-4 py-2 text-sm font-medium transition ${
+        active ? "border-[var(--color-primary-container)] bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]"
           : "border-[var(--color-line)] bg-[var(--color-surface)] hover:bg-[var(--color-bg)]"}`}>
       {active && <Check size={16} aria-hidden="true" />}
       {children}
@@ -513,7 +531,7 @@ export function FilterButton({ onClick, count, className = "", label }: {
   const { t } = useTranslation();
   return (
     <button type="button" onClick={onClick} aria-label={t("Фильтры")} title={t("Фильтры")}
-      className={`relative inline-flex h-8 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-3 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] after:absolute after:-inset-2 after:content-[''] ${className}`}>
+      className={`relative inline-flex h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-3 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] after:absolute after:-inset-2 after:content-[''] ${className}`}>
       <SlidersHorizontal size={20} aria-hidden="true" />
       {label && <span>{label}</span>}
       {count > 0 && (
@@ -527,7 +545,7 @@ export function FilterButton({ onClick, count, className = "", label }: {
 
 export function EmptyState({ title, text, action }: { title: ReactNode; text: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] px-6 py-8 text-center">
+    <div className="flex flex-col items-center gap-3 rounded-md border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] px-6 py-8 text-center">
       <div className="font-display text-3xl">{title}</div>
       <p className="max-w-sm text-[var(--color-muted)]">{text}</p>
       {action}
@@ -543,8 +561,8 @@ export function SkeletonGrid({ count = 6 }: { count?: number }) {
         <div key={i} className="md3-card">
           <div className="animate-pulse bg-[var(--color-line)]" style={{ aspectRatio: i % 2 ? "3/4" : "4/5" }} />
           <div className="space-y-2 p-3">
-            <div className="h-4 w-2/3 animate-pulse rounded bg-[var(--color-line)]" />
-            <div className="h-3 w-1/2 animate-pulse rounded bg-[var(--color-line)]" />
+            <div className="h-4 w-2/3 animate-pulse rounded-xs bg-[var(--color-line)]" />
+            <div className="h-3 w-1/2 animate-pulse rounded-xs bg-[var(--color-line)]" />
           </div>
         </div>
       ))}
@@ -555,7 +573,7 @@ export function SkeletonGrid({ count = 6 }: { count?: number }) {
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useTranslation();
   return (
-    <div className="rounded-xl border border-[var(--color-error)] bg-[var(--color-error-container)] px-6 py-8 text-center text-[var(--color-on-error-container)]">
+    <div className="rounded-md border border-[var(--color-error)] bg-[var(--color-error-container)] px-6 py-8 text-center text-[var(--color-on-error-container)]">
       <p className="mb-3">{message}</p>
       {onRetry && <GhostButton onClick={onRetry}>{t("common.retry")}</GhostButton>}
     </div>
@@ -598,9 +616,15 @@ export function PhotoFallback({ label, className = "" }: { label: string; classN
 export function ImgWithFallback({ src, alt, width, height, className = "" }: {
   src?: string | null; alt: string; width?: number | null; height?: number | null; className?: string;
 }) {
+  const [loaded, setLoaded] = useState(false);
   if (src) {
     const style = width && height ? { aspectRatio: `${width}/${height}` } : undefined;
-    return <img src={src} alt={alt} loading="lazy" style={style} className={`w-full object-cover ${className}`} />;
+    return (
+      <img src={src} alt={alt} loading="lazy" style={style}
+        ref={(el) => { if (el?.complete && !loaded) setLoaded(true); }}
+        onLoad={() => setLoaded(true)}
+        className={`w-full object-cover transition-opacity duration-500 ${loaded ? "opacity-100" : "opacity-0"} ${className}`} />
+    );
   }
   return <PhotoFallback label={alt} className={className} />;
 }

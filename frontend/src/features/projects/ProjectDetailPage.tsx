@@ -85,7 +85,7 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
   };
 
   return (
-    <section id="project-timer" className="order-3 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Таймер работы")}>
+    <section id="project-timer" className="order-3 scroll-mt-24 rounded-md bg-[var(--color-surface)] p-4" aria-label={t("Таймер работы")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-2xl">{t("Рабочее время")}</h2>
         <span className="rounded-full bg-[var(--color-bg)] px-3 py-1 text-sm font-medium">
@@ -130,11 +130,11 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
         </p>
       </form>
       <div className="mt-3 grid grid-cols-2 gap-2 text-center">
-        <div className="rounded-lg bg-[var(--color-bg)] p-3">
+        <div className="rounded-sm bg-[var(--color-bg)] p-3">
           <div className="font-mono text-2xl font-bold tabular-nums">{clock(elapsedNow)}</div>
           <div className="text-xs text-[var(--color-muted)]">{t("Текущая сессия")}{mine?.stage_name ? `, ${mine.stage_name}` : ""}</div>
         </div>
-        <div className="rounded-lg bg-[var(--color-bg)] p-3">
+        <div className="rounded-sm bg-[var(--color-bg)] p-3">
           <div className="text-2xl font-bold">{durationRu(totalSeconds)}</div>
           <div className="text-xs text-[var(--color-muted)]">{t("Всего над изделием")}{runningCost !== null ? t(", работа {{cost}}", { cost: money(runningCost) }) : ""}</div>
         </div>
@@ -177,7 +177,7 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
         )}
       </div>
       {session && session.project_id !== project.id && (
-        <p className="mt-3 rounded-lg bg-[var(--color-powder)] px-4 py-3 text-sm">
+        <p className="mt-3 rounded-sm bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-4 py-3 text-sm">
           {t("Идёт сессия по другому изделию. Завершите её в панели внизу экрана, чтобы начать эту.")}
         </p>
       )}
@@ -210,7 +210,7 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
       {sessions.length > 0 && (
         <ul className="mt-4 space-y-2 text-sm">
           {sessions.map((s: AnyRec) => (
-            <li key={s.id} className="rounded-lg bg-[var(--color-bg)] px-4 py-3">
+            <li key={s.id} className="rounded-sm bg-[var(--color-bg)] px-4 py-3">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-medium">{dateRu(s.created_at)}</span>
                 <span className="text-[var(--color-muted)]">
@@ -304,7 +304,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
           {!selected ? (
             <div className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto pr-1">
               {(catalog.data?.items || []).map((m: AnyRec) => (
-                <button key={m.id} onClick={() => setSelected(m)} className="overflow-hidden rounded-lg bg-[var(--color-bg)] text-left">
+                <button key={m.id} onClick={() => setSelected(m)} className="overflow-hidden rounded-sm bg-[var(--color-bg)] text-left">
                   <ImgWithFallback src={m.primary_media_url} alt={m.name} />
                   <span className="block p-2 text-xs font-medium leading-tight">{m.name}
                     <span className="block font-normal text-[var(--color-muted)]">{t("своб.")} {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
@@ -441,7 +441,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   );
 
   if (query.isPending) return <SkeletonGrid count={3} />;
-  if (query.isError || !p) return <div className="rounded-xl bg-[var(--color-surface)] p-8 text-center">{t("Изделие не найдено")}</div>;
+  if (query.isError || !p) return <div className="rounded-md bg-[var(--color-surface)] p-8 text-center">{t("Изделие не найдено")}</div>;
 
   const cost = p.cost;
   const finished = p.status === "completed";
@@ -516,7 +516,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
         <div className="p-4 md:p-6">
           <div className="flex items-start gap-3 md:gap-4">
-            <label className="relative h-20 w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg bg-[var(--color-bg)] md:h-28 md:w-28"
+            <label className="relative h-20 w-20 shrink-0 cursor-pointer overflow-hidden rounded-sm bg-[var(--color-bg)] md:h-28 md:w-28"
               title={t("Добавить фото изделия")}>
               <ImgWithFallback src={p.primary_media_url} alt={p.name}
                 className="h-full w-full object-cover [&>span]:line-clamp-2 [&>span]:text-xs" />
@@ -609,7 +609,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             ["Дневник", "project-journal"],
           ] as const).map(([label, target]) => (
             <li key={target}>
-              <button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium"
+              <button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-md px-3 text-left text-sm font-medium"
                 onClick={() => { setSectionsOpen(false); setActiveSection(target); goToSection(target); }}>
                 <span className="min-w-0 flex-1">{t(label)}</span>
                 <ChevronRight size={18} className="text-[var(--color-muted)]" aria-hidden="true" />
@@ -656,7 +656,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         onCancel={() => setConfirm(null)}
         onConfirm={async () => { const action = confirm?.action; setConfirm(null); if (action) await action(); }} />
 
-      <section id="project-gallery" className="order-4 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Галерея изделия")}>
+      <section id="project-gallery" className="order-4 scroll-mt-24 rounded-md bg-[var(--color-surface)] p-4" aria-label={t("Галерея изделия")}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("Галерея")}{gallery.length ? `, ${gallery.length}` : ""}</h2>
           <label className="flex min-h-12 cursor-pointer shrink-0 items-center gap-2 rounded-full border border-[var(--color-line)] px-4 text-sm font-medium">
@@ -680,7 +680,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         ) : (
           <div className="mt-3 grid grid-cols-3 gap-2">
             {gallery.map((x: AnyRec, i: number) => (
-              <div key={x.id} className="relative overflow-hidden rounded-lg">
+              <div key={x.id} className="relative overflow-hidden rounded-sm">
                 <button type="button" className="block w-full" onClick={() => setGalleryIndex(i)} aria-label={t("Открыть фотографию изделия")}>
                   <img src={`/api/v1/media/${x.id}/content?variant=thumb`} alt={x.original_name || t("Фото изделия")} className="aspect-square w-full object-cover" loading="lazy" />
                 </button>
@@ -712,7 +712,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         action: async () => { await del(`/api/v1/work-sessions/${sid}`); invalidate(); },
       })} />
 
-      <section id="project-materials" className="order-2 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4">
+      <section id="project-materials" className="order-2 scroll-mt-24 rounded-md bg-[var(--color-surface)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("Материалы изделия")}</h2>
           {!finished && <GhostButton onClick={() => setAddMatOpen(true)}><Plus size={16} /> {t("Добавить материал")}</GhostButton>}
@@ -724,11 +724,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
             {p.materials.map((pm: AnyRec) => {
               const done = consumedByPm[pm.id] || 0;
               return (
-                <li key={pm.id} className="rounded-lg bg-[var(--color-bg)] p-4">
+                <li key={pm.id} className="rounded-sm bg-[var(--color-bg)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-3">
                       {pm.primary_media_url && (
-                        <img src={pm.primary_media_url} alt="" className="h-12 w-12 rounded-xl object-cover" />
+                        <img src={pm.primary_media_url} alt="" className="h-12 w-12 rounded-md object-cover" />
                       )}
                       <div>
                         <div className="font-semibold">{pm.material_name || pm.temp_name}</div>
@@ -773,10 +773,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
         )}
       </section>
 
-      <section id="project-cost" className="order-5 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Себестоимость")}>
+      <section id="project-cost" className="order-5 scroll-mt-24 rounded-md bg-[var(--color-surface)] p-4" aria-label={t("Себестоимость")}>
         <h2 className="font-display text-2xl">{t("Себестоимость")}</h2>
         {cost.has_unknown_costs && (
-          <p className="mt-2 rounded-lg bg-[var(--color-powder)] px-4 py-2 text-sm">
+          <p className="mt-2 rounded-sm bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-4 py-2 text-sm">
             {t("Расчёт неполный: часть цен или почасовой ставки не указана. Неизвестное значение не считается нулём.")}
           </p>
         )}
@@ -881,7 +881,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
       </section>
 
-      <section id="project-journal" className="order-6 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Дневник пошива")}>
+      <section id="project-journal" className="order-6 scroll-mt-24 rounded-md bg-[var(--color-surface)] p-4" aria-label={t("Дневник пошива")}>
         <h2 className="flex items-center gap-2 font-display text-2xl"><Clock3 size={20} /> {t("Дневник пошива")}</h2>
         <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
           e.preventDefault();
@@ -915,14 +915,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </label>
         <ol className="mt-4 space-y-3">
           {(p.journal || []).map((j: AnyRec) => (
-            <li key={j.id} className="rounded-lg bg-[var(--color-bg)] p-4">
+            <li key={j.id} className="rounded-sm bg-[var(--color-bg)] p-4">
               <div className="text-xs text-[var(--color-muted)]">{dateRu(j.created_at)}</div>
               <p className="mt-1">{j.text}</p>
               {(j.media_ids || []).map((mid: string) => {
                 const globalIdx = journalImages.findIndex((im: { src: string }) => im.src.endsWith(mid));
                 return (
                   <button key={mid} onClick={() => globalIdx >= 0 && setJournalLightbox(globalIdx)} aria-label={t("Открыть фотографию этапа")}>
-                    <img src={`/api/v1/media/${mid}/content?variant=thumb`} alt={t("Этап пошива")} className="mt-2 w-40 rounded-lg object-cover" />
+                    <img src={`/api/v1/media/${mid}/content?variant=thumb`} alt={t("Этап пошива")} className="mt-2 w-40 rounded-sm object-cover" />
                   </button>
                 );
               })}
@@ -968,7 +968,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })} aria-label={t("Фактический расход: {{name}}", { name: pm.material_name })} />
             </Field>
           ))}
-          <div className="rounded-lg bg-[var(--color-bg)] p-4 text-sm">
+          <div className="rounded-sm bg-[var(--color-bg)] p-4 text-sm">
             <div className="flex justify-between"><span>{t("Зафиксированное время")}</span><strong>{durationRu(cost.actual_duration_seconds || 0)}</strong></div>
             <div className="flex justify-between"><span>{t("Стоимость работы")}</span><strong>{money(cost.labor_cost)}</strong></div>
             <div className="flex justify-between"><span>{t("Материалы (факт)")}</span><strong>{money(cost.actual_materials)}</strong></div>

@@ -5,8 +5,7 @@ import { useEffect, useState } from "react";
 
 import {
   EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton,
-  Select, Sheet, SkeletonGrid, inputCls,
-} from "../../components/ui";
+  Select, Sheet, SkeletonGrid, inputCls, SheetActions } from "../../components/ui";
 import { get, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { PROJECT_STATUSES, durationRu } from "../../lib/format";
 import { useMe, toast, usePersistentState } from "../../lib/hooks";
@@ -68,13 +67,16 @@ export function ProjectsPage() {
 
   return (
     <div>
-      <div className="mb-4 flex rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-1" role="group" aria-label={t("Изделия")}>
+      <div className="relative mb-4 flex rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-1" role="group" aria-label={t("Изделия")}>
+        <span aria-hidden="true"
+          className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-[var(--color-primary-container)] transition-transform duration-300 ease-[var(--ease-emph)]"
+          style={{ transform: tab === "orders" ? "translateX(100%)" : "translateX(0)" }} />
         <button type="button" aria-pressed={tab === "projects"} onClick={() => setTab("projects")}
-          className={`min-h-12 flex-1 rounded-full text-sm font-semibold transition ${tab === "projects" ? "bg-[var(--color-ink)] text-[var(--color-bg)]" : "text-[var(--color-muted)]"}`}>
+          className={`relative min-h-12 flex-1 rounded-full text-sm font-semibold ${tab === "projects" ? "text-[var(--color-on-primary-container)]" : "text-[var(--color-muted)]"}`}>
           {t("Изделия")}
         </button>
         <button type="button" aria-pressed={tab === "orders"} onClick={() => setTab("orders")}
-          className={`min-h-12 flex-1 rounded-full text-sm font-semibold transition ${tab === "orders" ? "bg-[var(--color-ink)] text-[var(--color-bg)]" : "text-[var(--color-muted)]"}`}>
+          className={`relative min-h-12 flex-1 rounded-full text-sm font-semibold ${tab === "orders" ? "text-[var(--color-on-primary-container)]" : "text-[var(--color-muted)]"}`}>
           {t("orders.title")}
         </button>
       </div>
@@ -148,10 +150,10 @@ export function ProjectsPage() {
           </div>
           <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
         </div>
-        <div className="sticky bottom-0 -mx-6 mt-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetActions className="flex gap-2">
           <GhostButton className="flex-1" onClick={() => { setDraftStatus(""); setDraftArchived(false); }}>{t("Сбросить")}</GhostButton>
           <PrimaryButton className="flex-1" onClick={() => { setStatus(draftStatus); setArchived(draftArchived); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
-        </div>
+        </SheetActions>
       </Sheet>
       <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Новое изделие")}>
         <form className="space-y-4" noValidate onSubmit={(e) => {
@@ -159,7 +161,7 @@ export function ProjectsPage() {
           if (!name.trim()) { setNameError(t("Укажите название")); return; }
           setNameError(""); create.mutate();
         }}>
-          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--color-line)] py-4 text-center">
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[var(--color-line)] py-4 text-center">
             <Camera size={24} className="text-[var(--color-muted)]" />
             <span className="font-medium">{t("Фото или референс")}</span>
             <input type="file" accept="image/*" capture="environment" className="sr-only" aria-label={t("Фото изделия")}
@@ -181,9 +183,9 @@ export function ProjectsPage() {
           <p className="text-sm text-[var(--color-muted)]">
             {t("Почасовая ставка скопирована из настроек")}{me.data?.settings?.hourly_rate ? `: ${me.data.settings.hourly_rate} ₸/ч` : t("(не задана, укажите в Профиле)")}.
           </p>
-          <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <SheetActions>
             <PrimaryButton type="submit" disabled={create.isPending || !name.trim()} className="w-full">{t("Создать")}</PrimaryButton>
-          </div>
+          </SheetActions>
         </form>
       </Sheet>
       </>)}

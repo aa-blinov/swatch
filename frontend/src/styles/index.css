@@ -26,6 +26,12 @@
   --font-sans: "Roboto", system-ui, sans-serif;
   --font-display: "Cormorant Garamond", Georgia, serif;
   /* Единая шкала MD3: spacing 4dp и type scale (sp→px для веба). */
+  /* Шкала форм MD3 (shape): extra-small 4, small 8, medium 12, large 16, extra-large 28, full. */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.75rem;
   --spacing: 0.25rem;
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
@@ -66,6 +72,8 @@
   --color-on-error-container: #FFB4AB;
   --color-line: #8D928A;
   --color-outline-variant: #434842;
+  --color-tertiary-container: #274C53;
+  --color-on-tertiary-container: #C2E8F0;
   --color-on-surface: #DFE4DC;
   --color-on-surface-variant: #C1C9BE;
   --color-outline: #8D928A;
@@ -74,6 +82,8 @@
 :root {
   color-scheme: light;
   /* Базовые роли до запуска dynamic color — те же значения, что даёт seed по умолчанию */
+  --color-tertiary-container: #C2E8F0;
+  --color-on-tertiary-container: #001F25;
   --color-on-surface: #181D18;
   --color-on-surface-variant: #414941;
   --color-outline: #737872;
@@ -133,7 +143,7 @@ input[type="checkbox"], input[type="radio"] {
 .md3-card {
   overflow: hidden;
   border: 1px solid var(--color-outline-variant);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--color-surface-container);
 }
 
@@ -164,20 +174,84 @@ input[type="checkbox"], input[type="radio"] {
   .card-grid { column-count: 5; }
 }
 
+/* Панель действий шита: sticky к краю прокрутки, компенсирует нижний padding шита,
+   чтобы под кнопкой не проглядывало содержимое */
+.sheet-actions {
+  position: sticky;
+  bottom: calc(-1 * max(1.5rem, env(safe-area-inset-bottom)));
+  z-index: 10;
+  margin: 1.25rem -1.5rem calc(-1 * max(1.5rem, env(safe-area-inset-bottom)));
+  padding: 0.75rem 1.5rem max(1rem, env(safe-area-inset-bottom));
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-outline-variant);
+}
+
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
 
+/* Движение: один язык на всё приложение.
+   Появление: emphasized-decelerate (быстрый старт, мягкая посадка); уход быстрее и ускоряется. */
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --ease-emph: cubic-bezier(0.05, 0.7, 0.1, 1);
+}
 @keyframes sheet-in {
-  from { transform: translateY(24px); opacity: 0; }
+  from { transform: translateY(56px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@keyframes sheet-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(56px); opacity: 0; }
 }
-/* MD3 emphasized easing */
-.animate-sheet { animation: sheet-in 0.25s cubic-bezier(0.2, 0, 0, 1); }
-.animate-fade { animation: fade-in 0.2s cubic-bezier(0.2, 0, 0, 1); }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes rise {
+  from { transform: translateY(12px) scale(0.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes toast {
+  0% { transform: translateY(14px) scale(0.97); opacity: 0; }
+  7% { transform: translateY(0) scale(1); opacity: 1; }
+  90% { transform: translateY(0) scale(1); opacity: 1; }
+  100% { transform: translateY(6px) scale(0.98); opacity: 0; }
+}
+@keyframes toast-fade { 0%, 100% { opacity: 0; } 7%, 90% { opacity: 1; } }
+@keyframes underline-in { from { transform: scaleX(0.2); opacity: 0; } to { transform: scaleX(1); opacity: 1; } }
+
+.animate-sheet { animation: sheet-in 0.4s var(--ease-emph) both; }
+.animate-sheet-out { animation: sheet-out 0.2s var(--ease-in) both; pointer-events: none; }
+.animate-fade { animation: fade-in 0.25s var(--ease-out) both; }
+.animate-fade-out { animation: fade-out 0.2s var(--ease-in) both; pointer-events: none; }
+.animate-rise { animation: rise 0.32s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
+.animate-toast { animation: toast 3.5s var(--ease-out) both; }
+.animate-underline { animation: underline-in 0.3s var(--ease-out) both; transform-origin: center; }
+
+/* Карточки каталога появляются каскадом: только первые восемь, чтобы не задерживать список */
+.card-grid > * { animation: rise 0.45s var(--ease-out) both; }
+.card-grid > :nth-child(2) { animation-delay: 40ms; }
+.card-grid > :nth-child(3) { animation-delay: 80ms; }
+.card-grid > :nth-child(4) { animation-delay: 120ms; }
+.card-grid > :nth-child(5) { animation-delay: 160ms; }
+.card-grid > :nth-child(6) { animation-delay: 200ms; }
+.card-grid > :nth-child(7) { animation-delay: 240ms; }
+.card-grid > :nth-child(n+8) { animation-delay: 280ms; }
+
+/* Отклик на нажатие: мягкое «вдавливание». Через scale, как и утилиты Tailwind, без конфликта transform */
+button:not(:disabled):not(.sheet-handle):not(.inset-0),
+a.md3-card, [role="tab"] {
+  transition: scale 0.18s var(--ease-out), background-color 0.2s ease, border-color 0.2s ease,
+    color 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+}
+button:not(:disabled):not(.sheet-handle):not(.inset-0):active,
+a.md3-card:active {
+  scale: 0.97;
+  transition-duration: 0.08s;
+}
+
+/* Смена экрана: мягкое растворение, остальное (шапка, навигация) остаётся на месте */
+::view-transition-old(root) { animation: fade-out 0.14s var(--ease-in) both; }
+::view-transition-new(root) { animation: fade-in 0.26s var(--ease-out) 0.06s both; }
 
 /* Контрастная обводка на обеих темах и на тёмных кнопках: светлый зазор + тёмная линия */
 :focus-visible {
@@ -191,8 +265,15 @@ input[type="checkbox"], input[type="radio"] {
   box-shadow: none;
 }
 
+/* Reduced motion: без перемещений и масштаба, но появление и уход остаются читаемыми (прозрачность) */
 @media (prefers-reduced-motion: reduce) {
-  .animate-sheet, .animate-fade { animation: none; }
+  .animate-sheet, .animate-rise, .animate-underline, .card-grid > * {
+    animation: fade-in 0.15s linear both; animation-delay: 0s;
+  }
+  .animate-sheet-out { animation: fade-out 0.12s linear both; }
+  .animate-toast { animation: toast-fade 3.5s linear both; }
+  button:not(:disabled):active, a.md3-card:active { scale: 1; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.1s; animation-delay: 0s; }
 }
 
 input, select, textarea {

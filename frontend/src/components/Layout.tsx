@@ -10,7 +10,7 @@ import { sessionElapsed, useActiveSession, useNowTicking } from "../features/tim
 import { get, type AnyRec } from "../lib/api";
 import { clock, setCurrency } from "../lib/format";
 import { toast, toastError, useMe, useStages, type ToastKind } from "../lib/hooks";
-import { Field, GhostButton, Logo, PrimaryButton, Select, Sheet, inputCls } from "./ui";
+import { Field, GhostButton, Logo, PrimaryButton, Select, Sheet, inputCls, usePresence } from "./ui";
 import { useTheme } from "../lib/theme";
 
 function NavItem({ to, icon, label, active, indicator = false }: {
@@ -18,7 +18,7 @@ function NavItem({ to, icon, label, active, indicator = false }: {
 }) {
   return (
     <Link to={to} aria-current={active ? "page" : undefined}
-      className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium sm:flex-row sm:gap-2 sm:px-4 ${
+      className={`flex flex-col items-center justify-center gap-1 rounded-sm px-1 text-sm font-medium sm:flex-row sm:gap-2 sm:px-4 ${
         indicator ? "min-h-20" : "min-h-12"
       } ${active ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
       {indicator ? (
@@ -41,6 +41,7 @@ export function Layout() {
   const ticking = session?.status === "running";
   const now = useNowTicking(!!ticking);
   const [addOpen, setAddOpen] = useState(false);
+  const menu = usePresence(addOpen, 180);
   const [online, setOnline] = useState(navigator.onLine);
   const navigate = useNavigate();
   const [toasts, setToasts] = useState<{ id: number; text: string; kind: ToastKind }[]>([]);
@@ -241,7 +242,7 @@ export function Layout() {
             <span className="font-display text-2xl leading-none sm:text-3xl">{t("brand.name")}</span>
           </Link>
           {!online && (
-            <span className="rounded-full bg-[var(--color-powder)] px-3 py-1 text-xs font-semibold" role="status">
+            <span className="rounded-full bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-3 py-1 text-xs font-semibold" role="status">
               {t("Нет сети")}{localPending ? `, ${t("timer.offlineSuffix")}` : ""}
             </span>
           )}
@@ -257,7 +258,7 @@ export function Layout() {
       <main className="mx-auto w-full max-w-7xl px-4 pt-5">
         {/* Подсказка установки PWA: Android — нативный prompt, iOS — инструкция */}
         {installVisible && (
-          <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 md:max-w-2xl" role="status">
+          <div className="mb-4 rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] p-4 md:max-w-2xl" role="status">
             <div className="flex items-start gap-3">
               <Logo size={48} className="shrink-0" />
               <div className="min-w-0 flex-1">
@@ -295,7 +296,7 @@ export function Layout() {
 
       {/* Глобальный таймер над навигацией */}
       {session && (
-        <div className="fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label={t("timer.activeLabel")}>
+        <div className="animate-rise fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label={t("timer.activeLabel")}>
           <div className="flex items-center gap-3 rounded-full bg-[var(--color-ink)] py-2 pl-3 pr-2 text-[var(--color-bg)]">
             <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => navigate({ to: "/projects/$id", params: { id: session.project_id } })}>
               {session.project_name ? (
@@ -322,7 +323,7 @@ export function Layout() {
             </button>
           </div>
           {session.is_long_running && (
-            <p className="mt-2 rounded-lg bg-[var(--color-powder)] px-4 py-2 text-center text-sm text-[var(--color-ink)]">
+            <p className="mt-2 rounded-sm bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-4 py-2 text-center text-sm">
               {t("timer.longRunning", { hours: Math.floor(elapsed / 3600) })}
             </p>
           )}
@@ -345,7 +346,7 @@ export function Layout() {
               ))}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-bg)] p-5">
+          <div className="rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] p-5">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-sage)]/40 text-[var(--color-ink)]">
               {onboardingCurrent.icon}
             </span>
@@ -357,15 +358,17 @@ export function Layout() {
               </p>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            {onboardingStep > 0 && (
-              <GhostButton onClick={() => setOnboardingStep((i) => i - 1)}>{t("onboarding.back")}</GhostButton>
-            )}
-            {onboardingCurrent.action && (
-              <GhostButton onClick={onboardingCurrent.action}>{t("onboarding.openScreen")}</GhostButton>
-            )}
-            <GhostButton onClick={() => dismissOnboarding(true)}>{t("onboarding.skip")}</GhostButton>
-            <PrimaryButton className="flex-1" onClick={() => {
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              {onboardingStep > 0 && (
+                <GhostButton className="flex-1" onClick={() => setOnboardingStep((i) => i - 1)}>{t("onboarding.back")}</GhostButton>
+              )}
+              {onboardingCurrent.action && (
+                <GhostButton className="flex-1" onClick={onboardingCurrent.action}>{t("onboarding.openScreen")}</GhostButton>
+              )}
+              <GhostButton className="flex-1" onClick={() => dismissOnboarding(true)}>{t("onboarding.skip")}</GhostButton>
+            </div>
+            <PrimaryButton className="w-full" onClick={() => {
               if (onboardingStep === onboardingSteps.length - 1) dismissOnboarding(true);
               else setOnboardingStep((i) => i + 1);
             }}>
@@ -382,7 +385,7 @@ export function Layout() {
             {t("timer.sheetHint")}
           </p>
           {pickableProjects.length === 0 ? (
-            <p className="rounded-lg bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
+            <p className="rounded-sm bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
               {t("timer.noActiveProjects")}
             </p>
           ) : (
@@ -412,28 +415,28 @@ export function Layout() {
 
       {/* FAB */}
       <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
-        {addOpen && (
-          <div className="animate-fade absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2" role="menu">
-            <div className="flex items-center gap-2">
+        {menu.mounted && (
+          <div className={`${menu.closing ? "animate-fade-out" : ""} absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2`} role="menu">
+            <div className="animate-rise flex items-center gap-2" style={{ "--i": 2 } as React.CSSProperties}>
               <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuMaterial")}</span>
               <button role="menuitem" aria-label={t("timer.menuMaterial")}
-                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>
                 <Layers size={18} />
               </button>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="animate-rise flex items-center gap-2" style={{ "--i": 1 } as React.CSSProperties}>
               <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuProject")}</span>
               <button role="menuitem" aria-label={t("timer.menuProject")}
-                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>
                 <Scissors size={18} />
               </button>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="animate-rise flex items-center gap-2" style={{ "--i": 0 } as React.CSSProperties}>
               <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuCollection")}</span>
               <button role="menuitem" aria-label={t("timer.menuCollection")}
-                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>
                 <FolderOpen size={18} />
               </button>
@@ -441,9 +444,8 @@ export function Layout() {
           </div>
         )}
         <button onClick={() => setAddOpen((v) => !v)} aria-label={t("common.add")} title={t("common.add")} aria-expanded={addOpen}
-          className="ml-auto flex h-14 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-5 text-base font-medium text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
-          <Plus size={24} className={addOpen ? "rotate-45 transition" : "transition"} />
-          <span>{addOpen ? t("common.close") : t("common.add")}</span>
+          className="ml-auto flex h-14 w-14 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
+          <Plus size={26} className={`transition-transform duration-300 ease-[var(--ease-out)] ${addOpen ? "rotate-45" : ""}`} />
         </button>
       </div>
 
@@ -478,7 +480,7 @@ export function Layout() {
       <div className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col gap-2 md:inset-x-auto md:bottom-6 md:left-auto md:right-6 md:w-96" aria-live="polite">
         {toasts.map((item) => (
           <div key={item.id} role={item.kind === "error" ? "alert" : "status"}
-            className={`flex items-center gap-2 rounded-full py-2 pl-4 pr-2 text-sm font-medium ${
+            className={`animate-toast flex items-center gap-2 rounded-full py-2 pl-4 pr-2 text-sm font-medium ${
               item.kind === "error"
                 ? "bg-[var(--color-error)] text-[var(--color-on-error)]"
                 : "bg-[var(--color-ink)] text-[var(--color-bg)]"}`}>

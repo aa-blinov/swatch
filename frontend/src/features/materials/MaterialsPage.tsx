@@ -5,8 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ConfirmDialog, EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Lightbox, Pill, PrimaryButton,
-  Select, Sheet, SkeletonGrid, inputCls,
-} from "../../components/ui";
+  Select, Sheet, SkeletonGrid, inputCls, SheetActions } from "../../components/ui";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
 import { useCategories, toast, usePersistentState } from "../../lib/hooks";
@@ -114,10 +113,10 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
           <Pill active={bulkMode} onClick={() => setBulkMode(true)}>{t("Несколько тканей")}</Pill>
         </div>
         {!bulkMode && (<>
-        <div className="rounded-xl border border-dashed border-[var(--color-line)] p-3">
+        <div className="rounded-md border border-dashed border-[var(--color-line)] p-3">
           {preview ? (
             <div className="relative">
-              <img src={preview} alt={t("Фото ткани")} className="h-28 w-full rounded-lg object-cover" />
+              <img src={preview} alt={t("Фото ткани")} className="h-28 w-full rounded-sm object-cover" />
               <button type="button" aria-label={t("Убрать фотографию")} title={t("Убрать фотографию")}
                 className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
                 onClick={() => { setFile(null); setPreview(""); }}>
@@ -152,7 +151,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
         {bulkMode && (
           <div className="space-y-3">
             {bulkRows.map((row, idx) => (
-              <div key={idx} className="space-y-2 rounded-lg border border-[var(--color-line)] p-3">
+              <div key={idx} className="space-y-2 rounded-sm border border-[var(--color-line)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold">{t("Ткань")} {idx + 1}</span>
                   {bulkRows.length > 1 && (
@@ -165,7 +164,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
                 </div>
                 {row.preview ? (
                   <div className="relative">
-                    <img src={row.preview} alt={t("Фото ткани")} className="h-20 w-full rounded-lg object-cover" />
+                    <img src={row.preview} alt={t("Фото ткани")} className="h-20 w-full rounded-sm object-cover" />
                     <button type="button" aria-label={t("Убрать фотографию")} title={t("Убрать фотографию")}
                       className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
                       onClick={() => updateBulkRow(idx, { file: null, preview: "" })}>
@@ -233,7 +232,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             placeholder={t("Необязательно, можно указать позже")} />
         </div>
         </>)}
-        <details className="rounded-xl border border-[var(--color-outline-variant)] px-4 py-1">
+        <details className="rounded-md border border-[var(--color-outline-variant)] px-4 py-1">
           <summary className="flex min-h-12 cursor-pointer items-center font-medium">{t("Ещё: категория и тип")}</summary>
 <div className="grid grid-cols-2 gap-3">
             <Field label={t("Категория")}>
@@ -251,11 +250,11 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             </Field>
           </div>
         </details>
-        <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetActions>
           <PrimaryButton type="submit" disabled={submit.isPending || (bulkMode ? !bulkRows.some((r) => r.name.trim()) : !name.trim())} className="w-full">
             {submit.isPending ? t("Сохранение…") : bulkMode ? t("Добавить все в каталог") : t("Добавить в каталог")}
           </PrimaryButton>
-        </div>
+        </SheetActions>
       </form>
     </Sheet>
   );
@@ -404,7 +403,7 @@ export function MaterialsPage() {
                       <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-2 py-0.5 text-xs font-semibold">{t("В архиве")}</span>
                     )}
                     {!m.archived && m.reserved_qty > 0 && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">{t("отложено")}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-2 py-0.5 text-xs font-semibold">{t("отложено")}</span>
                     )}
                   </div>
                   <p className="mt-1 text-sm text-[var(--color-muted)]">
@@ -420,7 +419,7 @@ export function MaterialsPage() {
             {items.map((m: AnyRec) => (
               <li key={m.id}>
                 <Link to="/materials/$id" params={{ id: m.id }} className="flex items-center gap-3 p-3">
-                  <span className="h-14 w-14 shrink-0 overflow-hidden rounded-lg">
+                  <span className="h-14 w-14 shrink-0 overflow-hidden rounded-sm">
                     <ImgWithFallback src={m.primary_media_url} alt={m.name} className="h-full" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -463,10 +462,10 @@ export function MaterialsPage() {
           </div>
           <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
           <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
-          <div className="sticky bottom-0 -mx-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <SheetActions className="flex gap-2">
             <GhostButton className="flex-1" onClick={resetFilters}>{t("Сбросить")}</GhostButton>
             <PrimaryButton className="flex-1" onClick={applyFilters}>{t("Показать")}</PrimaryButton>
-          </div>
+          </SheetActions>
         </div>
       </Sheet>
       <QuickMaterialSheet open={addOpen} onClose={() => setAddOpen(false)} />
@@ -554,7 +553,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
           {m.media.map((x: AnyRec, idx: number) => (
             <div key={x.id} className="shrink-0">
-              <button className="block overflow-hidden rounded-lg" onClick={() => setLightbox(idx)}
+              <button className="block overflow-hidden rounded-sm" onClick={() => setLightbox(idx)}
                 aria-label={t("Открыть фотографию")}>
                 <img src={x.url} alt="" className={`h-24 w-24 object-cover ${edit?.primary_media_id === x.id ? "ring-2 ring-[var(--color-sage)]" : ""}`} />
               </button>
@@ -613,7 +612,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
           [t("Отложено под изделия"), `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
           [t("Свободно"), `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
         ].map(([label, v]) => (
-          <div key={label} className="rounded-xl bg-[var(--color-surface)] p-3">
+          <div key={label} className="rounded-md bg-[var(--color-surface)] p-3">
             <div className="text-lg font-bold">{v}</div>
             <div className="text-xs text-[var(--color-muted)]">{label}</div>
           </div>
@@ -621,12 +620,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
       </div>
 
       {dirtyRef.current && (
-        <p className="mt-4 rounded-lg bg-[var(--color-error-container)] px-4 py-3 text-sm font-medium text-[var(--color-on-error-container)]" role="status">
+        <p className="mt-4 rounded-sm bg-[var(--color-error-container)] px-4 py-3 text-sm font-medium text-[var(--color-on-error-container)]" role="status">
           {t("Несохранённые изменения")}
         </p>
       )}
       {edit && (
-        <form className="mt-6 space-y-4 rounded-xl bg-[var(--color-surface)] p-4" noValidate onSubmit={(e) => {
+        <form className="mt-6 space-y-4 rounded-md bg-[var(--color-surface)] p-4" noValidate onSubmit={(e) => {
           e.preventDefault();
           if (!edit.name?.trim()) { setNameError(t("Укажите название")); return; }
           setNameError(""); save.mutate();
@@ -705,11 +704,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
         </form>
       )}
 
-      <section className="mt-6 rounded-xl bg-[var(--color-surface)] p-4">
+      <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
         <h2 className="font-display text-2xl">{t("Партии и отрезы")}</h2>
         <ul className="mt-3 space-y-2">
           {(m.batches || []).map((b: AnyRec) => (
-            <li key={b.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-[var(--color-bg)] px-4 py-3 text-sm">
+            <li key={b.id} className="flex flex-wrap justify-between gap-2 rounded-sm bg-[var(--color-bg)] px-4 py-3 text-sm">
               <span>{t("Куплено")} {num(b.qty_received)} {UNITS[b.unit] || b.unit}</span>
               <span className="text-[var(--color-muted)]">{b.unit_cost ? `${money(b.unit_cost)}/${UNITS[b.unit] || b.unit}` : t("цена не указана")}</span>
             </li>
@@ -731,7 +730,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         <h3 className="mt-6 font-semibold">{t("Физические отрезы")}</h3>
         <ul className="mt-2 space-y-2">
           {(m.all_cuts || []).map((c: AnyRec) => (
-            <li key={c.id} className="rounded-lg bg-[var(--color-bg)] px-4 py-3 text-sm">
+            <li key={c.id} className="rounded-sm bg-[var(--color-bg)] px-4 py-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>{t("Осталось")} {(c.remaining_length_mm / 1000).toFixed(2)} {t("м из")} {(c.length_mm / 1000).toFixed(2)} {t("м, ширина")} {mmToCm(c.width_mm)} {t("см")}{c.is_irregular ? t(", нерегулярный") : ""}</span>
                 {c.status === "active" && (
@@ -762,14 +761,14 @@ export function MaterialDetailPage({ id }: { id: string }) {
         </ul>
       </section>
 
-      <section className="mt-6 rounded-xl bg-[var(--color-surface)] p-4">
+      <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
         <h2 className="font-display text-2xl">{t("История использования")}</h2>
         {(m.usage || []).length === 0 ? (
           <p className="mt-2 text-[var(--color-muted)]">{t("Этот материал ещё не расходовался на изделия.")}</p>
         ) : (
           <ul className="mt-3 space-y-2 text-sm">
             {m.usage.map((u: AnyRec) => (
-              <li key={u.id} className="flex justify-between rounded-lg bg-[var(--color-bg)] px-4 py-3">
+              <li key={u.id} className="flex justify-between rounded-sm bg-[var(--color-bg)] px-4 py-3">
                 <span>{dateRu(u.created_at)} {t(", списание")}</span>
                 <span className="font-medium">{num(u.qty)} {UNITS[u.unit] || u.unit}</span>
               </li>

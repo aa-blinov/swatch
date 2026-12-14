@@ -5,8 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import {
   ConfirmDialog, EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton,
-  Sheet, SkeletonGrid, inputCls,
-} from "../../components/ui";
+  Sheet, SkeletonGrid, inputCls, SheetActions } from "../../components/ui";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
@@ -114,10 +113,10 @@ export function CollectionsPage() {
             <Pill active={draftSort === "name"} onClick={() => setDraftSort("name")}>{t("По названию")}</Pill>
           </div>
         </div>
-        <div className="sticky bottom-0 -mx-6 mt-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetActions className="flex gap-2">
           <GhostButton className="flex-1" onClick={() => { setDraftQ(""); setDraftSort("created_desc"); }}>{t("Сбросить")}</GhostButton>
           <PrimaryButton className="flex-1" onClick={() => { setQ(draftQ); setSort(draftSort); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
-        </div>
+        </SheetActions>
       </Sheet>
       <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая идея")}>
         <form className="space-y-4" noValidate onSubmit={(e) => {
@@ -294,7 +293,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         {tab === "material" && (
           <div className="grid max-h-[55dvh] grid-cols-3 gap-2 overflow-y-auto">
             {(materials.data?.items || []).map((m: AnyRec) => (
-              <button key={m.id} className="overflow-hidden rounded-lg bg-[var(--color-bg)] text-left"
+              <button key={m.id} className="overflow-hidden rounded-sm bg-[var(--color-bg)] text-left"
                 onClick={async () => {
                   await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
                   setAddOpen(false); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] });
@@ -306,7 +305,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </div>
         )}
         {tab === "photo" && (
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-[var(--color-line)] py-8">
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-md border border-dashed border-[var(--color-line)] py-8">
             <Camera size={26} /> {t("Загрузить фото референса")}
             <input type="file" accept="image/*" className="sr-only" onChange={async (e) => {
               const f = e.target.files?.[0];

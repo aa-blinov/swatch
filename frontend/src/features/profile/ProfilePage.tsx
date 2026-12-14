@@ -7,8 +7,7 @@ import {
 } from "recharts";
 
 import {
-  ConfirmDialog, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls,
-} from "../../components/ui";
+  ConfirmDialog, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls, SheetActions } from "../../components/ui";
 import { api, del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { getSeedColor, setSeedColor } from "../../lib/dynamic-color";
 import i18n, { changeLanguage } from "../../lib/i18n";
@@ -81,7 +80,7 @@ function StatsTab() {
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
         {kpis.map(([label, v]) => (
-          <div key={t(label)} className="rounded-xl bg-[var(--color-surface)] p-4">
+          <div key={t(label)} className="rounded-md bg-[var(--color-surface)] p-4">
             <div className="text-xl font-bold tabular-nums tracking-tight">{v}</div>
             <div className="text-sm text-[var(--color-muted)]">{t(label)}</div>
           </div>
@@ -89,7 +88,7 @@ function StatsTab() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-xl bg-[var(--color-surface)] p-4">
+        <section className="rounded-md bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-xl">{t("Покупки по месяцам, ₸")}</h3>
           {purchases.length ? (
             <div className="mt-3 h-56">
@@ -106,7 +105,7 @@ function StatsTab() {
           ) : <p className="mt-2 text-[var(--color-muted)]">{t("Покупок в периоде пока нет.")}</p>}
           <p className="mt-2 text-xs text-[var(--color-muted)]">{t("Закупки отделены от стоимости списанных материалов и расчётной стоимости труда.")}</p>
         </section>
-        <section className="rounded-xl bg-[var(--color-surface)] p-4">
+        <section className="rounded-md bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-xl">{t("Время по этапам, ч")}</h3>
           <ul className="mt-3 space-y-2">
             {stages.map((s) => (
@@ -157,12 +156,12 @@ function StatsTab() {
             </div>
           </div>
         )}
-        <div className="sticky bottom-0 -mx-6 mt-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetActions className="flex gap-2">
           <GhostButton className="flex-1" onClick={() => { setDraftPeriod("all"); setDraftFrom(""); setDraftTo(""); }}>{t("Сбросить")}</GhostButton>
           <PrimaryButton className="flex-1" onClick={() => {
             setPeriod(draftPeriod); setCustomFrom(draftFrom); setCustomTo(draftTo); setFilterOpen(false);
           }}>{t("Показать")}</PrimaryButton>
-        </div>
+        </SheetActions>
       </Sheet>
     </div>
   );
@@ -209,7 +208,7 @@ function ShoppingTab() {
               const st = buyState[d.auto_key] || { qty: String(d.qty), cost: "", reserve: true, width: "150" };
               const setSt = (patchState: Partial<typeof st>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...patchState } });
               return (
-                <li key={d.auto_key} className="rounded-xl bg-[var(--color-surface)] p-4">
+                <li key={d.auto_key} className="rounded-md bg-[var(--color-surface)] p-4">
                   <div className="font-semibold">{d.name}</div>
                   <div className="text-sm text-[var(--color-muted)]">{t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {t("проекты:")} {(d.projects || []).join(", ")}</div>
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -252,7 +251,7 @@ function ShoppingTab() {
         </form>
         <ul className="mt-3 space-y-2">
           {(q.data?.items || []).map((i: AnyRec) => (
-            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-surface)] px-4 py-3">
+            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-[var(--color-surface)] px-4 py-3">
               <span><strong>{i.name}</strong> {i.qty ? `, ${num(i.qty)} ${UNITS[i.unit] || i.unit}` : ""} {i.estimated_cost ? `, ~${money(i.estimated_cost)}` : ""} <span className="text-[var(--color-muted)]">, {i.status === "purchased" ? t("куплено") : t("нужно купить")}</span></span>
               <span className="flex gap-1">
                 {i.status !== "purchased" && (
@@ -299,7 +298,7 @@ function HistoryTab() {
           </>
         );
         return (
-          <li key={mv.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-[var(--color-surface)] px-4 py-3 text-sm">
+          <li key={mv.id} className="flex flex-wrap justify-between gap-2 rounded-sm bg-[var(--color-surface)] px-4 py-3 text-sm">
             {mv.material_id ? (
               <Link to="/materials/$id" params={{ id: mv.material_id }}
                 className="flex min-w-40 flex-1 flex-wrap justify-between gap-2">{content}</Link>
@@ -325,9 +324,9 @@ function PatternsTab() {
 
   return (
     <div>
-      <div className="mb-4 flex justify-between">
+      <div className="mb-4 flex items-start justify-between gap-3">
         <p className="text-[var(--color-muted)]">{t("Купленные и собственные выкройки можно использовать в нескольких изделиях.")}</p>
-        <GhostButton onClick={() => setOpen(true)}><Plus size={16} /> {t("Выкройка")}</GhostButton>
+        <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={16} /> {t("Выкройка")}</GhostButton>
       </div>
       {(q.data || []).length === 0 ? <p className="text-[var(--color-muted)]">{t("Выкроек пока нет.")}</p> : (
         <div className="card-grid">
@@ -440,7 +439,7 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
-      <form className="space-y-4 rounded-xl bg-[var(--color-surface)] p-4" onSubmit={async (e) => {
+      <form className="space-y-4 rounded-md bg-[var(--color-surface)] p-4" onSubmit={async (e) => {
         e.preventDefault();
         await patch("/api/v1/settings", {
           display_name: displayName ?? me.data?.display_name ?? "",
@@ -501,11 +500,11 @@ function SettingsTab() {
         </GhostButton>
       </div>
 
-      <section className="rounded-xl bg-[var(--color-surface)] p-4">
+      <section className="rounded-md bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Категории")}</h3>
         <ul className="mt-3 space-y-1 text-sm">
           {(categories.data || []).map((c: AnyRec) => (
-            <li key={c.id} className="flex items-center justify-between rounded-xl bg-[var(--color-bg)] px-3 py-2">
+            <li key={c.id} className="flex items-center justify-between rounded-md bg-[var(--color-bg)] px-3 py-2">
               <span>{c.parent_id ? "— " : ""}{c.name}</span>
               <button aria-label={t("Архивировать категорию {{name}}", { name: c.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
                 onClick={() => setConfirmDelete({ kind: "category", id: c.id, name: c.name })}><Trash2 size={16} /></button>
@@ -533,11 +532,11 @@ function SettingsTab() {
       </section>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <section className="rounded-xl bg-[var(--color-surface)] p-4">
+        <section className="rounded-md bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-2xl">{t("Этапы работы")}</h3>
           <ul className="mt-3 space-y-1 text-sm">
             {(stages.data || []).map((st: AnyRec) => (
-              <li key={st.id} className="flex items-center justify-between rounded-xl bg-[var(--color-bg)] px-3 py-2">
+              <li key={st.id} className="flex items-center justify-between rounded-md bg-[var(--color-bg)] px-3 py-2">
                 <span>{st.name}</span>
                 <button aria-label={t("Удалить этап {{name}}", { name: st.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
                   onClick={() => setConfirmDelete({ kind: "stage", id: st.id, name: st.name })}><Trash2 size={16} /></button>
@@ -559,11 +558,11 @@ function SettingsTab() {
             {settingsErrors.stage && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.stage}</p>}
           </form>
         </section>
-        <section className="rounded-xl bg-[var(--color-surface)] p-4">
+        <section className="rounded-md bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-2xl">{t("Места хранения")}</h3>
           <ul className="mt-3 space-y-1 text-sm">
             {(storage.data || []).map((l: AnyRec) => (
-              <li key={l.id} className="rounded-xl bg-[var(--color-bg)] px-3 py-2">{l.name}</li>
+              <li key={l.id} className="rounded-md bg-[var(--color-bg)] px-3 py-2">{l.name}</li>
             ))}
           </ul>
           <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
@@ -640,7 +639,7 @@ function BackupTab() {
   };
   return (
     <div className="space-y-4">
-      <section className="rounded-xl bg-[var(--color-surface)] p-4">
+      <section className="rounded-md bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Экспорт таблиц (CSV)")}</h3>
         <p className="mt-2 text-[var(--color-muted)]">
           {t("Материалы с остатками, журнал складских операций и изделия с фактической себестоимостью.")}
@@ -651,7 +650,7 @@ function BackupTab() {
           <GhostButton onClick={() => downloadCsv("/api/v1/export/projects.csv", "projects.csv")}><Download size={16} /> {t("Изделия")}</GhostButton>
         </div>
       </section>
-      <section className="rounded-xl bg-[var(--color-surface)] p-4">
+      <section className="rounded-md bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Полная резервная копия")}</h3>
         <p className="mt-2 text-[var(--color-muted)]">
           {t("Архив содержит данные всех таблиц и фотографии, а также заголовок с контрольной суммой SHA-256. Храните копию отдельно от телефона. Восстановление на отдельной базе описано в README.")}
@@ -704,7 +703,7 @@ export function ProfilePage() {
             className={`relative min-h-12 shrink-0 px-3 text-sm font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
           >
             {t(v)}
-            {tab === k && <span className="absolute inset-x-3 -bottom-px h-[3px] rounded-full bg-[var(--color-ink)]" aria-hidden="true" />}
+            {tab === k && <span className="animate-underline absolute inset-x-3 -bottom-px h-[3px] rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
           </button>
         ))}
       </div>

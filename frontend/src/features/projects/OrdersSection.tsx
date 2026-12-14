@@ -6,8 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   EmptyState, ErrorState, Field, FilterButton, GhostButton, Pill, PrimaryButton,
-  Select, Sheet, inputCls,
-} from "../../components/ui";
+  Select, Sheet, inputCls, SheetActions } from "../../components/ui";
 import { get, patch, post, type AnyRec } from "../../lib/api";
 import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, money } from "../../lib/format";
 import { toast, useMe, usePersistentState } from "../../lib/hooks";
@@ -234,7 +233,7 @@ export function OrdersSection() {
 
       {query.isPending ? (
         <div className="space-y-3" aria-label={t("common.loading")}>
-          {[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-xl bg-[var(--color-line)]" />)}
+          {[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-md bg-[var(--color-line)]" />)}
         </div>
       ) : query.isError ? (
         <ErrorState message={t("orders.loadFailed")} onRetry={() => query.refetch()} />
@@ -249,7 +248,7 @@ export function OrdersSection() {
           {items.map((o: AnyRec) => {
             const orderProjects = orderProjectsOf(o);
             return (
-            <article key={o.id} className="rounded-xl bg-[var(--color-surface)] p-4">
+            <article key={o.id} className="rounded-md bg-[var(--color-surface)] p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate font-display text-xl">{o.client_name}</h3>
@@ -329,7 +328,7 @@ export function OrdersSection() {
                   const pid = String(p.project_id || p.id);
                   return (
                     <div key={pid}
-                      className={`flex min-h-12 items-center gap-2 rounded-lg border px-3 py-2 ${p.is_current ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)] bg-[var(--color-bg)]/60"}`}>
+                      className={`flex min-h-12 items-center gap-2 rounded-sm border px-3 py-2 ${p.is_current ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)] bg-[var(--color-bg)]/60"}`}>
                       <Link to="/projects/$id" params={{ id: pid }}
                         className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
                         <Scissors size={16} className="shrink-0" />
@@ -387,10 +386,10 @@ export function OrdersSection() {
             </Pill>
           </div>
         </div>
-        <div className="sticky bottom-0 -mx-6 mt-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetActions className="flex gap-2">
           <GhostButton className="flex-1" onClick={() => setDraftStatus("")}>{t("Сбросить")}</GhostButton>
           <PrimaryButton className="flex-1" onClick={() => { setStatus(draftStatus); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
-        </div>
+        </SheetActions>
       </Sheet>
       <Sheet open={sheetOpen} onClose={() => setSheetOpen(false)}
         title={editing ? t("orders.editOrder") : t("orders.newOrder")}>
@@ -425,7 +424,7 @@ export function OrdersSection() {
                   const isCurrent = selected && currentProjectId === String(p.id);
                   return (
                     <div key={p.id}
-                      className={`flex min-h-12 items-center gap-2 rounded-lg border px-3 ${selected ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)]"} ${disabledElsewhere ? "opacity-50" : ""}`}>
+                      className={`flex min-h-12 items-center gap-2 rounded-sm border px-3 ${selected ? "border-[var(--color-ink)] bg-[var(--color-bg)]" : "border-[var(--color-line)]"} ${disabledElsewhere ? "opacity-50" : ""}`}>
                       <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2">
                         <input type="checkbox" checked={selected} disabled={disabledElsewhere}
                           onChange={(e) => toggleProject(String(p.id), e.target.checked)}
@@ -480,11 +479,11 @@ export function OrdersSection() {
             </GhostButton>
           )}
 
-          <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <SheetActions>
             <PrimaryButton type="submit" disabled={save.isPending} className="w-full">
               {editing ? t("orders.save") : t("orders.create")}
             </PrimaryButton>
-          </div>
+          </SheetActions>
         </form>
       </Sheet>
     </div>

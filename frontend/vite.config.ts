@@ -13,7 +13,7 @@ export default defineConfig({
       manifest: {
         name: "Моя мастерская — швейный дневник",
         short_name: "Мастерская",
-        description: "Ткани, изделия, время и себестоимость пошива",
+        description: "Каждый отрез на счету: ткани, изделия, время и себестоимость пошива",
         lang: "ru",
         theme_color: "#F6FBF2",
         background_color: "#F6FBF2",

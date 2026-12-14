@@ -41,7 +41,7 @@ export function LoginPage() {
           <h1 className="font-display text-4xl sm:text-5xl">{t("brand.name")}</h1>
           <p className="mt-1 text-[var(--color-muted)]">{t("login.tagline")}</p>
         </div>
-        <form className="space-y-4 rounded-xl bg-[var(--color-surface)] p-6" noValidate
+        <form className="space-y-4 rounded-md bg-[var(--color-surface)] p-6" noValidate
           onSubmit={(e) => {
             e.preventDefault();
             setError("");
@@ -78,7 +78,7 @@ export function LoginPage() {
             </div>
           </div>
           {fieldError && <p className="text-sm text-[var(--color-error)]" role="alert">{fieldError}</p>}
-          {error && <p className="rounded-lg bg-[var(--color-error-container)] px-4 py-3 text-sm text-[var(--color-on-error-container)]" role="alert">{error}</p>}
+          {error && <p className="rounded-sm bg-[var(--color-error-container)] px-4 py-3 text-sm text-[var(--color-on-error-container)]" role="alert">{error}</p>}
           <PrimaryButton type="submit" disabled={submit.isPending} className="w-full">
             {submit.isPending ? t("login.checking") : needsSetup ? t("login.createAndSignIn") : t("login.signIn")}
           </PrimaryButton>
