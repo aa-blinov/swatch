@@ -462,19 +462,21 @@ async function completeProject(db: D1Database, userId: string, project: any, con
 
 /* ---------------- сериализаторы ---------------- */
 async function materialExtra(db: D1Database, m: any) {
-  const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=?", m.id);
-  const unitCost = batches.find((b) => b.unit_cost !== null)?.unit_cost ?? null;
-  const lastUsed = await one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=? AND type='consumption'", m.id);
-  const cuts = await all(db, "SELECT * FROM fabric_cuts WHERE material_id=? AND status='active'", m.id);
-  let dims: any = {};
-  if (m.primary_media_id) {
-    const media = await one(db, "SELECT width, height FROM media_assets WHERE id=?", m.primary_media_id);
-    if (media) dims = { primary_media_width: media.width, primary_media_height: media.height };
-  }
+  // Запросы независимы: идут параллельно, задержка D1 платится один раз, а не восемь
+  const [batches, lastUsed, cuts, media, actual, reserved] = await Promise.all([
+    all(db, "SELECT * FROM material_batches WHERE material_id=?", m.id),
+    one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=? AND type='consumption'", m.id),
+    all(db, "SELECT * FROM fabric_cuts WHERE material_id=? AND status='active'", m.id),
+    m.primary_media_id ? one(db, "SELECT width, height FROM media_assets WHERE id=?", m.primary_media_id) : Promise.resolve(null),
+    actualStock(db, m.user_id, m.id),
+    reservedStock(db, m.user_id, m.id),
+  ]);
+  const unitCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost ?? null;
+  const dims: any = media ? { primary_media_width: media.width, primary_media_height: media.height } : {};
   return {
-    actual_qty: await actualStock(db, m.user_id, m.id),
-    reserved_qty: await reservedStock(db, m.user_id, m.id),
-    free_qty: await freeStock(db, m.user_id, m.id),
+    actual_qty: actual,
+    reserved_qty: reserved,
+    free_qty: actual - reserved,
     unit_cost: unitCost, ...dims,
     primary_media_url: mediaUrl(m.primary_media_id),
     cuts, last_used_at: lastUsed?.d || null, batches_count: batches.length,
@@ -657,8 +659,9 @@ app.get("/api/v1/materials", async (c) => {
   }
   if (c.req.query("min_width_mm")) rows = rows.filter((m) => Number(m.width_mm || 0) >= Number(c.req.query("min_width_mm")));
   const out: any[] = [];
-  for (const m of rows) {
-    const extra = await materialExtra(db, m);
+  const extras = await Promise.all(rows.map((m) => materialExtra(db, m)));
+  for (const [i, m] of rows.entries()) {
+    const extra = extras[i];
     const hay = [m.name, m.composition, m.fabric_type, m.manufacturer, ...(m.colors || []), ...(m.tags || [])].join(" ").toLowerCase();
     if (q && !hay.includes(q)) continue;
     if (c.req.query("tag") && !(m.tags || []).includes(c.req.query("tag"))) continue;
@@ -852,8 +855,7 @@ app.get("/api/v1/projects", async (c) => {
   let rows = await all(db, sql, ...params);
   const q = (c.req.query("q") || "").toLowerCase();
   if (q) rows = rows.filter((p) => p.name.toLowerCase().includes(q));
-  const out = [];
-  for (const p of rows) out.push({ ...p, ...(await projectExtra(db, p)) });
+  const out = await Promise.all(rows.map(async (p) => ({ ...p, ...(await projectExtra(db, p)) })));
   return paged(c, out, out.length);
 });
 app.post("/api/v1/projects", async (c) => {
@@ -1128,11 +1130,17 @@ async function orderExtra(db: D1Database, userId: string, o: any) {
   let plannedTotal = 0;
   let actualTotal = 0;
   let allSnapshot = links.length > 0;
-  for (const link of links) {
+  const loaded = await Promise.all(links.map(async (link: any) => {
     const p = await one(db, "SELECT * FROM projects WHERE id=? AND user_id=?", link.project_id, userId);
+    if (!p) return { link, p: null as any, cost: null as any, snap: null as any };
+    const [cost, snap] = await Promise.all([
+      projectCost(db, userId, p),
+      one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id),
+    ]);
+    return { link, p, cost, snap };
+  }));
+  for (const { link, p, cost, snap } of loaded) {
     if (!p) { allSnapshot = false; continue; }
-    const cost = await projectCost(db, userId, p);
-    const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
     const planned = Number(cost.planned_total || 0);
     const actual = snap ? Number(snap.total_cost || 0) : Number(cost.actual_total || 0);
     plannedTotal += planned;
@@ -1175,8 +1183,7 @@ app.get("/api/v1/orders", async (c) => {
     String(o.client_name || "").toLowerCase().includes(q) ||
     String(o.contact || "").toLowerCase().includes(q) ||
     String(o.description || "").toLowerCase().includes(q));
-  const out = [];
-  for (const o of rows) out.push({ ...o, ...(await orderExtra(db, userId, o)) });
+  const out = await Promise.all(rows.map(async (o) => ({ ...o, ...(await orderExtra(db, userId, o)) })));
   return paged(c, out, out.length);
 });
 app.post("/api/v1/orders", async (c) => {
@@ -1563,15 +1570,20 @@ app.post("/api/v1/media/upload", async (c) => {
     filename = `${stem}.webp`; thumbFilename = `${stem}_thumb.webp`;
     mime = "image/webp"; kind = "image";
     try {
+      // Images binding принимает ReadableStream, а не байты; результат читается через response()
       const images = c.env.IMAGES as any;
-      const full = await images.input(buf).transform({ width: 1600 }).output({ format: "image/webp" });
-      const fullBytes = new Uint8Array(await full.blob().then((b: Blob) => b.arrayBuffer()));
+      const toBytes = async (width: number) => {
+        const out = await images.input(new Response(buf).body!)
+          .transform({ width, fit: "scale-down" }).output({ format: "image/webp", quality: 82 });
+        return new Uint8Array(await out.response().arrayBuffer());
+      };
+      const fullBytes = await toBytes(1600);
       sizeBytes = fullBytes.length;
       await c.env.MEDIA.put(`${userId}/${filename}`, fullBytes, { httpMetadata: { contentType: mime } });
-      const thumb = await images.input(buf).transform({ width: 480 }).output({ format: "image/webp" });
-      const thumbBytes = new Uint8Array(await thumb.blob().then((b: Blob) => b.arrayBuffer()));
+      const thumbBytes = await toBytes(480);
       await c.env.MEDIA.put(`${userId}/${thumbFilename}`, thumbBytes, { httpMetadata: { contentType: mime } });
-    } catch {
+    } catch (e) {
+      console.error("images transform failed", String(e));
       // Fallback без Images: оригинальные байты как есть
       mime = file.type || "application/octet-stream";
       filename = `${stem}_orig`;
@@ -1781,22 +1793,26 @@ app.get("/api/v1/analytics", async (c) => {
   const byCategory: Record<string, number> = {};
   const staleDays = Number(c.req.query("stale_days") || 180);
   const stale: any[] = [];
-  for (const m of materials) {
-    const cat = m.category_id ? await one(db, "SELECT name FROM categories WHERE id=?", m.category_id) : null;
+  const perMaterial = await Promise.all(materials.map(async (m: any) => {
+    const [cat, batches, actual, reserved, lastUseRow] = await Promise.all([
+      m.category_id ? one(db, "SELECT name FROM categories WHERE id=?", m.category_id) : Promise.resolve(null),
+      all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id),
+      actualStock(db, userId, m.id),
+      reservedStock(db, userId, m.id),
+      one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=?", m.id),
+    ]);
+    const batchQty = await Promise.all(batches.map((b: any) => actualStock(db, userId, m.id, b.id)));
+    return { m, cat, batches, batchQty, actual, reserved, lastUseRow };
+  }));
+  for (const { m, cat, batches, batchQty, actual, reserved, lastUseRow } of perMaterial) {
     const catName = cat?.name || "Без категории";
     byCategory[catName] = (byCategory[catName] || 0) + 1;
-    const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id);
-    for (const b of batches) {
-      const qty = await actualStock(db, userId, m.id, b.id);
-      if (b.unit_cost !== null && qty > 0) inventoryValue += qty * Number(b.unit_cost);
-    }
+    batches.forEach((b: any, i: number) => {
+      if (b.unit_cost !== null && batchQty[i] > 0) inventoryValue += batchQty[i] * Number(b.unit_cost);
+    });
     const lastCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost;
-    if (lastCost !== undefined && lastCost !== null) {
-      reservedValue += (await reservedStock(db, userId, m.id)) * Number(lastCost);
-    }
-    const actual = await actualStock(db, userId, m.id);
+    if (lastCost !== undefined && lastCost !== null) reservedValue += reserved * Number(lastCost);
     if (m.base_unit === "m") fabricMetres += actual;
-    const lastUseRow = await one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=?", m.id);
     const ref = lastUseRow?.d || m.created_at;
     if (actual > 0 && ref && (Date.now() - Date.parse(ref)) / 86400000 > staleDays) {
       stale.push({ ...m, primary_media_url: mediaUrl(m.primary_media_id), days_unused: Math.floor((Date.now() - Date.parse(ref)) / 86400000) });
