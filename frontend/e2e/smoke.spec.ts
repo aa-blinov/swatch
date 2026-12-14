@@ -8,6 +8,9 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel("Логин").fill(USERNAME);
   await page.getByLabel("Пароль", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Войти" }).click();
+  // У нового пользователя при первом входе открывается гид: закрываем его
+  const guide = page.getByRole("dialog", { name: "Начнём с основ" });
+  await guide.waitFor({ timeout: 3000 }).then(() => guide.getByRole("button", { name: "Пропустить" }).click(), () => {});
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
 });
 
