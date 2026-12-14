@@ -62,8 +62,8 @@ export function LoginPage() {
             <input className={inputCls} value={username}
               onChange={(e) => { setUsername(e.target.value); setFieldError(""); }} autoComplete="username" />
           </Field>
-          <div>
-            <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{t("login.password")}</span>
+          <div className="relative pt-2">
+            <span className="pointer-events-none absolute left-3 top-0 z-[1] px-1 text-xs font-medium leading-4 text-[var(--color-muted)] [background:linear-gradient(to_bottom,transparent_50%,var(--color-surface-container)_50%)]">{t("login.password")}</span>
             <div className="relative">
               <input className={`${inputCls} pr-14`} type={showPassword ? "text" : "password"} value={password}
                 aria-label={t("login.password")}
