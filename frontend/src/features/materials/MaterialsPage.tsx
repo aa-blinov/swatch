@@ -402,8 +402,8 @@ export function MaterialsPage() {
                     )}
                   </div>
                   <p className="mt-1 text-sm text-[var(--color-muted)]">
-                    {t("Остаток:")} {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}
-                    {m.unit_cost ? `, ${money(m.unit_cost)}/${UNITS[m.base_unit] || m.base_unit}` : ""}
+                    <span className="block">{t("Остаток:")} {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
+                    {m.unit_cost ? <span className="block">{money(m.unit_cost)}/{UNITS[m.base_unit] || m.base_unit}</span> : null}
                   </p>
                 </div>
               </Link>

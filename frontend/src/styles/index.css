@@ -113,6 +113,9 @@ body {
 .sheet-max {
   max-height: 92vh;
   max-height: 92dvh;
+  /* Сфокусированное поле при открытой клавиатуре не прячется под липкой панелью действий */
+  scroll-padding-top: 4.5rem;
+  scroll-padding-bottom: 7rem;
 }
 
 .font-display {
