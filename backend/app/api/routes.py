@@ -42,11 +42,11 @@ from app.api.schemas import (
     SessionManualIn,
     SessionPatch,
     SessionStartIn,
-    TimerEventIn,
     SettingsPatch,
     ShoppingIn,
     StageChangeIn,
     TestEmailIn,
+    TimerEventIn,
 )
 from app.core.config import get_settings
 from app.core.errors import err
