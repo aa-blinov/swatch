@@ -658,6 +658,24 @@ app.get("/api/v1/materials", async (c) => {
     rows = rows.filter((m) => m.category_id && ids.has(m.category_id));
   }
   if (c.req.query("min_width_mm")) rows = rows.filter((m) => Number(m.width_mm || 0) >= Number(c.req.query("min_width_mm")));
+  const sortKey = c.req.query("sort") || "created_desc";
+  const needsExtras = ["has_stock", "min_cut_length_mm", "min_price", "max_price"].some((k) => c.req.query(k))
+    || !["created_desc", "name"].includes(sortKey);
+  if (!needsExtras) {
+    // Быстрый путь: остатки считаем только для нужной страницы, а не для всего каталога
+    const tagQ = c.req.query("tag");
+    const list = rows.filter((m) => {
+      const hay = [m.name, m.composition, m.fabric_type, m.manufacturer, ...(m.colors || []), ...(m.tags || [])].join(" ").toLowerCase();
+      return (!q || hay.includes(q)) && (!tagQ || (m.tags || []).includes(tagQ));
+    });
+    list.sort((a, b) => sortKey === "name"
+      ? a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+      : String(b.created_at).localeCompare(String(a.created_at)));
+    const { page, size } = pageParams(c);
+    const slice = list.slice((page - 1) * size, page * size);
+    const items = await Promise.all(slice.map(async (m) => ({ ...m, ...(await materialExtra(db, m)) })));
+    return c.json({ items, total: list.length, page, page_size: size });
+  }
   const out: any[] = [];
   const extras = await Promise.all(rows.map((m) => materialExtra(db, m)));
   for (const [i, m] of rows.entries()) {
@@ -855,8 +873,10 @@ app.get("/api/v1/projects", async (c) => {
   let rows = await all(db, sql, ...params);
   const q = (c.req.query("q") || "").toLowerCase();
   if (q) rows = rows.filter((p) => p.name.toLowerCase().includes(q));
-  const out = await Promise.all(rows.map(async (p) => ({ ...p, ...(await projectExtra(db, p)) })));
-  return paged(c, out, out.length);
+  const { page, size } = pageParams(c);
+  const slice = rows.slice((page - 1) * size, page * size);
+  const items = await Promise.all(slice.map(async (p) => ({ ...p, ...(await projectExtra(db, p)) })));
+  return c.json({ items, total: rows.length, page, page_size: size });
 });
 app.post("/api/v1/projects", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
@@ -1183,8 +1203,10 @@ app.get("/api/v1/orders", async (c) => {
     String(o.client_name || "").toLowerCase().includes(q) ||
     String(o.contact || "").toLowerCase().includes(q) ||
     String(o.description || "").toLowerCase().includes(q));
-  const out = await Promise.all(rows.map(async (o) => ({ ...o, ...(await orderExtra(db, userId, o)) })));
-  return paged(c, out, out.length);
+  const { page, size } = pageParams(c);
+  const slice = rows.slice((page - 1) * size, page * size);
+  const items = await Promise.all(slice.map(async (o) => ({ ...o, ...(await orderExtra(db, userId, o)) })));
+  return c.json({ items, total: rows.length, page, page_size: size });
 });
 app.post("/api/v1/orders", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
