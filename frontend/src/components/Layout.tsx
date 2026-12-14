@@ -42,6 +42,21 @@ export function Layout() {
   const now = useNowTicking(!!ticking);
   const [addOpen, setAddOpen] = useState(false);
   const menu = usePresence(addOpen, 180);
+  // На внутренних страницах (материал, идея, изделие) общий «+» не нужен: у них своё добавление
+  const isDetail = /^\/(materials|collections|projects)\/[^/]+/.test(pathname);
+  useEffect(() => { if (isDetail) setAddOpen(false); }, [isDetail]);
+  // Экранная клавиатура: пока в фокусе текстовое поле, нижние панели скрываются
+  useEffect(() => {
+    const root = document.documentElement;
+    const isField = (el: EventTarget | null) =>
+      el instanceof HTMLElement && (el.matches("textarea, select") || (el.matches("input") && !/^(checkbox|radio|button|submit|file|range|color)$/.test((el as HTMLInputElement).type)));
+    let timer: number | undefined;
+    const on = (e: FocusEvent) => { if (isField(e.target) && matchMedia("(pointer: coarse)").matches) { window.clearTimeout(timer); root.dataset.kbd = "1"; } };
+    const off = () => { window.clearTimeout(timer); timer = window.setTimeout(() => { if (!isField(document.activeElement)) delete root.dataset.kbd; }, 120); };
+    document.addEventListener("focusin", on);
+    document.addEventListener("focusout", off);
+    return () => { document.removeEventListener("focusin", on); document.removeEventListener("focusout", off); delete root.dataset.kbd; };
+  }, []);
   const [online, setOnline] = useState(navigator.onLine);
   const navigate = useNavigate();
   const [toasts, setToasts] = useState<{ id: number; text: string; kind: ToastKind }[]>([]);
@@ -296,7 +311,7 @@ export function Layout() {
 
       {/* Глобальный таймер над навигацией */}
       {session && (
-        <div className="animate-rise fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label={t("timer.activeLabel")}>
+        <div className="kbd-hide animate-rise fixed inset-x-3 bottom-[calc(9.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl md:bottom-24" role="status" aria-label={t("timer.activeLabel")}>
           <div className="flex items-center gap-3 rounded-full bg-[var(--color-ink)] py-2 pl-3 pr-2 text-[var(--color-bg)]">
             <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => navigate({ to: "/projects/$id", params: { id: session.project_id } })}>
               {session.project_name ? (
@@ -414,7 +429,7 @@ export function Layout() {
       </Sheet>
 
       {/* FAB */}
-      <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
+      {!isDetail && <div className="kbd-hide fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
         {menu.mounted && (
           <div className={`${menu.closing ? "animate-fade-out" : ""} absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2`} role="menu">
             <div className="animate-rise flex items-center gap-2" style={{ "--i": 2 } as React.CSSProperties}>
@@ -447,10 +462,10 @@ export function Layout() {
           className="ml-auto flex h-14 w-14 items-center justify-center rounded-lg bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
           <Plus size={26} className={`transition-transform duration-300 ease-[var(--ease-out)] ${addOpen ? "rotate-45" : ""}`} />
         </button>
-      </div>
+      </div>}
 
       {/* Нижняя навигация (моб.) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-line)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] md:hidden" aria-label={t("nav.mainMobileAria")}>
+      <nav className="kbd-hide fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-line)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] md:hidden" aria-label={t("nav.mainMobileAria")}>
         <div className="grid grid-cols-5">
           <NavItem to="/" indicator icon={<Layers size={22} />} label={t("nav.materials")} active={pathname === "/"} />
           <NavItem to="/collections" indicator icon={<FolderOpen size={22} />} label={t("nav.collections")} active={pathname.startsWith("/collections")} />

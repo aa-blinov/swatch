@@ -147,31 +147,25 @@ input[type="checkbox"], input[type="radio"] {
   background: var(--color-surface-container);
 }
 
-/* Pinterest-кладка: колонки разной высоты без пустот под короткими карточками */
+/* Ровная сетка: у всех карточек в ряду одинаковые верх, низ и пропорция превью */
 .card-grid {
-  column-count: 2;
-  column-gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
 }
-.card-grid > * {
-  break-inside: avoid;
-  margin: 0 0 12px;
-}
-/* Разная высота превью: 3/4, 1/1, 4/5, 2/3 — ритм образцов ткани */
-.card-grid > :nth-child(4n+2) > a > :first-child,
-.card-grid > :nth-child(4n+2) > :not(a):first-child { aspect-ratio: 1 / 1; }
-.card-grid > :nth-child(4n+3) > a > :first-child,
-.card-grid > :nth-child(4n+3) > :not(a):first-child { aspect-ratio: 4 / 5; }
-.card-grid > :nth-child(4n+4) > a > :first-child,
-.card-grid > :nth-child(4n+4) > :not(a):first-child { aspect-ratio: 2 / 3; }
+.card-grid > * { margin: 0; min-width: 0; }
+.card-grid > a, .card-grid > div { display: flex; flex-direction: column; }
+.card-grid > * > :first-child:not(a),
+.card-grid > * > a > :first-child { aspect-ratio: 4 / 5; width: 100%; }
 @media (min-width: 768px) {
-  .card-grid { column-count: 3; column-gap: 16px; }
-  .card-grid > * { margin-bottom: 16px; }
+  .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 }
 @media (min-width: 1024px) {
-  .card-grid { column-count: 4; }
+  .card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (min-width: 1440px) {
-  .card-grid { column-count: 5; }
+  .card-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 /* Панель действий шита: sticky к краю прокрутки, компенсирует нижний padding шита,
@@ -295,3 +289,6 @@ a.md3-card, [role="tab"] {
 input, select, textarea {
   font-size: 16px; /* без автозума iOS */
 }
+
+/* Экранная клавиатура открыта: нижние панели прячем, иначе они прыгают и перекрывают поля */
+html[data-kbd] .kbd-hide { display: none !important; }
