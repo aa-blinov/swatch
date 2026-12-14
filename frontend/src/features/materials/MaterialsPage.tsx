@@ -217,516 +217,16 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
                 <input className={inputCls} value={row.name} placeholder={t("Например, лён шалфейный")}
                   aria-label={t("Название")} onChange={(e) => updateBulkRow(idx, { name: e.target.value })} />
                 <div className="grid grid-cols-3 gap-2">
-                  <input className={inputCls} inputMode="decimal" placeholder={t("Кол-во")} value={row.qty}
-                    aria-label={t("Количество")} onChange={(e) => updateBulkRow(idx, { qty: e.target.value })} />
-                  {type === "fabric" && (
-                    <input className={inputCls} inputMode="numeric" placeholder={t("Ширина, см")} value={row.widthCm}
-                      aria-label={t("Ширина ткани, см")} onChange={(e) => updateBulkRow(idx, { widthCm: e.target.value })} />
-                  )}
-                  <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед. ₸")} value={row.price}
-                    aria-label={t("Цена за единицу")} onChange={(e) => updateBulkRow(idx, { price: e.target.value })} />
-                </div>
-              </div>
-            ))}
-            <button type="button"
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] text-sm font-medium"
-              onClick={() => setBulkRows((rows) => [...rows, emptyBulkRow()])}>
-              <Plus size={18} /> {t("Ещё ткань")}
-            </button>
-          </div>
-        )}
-        {!bulkMode && (<>
-        <div className="grid grid-cols-[1fr_110px] gap-3">
-          <Field label={t("Количество")}>
-            <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="2,5" />
+                  <Field label={t("Кол-во")}>
+            <input className={inputCls} inputMode="decimal" value={batchQty}
+              onChange={(e) => { setBatchQty(e.target.value); setBatchError(""); }} aria-label={t("Количество партии")} />
           </Field>
-          <Field label={t("Единица")}>
-            <Select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label={t("Единица измерения")}>
-              {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </Select>
+          <Field label={t("Цена за ед.")}>
+            <input className={inputCls} inputMode="decimal" value={batchCost} onChange={(e) => setBatchCost(e.target.value)} aria-label={t("Цена за единицу")} />
           </Field>
-        </div>
-        {type === "fabric" && (
-          <Field label={t("Ширина ткани, см")}>
-            <input className={inputCls} inputMode="numeric" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} />
+          <Field label={t("Отрез, м")}>
+            <input className={inputCls} inputMode="decimal" value={cutLengthM} onChange={(e) => setCutLengthM(e.target.value)} aria-label={t("Длина отреза в метрах")} />
           </Field>
-        )}
-        <div>
-          <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{t("Стоимость")}</span>
-          <div className="mb-2 flex gap-2">
-            <Pill active={priceMode === "unit"} onClick={() => setPriceMode("unit")}>{t("За единицу")}</Pill>
-            <Pill active={priceMode === "total"} onClick={() => setPriceMode("total")}>{t("Общая")}</Pill>
-          </div>
-          <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
-            placeholder={t("Необязательно, можно указать позже")} />
-        </div>
-        </>)}
-        <details className="rounded-md border border-[var(--color-outline-variant)] px-4 py-1">
-          <summary className="flex min-h-12 cursor-pointer items-center font-medium">{t("Ещё: категория и тип")}</summary>
-<div className="space-y-4 pb-3">
-            <CategoryFields value={categoryId} onChange={setCategoryId} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
-            <Field label={t("Тип")}>
-              <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип материала")}>
-                {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </Select>
-            </Field>
-          </div>
-        </details>
-        <SheetActions>
-          <PrimaryButton type="submit" disabled={submit.isPending || (bulkMode ? !bulkRows.some((r) => r.name.trim()) : !name.trim())} className="w-full">
-            {submit.isPending ? t("Сохранение…") : bulkMode ? t("Добавить все в каталог") : t("Добавить в каталог")}
-          </PrimaryButton>
-        </SheetActions>
-      </form>
-    </Sheet>
-  );
-}
-
-export function MaterialsPage() {
-  const { t } = useTranslation();
-  const search = useSearch({ strict: false }) as { add?: string };
-  const navigate = useNavigate();
-  const [q, setQ] = usePersistentState("swatch.materials.q", "");
-  const [categoryId, setCategoryId] = usePersistentState("swatch.materials.category", "");
-  const [sort, setSort] = usePersistentState("swatch.materials.sort", "created_desc");
-  const [onlyStock, setOnlyStock] = usePersistentState("swatch.materials.stock", false);
-  const [priceFrom, setPriceFrom] = usePersistentState("swatch.materials.priceFrom", "");
-  const [priceTo, setPriceTo] = usePersistentState("swatch.materials.priceTo", "");
-  const [archived, setArchived] = usePersistentState("swatch.materials.archived", false);
-  const [view, setView] = usePersistentState<"grid" | "list">("swatch.materials.view", "grid");
-  const [addOpen, setAddOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [draftCategory, setDraftCategory] = useState("");
-  const [draftSort, setDraftSort] = useState("created_desc");
-  const [draftOnlyStock, setDraftOnlyStock] = useState(false);
-  const [draftPriceFrom, setDraftPriceFrom] = useState("");
-  const [draftPriceTo, setDraftPriceTo] = useState("");
-  const [draftArchived, setDraftArchived] = useState(archived);
-  const categories = useCategories();
-
-  const activeFilterCount =
-    (categoryId ? 1 : 0) + (onlyStock ? 1 : 0) + (priceFrom ? 1 : 0) + (priceTo ? 1 : 0) +
-    (sort !== "created_desc" ? 1 : 0) + (archived ? 1 : 0);
-  const openFilters = () => {
-    setDraftCategory(categoryId);
-    setDraftSort(sort);
-    setDraftOnlyStock(onlyStock);
-    setDraftPriceFrom(priceFrom);
-    setDraftPriceTo(priceTo);
-    setDraftArchived(archived);
-    setFilterOpen(true);
-  };
-  const applyFilters = () => {
-    setCategoryId(draftCategory);
-    setSort(draftSort);
-    setOnlyStock(draftOnlyStock);
-    setPriceFrom(draftPriceFrom);
-    setPriceTo(draftPriceTo);
-    setArchived(draftArchived);
-    setFilterOpen(false);
-  };
-  const resetFilters = () => {
-    setDraftCategory(""); setDraftSort("created_desc"); setDraftOnlyStock(false);
-    setDraftPriceFrom(""); setDraftPriceTo(""); setDraftArchived(false);
-  };
-
-  useEffect(() => {
-    if (search.add === "material") { setAddOpen(true); navigate({ to: "/", search: {} }); }
-  }, [search.add, navigate]);
-
-  const params = new URLSearchParams({ page_size: "100", sort });
-  if (archived) params.set("archived", "true");
-  if (q) params.set("q", q);
-  if (categoryId) params.set("category_id", categoryId);
-  if (onlyStock) params.set("has_stock", "true");
-  if (priceFrom) params.set("min_price", priceFrom);
-  if (priceTo) params.set("max_price", priceTo);
-
-  const query = useQuery({
-    queryKey: ["materials", params.toString()],
-    queryFn: () => get<AnyRec>(`/api/v1/materials?${params}`),
-  });
-  const items = query.data?.items || [];
-  const topCats = useMemo(() => (categories.data || []).filter((c: AnyRec) => !c.parent_id), [categories.data]);
-
-  return (
-    <div>
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Материалы")}</h1>
-          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Ваша коллекция тканей и фурнитуры")}</p>
-        </div>
-        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Добавить")}</GhostButton>
-      </div>
-
-      <div className="mb-4 flex items-center gap-2">
-        <label className="relative min-w-0 flex-1">
-          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
-          <input className={`${inputCls} rounded-full! pl-11 pr-12`} placeholder={t("Поиск…")} value={q}
-            onChange={(e) => setQ(e.target.value)} aria-label={t("Поиск материалов")} />
-          {q && (
-            <IconButton label={t("Очистить поиск")} onClick={() => setQ("")} className="absolute right-1 top-1/2 -translate-y-1/2"><X size={18} /></IconButton>
-          )}
-        </label>
-        <span className="hidden shrink-0 md:block">
-          <Select className={`${inputCls} w-auto rounded-full!`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label={t("Сортировка")}>
-            <option value="created_desc">{t("Сначала новые")}</option>
-            <option value="name">{t("По названию")}</option>
-            <option value="price">{t("По стоимости")}</option>
-            <option value="qty">{t("По количеству")}</option>
-            <option value="last_used">{t("По последнему использованию")}</option>
-          </Select>
-        </span>
-        <div className="hidden shrink-0 items-center gap-2 md:flex" role="group" aria-label={t("Цена, ₸:")}>
-          <span className="text-sm font-medium text-[var(--color-muted)]">{t("Цена, ₸:")}</span>
-          <input className="min-h-12 w-24 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-            inputMode="decimal" placeholder={t("от")} value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
-          <input className="min-h-12 w-24 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-            inputMode="decimal" placeholder={t("до")} value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
-          {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>{t("Сбросить цену")}</GhostButton>}
-        </div>
-        <FilterButton onClick={openFilters} count={activeFilterCount} className="w-12 px-0 md:hidden" />
-        <IconButton label={t("Переключить вид")} variant="outlined" onClick={() => setView(view === "grid" ? "list" : "grid")}>
-          {view === "grid" ? <List size={20} /> : <LayoutGrid size={20} />}
-        </IconButton>
-      </div>
-
-      <div className="no-scrollbar mb-4 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">
-        <Pill active={!categoryId} onClick={() => setCategoryId("")}>{t("Все")}</Pill>
-        {topCats.map((c: AnyRec) => (
-          <Pill key={c.id} active={categoryId === c.id} onClick={() => setCategoryId(c.id)}>{c.name}</Pill>
-        ))}
-        <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
-      </div>
-
-      {query.isPending ? <SkeletonGrid /> :
-        query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : t("Ошибка загрузки")} onRetry={() => query.refetch()} /> :
-        items.length === 0 ? (
-          <EmptyState title={t("Здесь будет ваша коллекция тканей")}
-            text={t("Добавьте первый материал: сфотографируйте ткань, и она появится здесь.")}
-            action={<PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить материал")}</PrimaryButton>} />
-        ) : view === "grid" ? (
-          <div className="card-grid">
-            {items.map((m: AnyRec) => (
-              <Link key={m.id} to="/materials/$id" params={{ id: m.id }}
-                className="group md3-card block">
-                <ImgWithFallback src={m.primary_media_url} alt={m.name}
-                  width={m.primary_media_width} height={m.primary_media_height}
-                  className="transition-transform duration-300 group-hover:scale-[1.03]" />
-                <div className="p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="min-w-0 break-words font-semibold leading-snug">{m.name}</h3>
-                    {m.archived && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-2 py-0.5 text-xs font-semibold">{t("В архиве")}</span>
-                    )}
-                    {!m.archived && m.reserved_qty > 0 && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-2 py-0.5 text-xs font-semibold">{t("отложено")}</span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-sm text-[var(--color-muted)]">
-                    <span className="block">{t("Остаток:")} {num(m.actual_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
-                    {m.unit_cost ? <span className="block">{money(m.unit_cost)}/{UNITS[m.base_unit] || m.base_unit}</span> : null}
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        ) : (
-          <ul className="md3-card divide-y divide-[var(--color-outline-variant)]">
-            {items.map((m: AnyRec) => (
-              <li key={m.id}>
-                <Link to="/materials/$id" params={{ id: m.id }} className="flex items-center gap-3 p-3">
-                  <span className="h-14 w-14 shrink-0 overflow-hidden rounded-sm">
-                    <ImgWithFallback src={m.primary_media_url} alt={m.name} className="h-full" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{m.name}</span>
-                    <span className="block text-sm text-[var(--color-muted)]">
-                      {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit} {t("свободно")}, {num(m.actual_qty)} {t("фактически")}
-                    </span>
-                  </span>
-                  <span className="text-sm font-medium">{m.unit_cost ? money(m.unit_cost) : ""}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
-        <div className="space-y-4">
-          <CategoryFields value={draftCategory} onChange={setDraftCategory} categories={categories.data || []} emptyLabel={t("Все")} />
-          <Field label={t("Сортировка")}>
-            <Select className={inputCls} value={draftSort} onChange={(e) => setDraftSort(e.target.value)} aria-label={t("Сортировка")}>
-              <option value="created_desc">{t("Сначала новые")}</option>
-              <option value="name">{t("По названию")}</option>
-              <option value="price">{t("По стоимости")}</option>
-              <option value="qty">{t("По количеству")}</option>
-              <option value="last_used">{t("По последнему использованию")}</option>
-            </Select>
-          </Field>
-          <div>
-            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">{t("Цена за единицу, ₸")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <input className={inputCls} inputMode="decimal" placeholder={t("от")} value={draftPriceFrom}
-                onChange={(e) => setDraftPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
-              <input className={inputCls} inputMode="decimal" placeholder={t("до")} value={draftPriceTo}
-                onChange={(e) => setDraftPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
-            <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
-          </div>
-          <SheetActions className="flex gap-2">
-            <GhostButton className="flex-1" onClick={resetFilters}>{t("Сбросить")}</GhostButton>
-            <PrimaryButton className="flex-1" onClick={applyFilters}>{t("Показать")}</PrimaryButton>
-          </SheetActions>
-        </div>
-      </Sheet>
-      <QuickMaterialSheet open={addOpen} onClose={() => setAddOpen(false)} />
-    </div>
-  );
-}
-
-export function MaterialDetailPage({ id }: { id: string }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const categories = useCategories();
-  const query = useQuery({ queryKey: ["material", id], queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`) });
-  const m = query.data;
-  const [edit, setEdit] = useState<AnyRec | null>(null);
-  const [savedEdit, setSavedEdit] = useState<AnyRec | null>(null);
-  const [batchQty, setBatchQty] = useState("");
-  const [batchCost, setBatchCost] = useState("");
-  const [cutLengthM, setCutLengthM] = useState("");
-  const [splitFor, setSplitFor] = useState<string | null>(null);
-  const [splitMm, setSplitMm] = useState("");
-  const [lightbox, setLightbox] = useState<number | null>(null);
-  const [confirmArchive, setConfirmArchive] = useState(false);
-  const [nameError, setNameError] = useState("");
-  const [batchError, setBatchError] = useState("");
-  const [splitError, setSplitError] = useState("");
-  const [splitSaving, setSplitSaving] = useState(false);
-
-  useEffect(() => {
-    if (m && !edit) { const copy = { ...m }; setEdit(copy); setSavedEdit(copy); }
-  }, [m]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const dirtyRef = useRef(false);
-  dirtyRef.current = !!edit && !!savedEdit && JSON.stringify(edit) !== JSON.stringify(savedEdit);
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirtyRef.current,
-    enableBeforeUnload: () => dirtyRef.current,
-    withResolver: true,
-  });
-
-  const save = useMutation({
-    mutationFn: () => patch(`/api/v1/materials/${id}`, {
-      name: edit.name, category_id: edit.category_id || null, material_type: edit.material_type,
-      base_unit: edit.base_unit, description: edit.description || "",
-      colors: edit.colors || [], tags: edit.tags || [],
-      manufacturer: edit.manufacturer || "", sku: edit.sku || "",
-      supplier: edit.supplier || "", product_url: edit.product_url || "",
-      notes: edit.notes || "", fabric_type: edit.fabric_type || "",
-      composition: edit.composition || "", width_mm: cmToMm(edit.width_cm, edit.width_mm),
-      density_gm2: edit.density_gm2 ? Number(edit.density_gm2) : null,
-      stretch: edit.stretch || "", stretch_direction: edit.stretch_direction || "",
-      shrinkage_percent: edit.shrinkage_percent || null,
-      repeat_mm: cmToMm(edit.repeat_cm, edit.repeat_mm),
-      transparency: edit.transparency || "", season: edit.season || "",
-      care: edit.care || "", decatized: !!edit.decatized,
-      cutting_notes: edit.cutting_notes || "",
-      primary_media_id: edit.primary_media_id || null,
-      storage_location_id: edit.storage_location_id || null,
-    }),
-    onSuccess: () => { setSavedEdit({ ...edit }); qc.invalidateQueries({ queryKey: ["material", id] }); qc.invalidateQueries({ queryKey: ["materials"] }); toast(t("Материал сохранён")); },
-    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка сохранения"), "error"),
-  });
-
-  const addBatch = useMutation({
-    mutationFn: () => post(`/api/v1/materials/${id}/batches`, {
-      qty: batchQty, unit: m.base_unit, unit_cost: batchCost || null,
-      cuts: cutLengthM ? [{ length_mm: Math.round(Number(cutLengthM) * 1000), width_mm: m.width_mm || 1500 }] : [],
-    }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["material", id] }); setBatchQty(""); setBatchCost(""); setCutLengthM(""); toast(t("Партия добавлена")); },
-    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
-  });
-
-  if (query.isPending) return <SkeletonGrid count={2} />;
-  if (query.isError || !m) return <ErrorState message={t("Материал не найден")} onRetry={() => query.refetch()} />;
-
-  return (
-    <div className="mx-auto max-w-3xl">
-      <Link to="/" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-[var(--color-muted)]">
-        <ChevronLeft size={18} aria-hidden="true" /> {t("Каталог материалов")}
-      </Link>
-      <div className="md3-card mt-3">
-        <ImgWithFallback src={m.primary_media_url} alt={m.name} width={m.primary_media_width} height={m.primary_media_height} className="max-h-[26rem]" />
-      </div>
-
-      {m.media?.length > 0 && (
-        <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
-          {m.media.map((x: AnyRec, idx: number) => (
-            <div key={x.id} className="shrink-0">
-              <button className="block overflow-hidden rounded-sm" onClick={() => setLightbox(idx)}
-                aria-label={t("Открыть фотографию")}>
-                <img src={x.url} alt="" className={`h-24 w-24 object-cover ${edit?.primary_media_id === x.id ? "ring-2 ring-[var(--color-sage)]" : ""}`} />
-              </button>
-              {m.media.length > 1 && (
-                <div className="mt-1 flex justify-between">
-                  <button aria-label={t("Сместить фото влево")} disabled={idx === 0}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
-                    onClick={async () => {
-                      const ids = m.media.map((y: AnyRec) => y.id);
-                      [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
-                      await post("/api/v1/media/reorder", { ids });
-                      qc.invalidateQueries({ queryKey: ["material", id] });
-                    }}><ChevronLeft size={16} /></button>
-                  <button aria-label={t("Сместить фото вправо")} disabled={idx === m.media.length - 1}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
-                    onClick={async () => {
-                      const ids = m.media.map((y: AnyRec) => y.id);
-                      [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
-                      await post("/api/v1/media/reorder", { ids });
-                      qc.invalidateQueries({ queryKey: ["material", id] });
-                    }}><ChevronRight size={16} /></button>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {lightbox !== null && (m.media || []).length > 0 && (
-        <Lightbox
-          images={(m.media || []).map((x: AnyRec) => ({ src: `/api/v1/media/${x.id}/content`, alt: m.name }))}
-          index={lightbox}
-          onClose={() => setLightbox(null)}
-          onIndex={setLightbox}
-        >
-          {(m.media[lightbox] && edit?.primary_media_id !== m.media[lightbox].id) && (
-            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast(t("Главное фото выбрано: сохраните карточку")); }}>
-              {t("Сделать главным фото")}
-            </PrimaryButton>
-          )}
-        </Lightbox>
-      )}
-
-      <label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] font-medium">
-        <Camera size={18} /> {t("Добавить фотографии")}
-        <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
-          for (const f of Array.from(e.target.files || [])) { await uploadMedia(f, "material", id); }
-          qc.invalidateQueries({ queryKey: ["material", id] });
-          toast(t("Фотографии добавлены"));
-        }} />
-      </label>
-
-      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-        {[
-          [t("Фактически"), `${num(m.actual_qty)} ${UNITS[m.base_unit] || ""}`],
-          [t("Отложено под изделия"), `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
-          [t("Свободно"), `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
-        ].map(([label, v]) => (
-          <div key={label} className="rounded-md bg-[var(--color-surface)] p-3">
-            <div className="text-lg font-bold">{v}</div>
-            <div className="text-xs text-[var(--color-muted)]">{label}</div>
-          </div>
-        ))}
-      </div>
-
-      {dirtyRef.current && (
-        <p className="mt-4 rounded-sm bg-[var(--color-error-container)] px-4 py-3 text-sm font-medium text-[var(--color-on-error-container)]" role="status">
-          {t("Несохранённые изменения")}
-        </p>
-      )}
-      {edit && (
-        <form className="mt-6 space-y-4 rounded-md bg-[var(--color-surface)] p-4" noValidate onSubmit={(e) => {
-          e.preventDefault();
-          if (!edit.name?.trim()) { setNameError(t("Укажите название")); return; }
-          setNameError(""); save.mutate();
-        }}>
-          <h2 className="font-display text-2xl">{t("Карточка материала")}</h2>
-          <Field label={t("Название")} error={nameError}>
-            <input className={inputCls} value={edit.name || ""}
-              onChange={(e) => { setEdit({ ...edit, name: e.target.value }); setNameError(""); }} />
-          </Field>
-          <CategoryFields value={edit.category_id || ""} onChange={(id) => setEdit({ ...edit, category_id: id || null })} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
-          <Field label={t("Цвета (через запятую)")}>
-            <input className={inputCls} value={(edit.colors || []).join(", ")}
-              onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Производитель")}><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
-            <Field label={t("Артикул")}><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
-          </div>
-          <Field label={t("Теги (через запятую)")}>
-            <input className={inputCls} value={(edit.tags || []).join(", ")}
-              onChange={(e) => setEdit({ ...edit, tags: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
-          </Field>
-          <Field label={t("Описание")}>
-            <textarea className={inputCls} rows={3} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
-          </Field>
-          <div>
-            <h3 className="py-2 font-display text-xl">{t("Характеристики ткани")}</h3>
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <Field label={t("Тип ткани")}><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
-              <Field label={t("Состав")}><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
-              <Field label={t("Ширина, см")}><input className={inputCls} inputMode="decimal" value={edit.width_cm ?? mmToCm(edit.width_mm)} onChange={(e) => setEdit({ ...edit, width_cm: e.target.value })} /></Field>
-              <Field label={t("Плотность, г/м²")}><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
-              <Field label={t("Растяжимость")}>
-                <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label={t("Растяжимость")}>
-                  <option value="">{t("Не указано")}</option><option value="none">{t("Нет")}</option><option value="low">{t("Слабая")}</option>
-                  <option value="medium">{t("Средняя")}</option><option value="high">{t("Сильная")}</option>
-                </Select>
-              </Field>
-              <Field label={t("Сезонность")}><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
-              <Field label={t("Усадка, %")}><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
-              <Field label={t("Раппорт, см")}><input className={inputCls} inputMode="decimal" value={edit.repeat_cm ?? mmToCm(edit.repeat_mm)} onChange={(e) => setEdit({ ...edit, repeat_cm: e.target.value })} /></Field>
-            </div>
-            <label className="mt-3 flex min-h-11 items-center gap-2">
-              <input type="checkbox" checked={!!edit.decatized} onChange={(e) => setEdit({ ...edit, decatized: e.target.checked })} className="h-5 w-5" />
-              {t("Проведена предварительная декатировка")}
-            </label>
-            <Field label={t("Уход")}><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
-            <Field label={t("Особенности раскроя")}><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
-          </div>
-          <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
-          {edit.archived ? (
-            <GhostButton className="w-full"
-              onClick={async () => {
-                await patch(`/api/v1/materials/${id}`, { ...edit, name: edit.name, archived: false });
-                toast(t("Материал восстановлен из архива"));
-                qc.invalidateQueries({ queryKey: ["materials"] });
-                qc.invalidateQueries({ queryKey: ["material", id] });
-              }}>
-              <RotateCcw size={16} /> {t("Восстановить из архива")}
-            </GhostButton>
-          ) : (
-            <GhostButton className="w-full text-[var(--color-error)]" onClick={() => setConfirmArchive(true)}>
-              <Trash2 size={16} /> {t("Архивировать материал")}
-            </GhostButton>
-          )}
-        </form>
-      )}
-
-      <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
-        <h2 className="font-display text-2xl">{t("Партии и отрезы")}</h2>
-        <ul className="mt-3 space-y-2">
-          {(m.batches || []).map((b: AnyRec) => (
-            <li key={b.id} className="flex flex-wrap justify-between gap-2 rounded-sm bg-[var(--color-bg)] px-4 py-3 text-sm">
-              <span>{t("Куплено")} {num(b.qty_received)} {UNITS[b.unit] || b.unit}</span>
-              <span className="text-[var(--color-muted)]">{b.unit_cost ? `${money(b.unit_cost)}/${UNITS[b.unit] || b.unit}` : t("цена не указана")}</span>
-            </li>
-          ))}
-        </ul>
-        <form className="mt-4 grid grid-cols-3 gap-2" noValidate onSubmit={(e) => {
-          e.preventDefault();
-          if (!(Number(batchQty.replace(",", ".")) > 0)) { setBatchError(t("Укажите количество")); return; }
-          setBatchError(""); addBatch.mutate();
-        }}>
-          <input className={inputCls} inputMode="decimal" placeholder={t("Кол-во")} value={batchQty}
-            onChange={(e) => { setBatchQty(e.target.value); setBatchError(""); }} aria-label={t("Количество партии")} />
-          <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед.")} value={batchCost} onChange={(e) => setBatchCost(e.target.value)} aria-label={t("Цена за единицу")} />
-          <input className={inputCls} inputMode="decimal" placeholder={t("Отрез, м")} value={cutLengthM} onChange={(e) => setCutLengthM(e.target.value)} aria-label={t("Длина отреза в метрах")} />
           {batchError && <p className="col-span-3 text-xs text-[var(--color-error)]" role="alert">{batchError}</p>}
           <PrimaryButton type="submit" disabled={addBatch.isPending} className="col-span-3">{t("Добавить покупку")}</PrimaryButton>
         </form>
@@ -764,6 +264,87 @@ export function MaterialDetailPage({ id }: { id: string }) {
           ))}
         </ul>
       </section>
+
+      {dirtyRef.current && (
+        <p className="mt-4 rounded-sm bg-[var(--color-error-container)] px-4 py-3 text-sm font-medium text-[var(--color-on-error-container)]" role="status">
+          {t("Несохранённые изменения")}
+        </p>
+      )}
+      {edit && (
+        <form className="mt-6 space-y-4 rounded-md bg-[var(--color-surface)] p-4" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          if (!edit.name?.trim()) { setNameError(t("Укажите название")); return; }
+          setNameError(""); save.mutate();
+        }}>
+          <h2 className="font-display text-2xl">{t("Карточка материала")}</h2>
+          <Field label={t("Название")} error={nameError}>
+            <input className={inputCls} value={edit.name || ""}
+              onChange={(e) => { setEdit({ ...edit, name: e.target.value }); setNameError(""); }} />
+          </Field>
+          <CategoryFields value={edit.category_id || ""} onChange={(id) => setEdit({ ...edit, category_id: id || null })} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
+          <Field label={t("Цвета (через запятую)")}>
+            <input className={inputCls} value={(edit.colors || []).join(", ")}
+              onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
+          </Field>
+          <details className="rounded-md border border-[var(--color-outline-variant)] px-4 py-1">
+            <summary className="flex min-h-12 cursor-pointer items-center font-medium">{t("Подробнее: производитель, теги, характеристики ткани")}</summary>
+            <div className="space-y-4 pb-3 pt-2">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t("Производитель")}><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
+            <Field label={t("Артикул")}><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
+          </div>
+          <Field label={t("Теги (через запятую)")}>
+            <input className={inputCls} value={(edit.tags || []).join(", ")}
+              onChange={(e) => setEdit({ ...edit, tags: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
+          </Field>
+          <Field label={t("Описание")}>
+            <textarea className={inputCls} rows={3} value={edit.description || ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
+          </Field>
+          <div>
+            <h3 className="py-2 font-display text-xl">{t("Характеристики ткани")}</h3>
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <Field label={t("Тип ткани")}><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
+              <Field label={t("Состав")}><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
+              <Field label={t("Ширина, см")}><input className={inputCls} inputMode="decimal" value={edit.width_cm ?? mmToCm(edit.width_mm)} onChange={(e) => setEdit({ ...edit, width_cm: e.target.value })} /></Field>
+              <Field label={t("Плотность, г/м²")}><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
+              <Field label={t("Растяжимость")}>
+                <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label={t("Растяжимость")}>
+                  <option value="">{t("Не указано")}</option><option value="none">{t("Нет")}</option><option value="low">{t("Слабая")}</option>
+                  <option value="medium">{t("Средняя")}</option><option value="high">{t("Сильная")}</option>
+                </Select>
+              </Field>
+              <Field label={t("Сезонность")}><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
+              <Field label={t("Усадка, %")}><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
+              <Field label={t("Раппорт, см")}><input className={inputCls} inputMode="decimal" value={edit.repeat_cm ?? mmToCm(edit.repeat_mm)} onChange={(e) => setEdit({ ...edit, repeat_cm: e.target.value })} /></Field>
+            </div>
+            <label className="mt-3 flex min-h-11 items-center gap-2">
+              <input type="checkbox" checked={!!edit.decatized} onChange={(e) => setEdit({ ...edit, decatized: e.target.checked })} className="h-5 w-5" />
+              {t("Проведена предварительная декатировка")}
+            </label>
+            <Field label={t("Уход")}><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
+            <Field label={t("Особенности раскроя")}><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
+          </div>
+            </div>
+          </details>
+          <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
+          {edit.archived ? (
+            <GhostButton className="w-full"
+              onClick={async () => {
+                await patch(`/api/v1/materials/${id}`, { ...edit, name: edit.name, archived: false });
+                toast(t("Материал восстановлен из архива"));
+                qc.invalidateQueries({ queryKey: ["materials"] });
+                qc.invalidateQueries({ queryKey: ["material", id] });
+              }}>
+              <RotateCcw size={16} /> {t("Восстановить из архива")}
+            </GhostButton>
+          ) : (
+            <GhostButton className="w-full text-[var(--color-error)]" onClick={() => setConfirmArchive(true)}>
+              <Trash2 size={16} /> {t("Архивировать материал")}
+            </GhostButton>
+          )}
+        </form>
+      )}
+
 
       <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
         <h2 className="font-display text-2xl">{t("История использования")}</h2>
