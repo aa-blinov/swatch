@@ -482,6 +482,44 @@ async function materialExtra(db: D1Database, m: any) {
     cuts, last_used_at: lastUsed?.d || null, batches_count: batches.length,
   };
 }
+// То же, что materialExtra, но для списка: 6 запросов на весь каталог вместо 6 на каждый материал
+async function materialExtrasBulk(db: D1Database, userId: string, rows: any[]): Promise<Map<string, any>> {
+  const [batches, lastUsed, cuts, media, moves, reserved] = await Promise.all([
+    all(db, "SELECT * FROM material_batches WHERE user_id=?", userId),
+    all(db, "SELECT material_id, MAX(created_at) AS d FROM stock_movements WHERE user_id=? AND type='consumption' GROUP BY material_id", userId),
+    all(db, "SELECT * FROM fabric_cuts WHERE user_id=? AND status='active'", userId),
+    all(db, "SELECT a.id, a.width, a.height FROM media_assets a JOIN materials m ON m.primary_media_id=a.id WHERE m.user_id=?", userId),
+    all(db, "SELECT material_id, type, SUM(qty) AS q FROM stock_movements WHERE user_id=? AND type NOT IN ('reserve','release_reserve') GROUP BY material_id, type", userId),
+    all(db, "SELECT material_id, SUM(qty) AS q FROM stock_reservations WHERE user_id=? AND status='active' GROUP BY material_id", userId),
+  ]);
+  const group = (list: any[]) => {
+    const g = new Map<string, any[]>();
+    for (const r of list) { const k = r.material_id; (g.get(k) || g.set(k, []).get(k)!).push(r); }
+    return g;
+  };
+  const bBy = group(batches), cBy = group(cuts), mvBy = group(moves);
+  const lastBy = new Map(lastUsed.map((r: any) => [r.material_id, r.d]));
+  const resBy = new Map(reserved.map((r: any) => [r.material_id, Number(r.q || 0)]));
+  const mediaBy = new Map(media.map((r: any) => [r.id, r]));
+  const out = new Map<string, any>();
+  for (const m of rows) {
+    const mb = bBy.get(m.id) || [];
+    let actual = 0;
+    for (const r of mvBy.get(m.id) || []) {
+      if (["receipt", "return", "adjustment"].includes(r.type)) actual += Number(r.q); else actual -= Number(r.q);
+    }
+    const res = resBy.get(m.id) || 0;
+    const md = m.primary_media_id ? mediaBy.get(m.primary_media_id) : null;
+    out.set(m.id, {
+      actual_qty: actual, reserved_qty: res, free_qty: actual - res,
+      unit_cost: mb.find((b: any) => b.unit_cost !== null)?.unit_cost ?? null,
+      ...(md ? { primary_media_width: md.width, primary_media_height: md.height } : {}),
+      primary_media_url: mediaUrl(m.primary_media_id),
+      cuts: cBy.get(m.id) || [], last_used_at: lastBy.get(m.id) || null, batches_count: mb.length,
+    });
+  }
+  return out;
+}
 async function projectExtra(db: D1Database, p: any) {
   const sessions = await all(db, "SELECT * FROM work_sessions WHERE project_id=?", p.id);
   const spent = sessions.reduce((sum, s) => sum + elapsedSeconds(s), 0);
@@ -673,13 +711,14 @@ app.get("/api/v1/materials", async (c) => {
       : String(b.created_at).localeCompare(String(a.created_at)));
     const { page, size } = pageParams(c);
     const slice = list.slice((page - 1) * size, page * size);
-    const items = await Promise.all(slice.map(async (m) => ({ ...m, ...(await materialExtra(db, m)) })));
+    const ex = await materialExtrasBulk(db, userId, slice);
+    const items = slice.map((m) => ({ ...m, ...ex.get(m.id) }));
     return c.json({ items, total: list.length, page, page_size: size });
   }
   const out: any[] = [];
-  const extras = await Promise.all(rows.map((m) => materialExtra(db, m)));
-  for (const [i, m] of rows.entries()) {
-    const extra = extras[i];
+  const exMap = await materialExtrasBulk(db, userId, rows);
+  for (const m of rows) {
+    const extra = exMap.get(m.id);
     const hay = [m.name, m.composition, m.fabric_type, m.manufacturer, ...(m.colors || []), ...(m.tags || [])].join(" ").toLowerCase();
     if (q && !hay.includes(q)) continue;
     if (c.req.query("tag") && !(m.tags || []).includes(c.req.query("tag"))) continue;
