@@ -26,6 +26,17 @@ window.addEventListener("unhandledrejection", (event) => {
   window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
 });
 
+// Во время выкладки новой версии index.html и чанки могут на миг разойтись: один раз перезагружаем страницу.
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  try {
+    if (sessionStorage.getItem("swatch-chunk-reload")) return;
+    sessionStorage.setItem("swatch-chunk-reload", "1");
+    window.setTimeout(() => sessionStorage.removeItem("swatch-chunk-reload"), 15000);
+  } catch { /* noop */ }
+  window.location.reload();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
