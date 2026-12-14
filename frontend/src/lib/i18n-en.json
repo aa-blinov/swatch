@@ -576,5 +576,9 @@
   "Небо": "Sky",
   "Мята": "Mint",
   "Шалфей": "Sage",
-  "Свой цвет": "Custom color"
+  "Свой цвет": "Custom color",
+  "Подкатегория": "Subcategory",
+  "Сначала выберите категорию": "Choose a category first",
+  "В этой категории нет подкатегорий": "This category has no subcategories",
+  "Без подкатегории": "No subcategory"
 }

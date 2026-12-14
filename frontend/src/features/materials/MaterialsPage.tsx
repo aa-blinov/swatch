@@ -19,6 +19,35 @@ const cmToMm = (cm: unknown, fallbackMm: unknown) => {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
 };
 
+/** Две отдельные строки на всю ширину: категория и подкатегория. В value хранится самая глубокая выбранная. */
+function CategoryFields({ value, onChange, categories, emptyLabel }: {
+  value: string; onChange: (id: string) => void; categories: AnyRec[]; emptyLabel: string;
+}) {
+  const { t } = useTranslation();
+  const cur = categories.find((c) => c.id === value);
+  const topId: string = cur ? (cur.parent_id || cur.id) : "";
+  const subId: string = cur?.parent_id ? cur.id : "";
+  const tops = categories.filter((c) => !c.parent_id);
+  const subs = categories.filter((c) => c.parent_id === topId);
+  return (
+    <>
+      <Field label={t("Категория")}>
+        <Select className={inputCls} value={topId} onChange={(e) => onChange(e.target.value)} aria-label={t("Категория")}>
+          <option value="">{emptyLabel}</option>
+          {tops.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+      </Field>
+      <Field label={t("Подкатегория")}>
+        <Select className={inputCls} value={subId} disabled={!topId || subs.length === 0}
+          onChange={(e) => onChange(e.target.value || topId)} aria-label={t("Подкатегория")}>
+          <option value="">{!topId ? t("Сначала выберите категорию") : subs.length === 0 ? t("В этой категории нет подкатегорий") : t("Без подкатегории")}</option>
+          {subs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </Select>
+      </Field>
+    </>
+  );
+}
+
 export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -234,15 +263,8 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
         </>)}
         <details className="rounded-md border border-[var(--color-outline-variant)] px-4 py-1">
           <summary className="flex min-h-12 cursor-pointer items-center font-medium">{t("Ещё: категория и тип")}</summary>
-<div className="grid grid-cols-2 gap-3">
-            <Field label={t("Категория")}>
-              <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label={t("Категория")}>
-                <option value="">{t("Не выбрана")}</option>
-                {(categories.data || []).map((c: AnyRec) => (
-                  <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>
-                ))}
-              </Select>
-            </Field>
+<div className="space-y-4 pb-3">
+            <CategoryFields value={categoryId} onChange={setCategoryId} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
             <Field label={t("Тип")}>
               <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип материала")}>
                 {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -431,12 +453,7 @@ export function MaterialsPage() {
         )}
       <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
         <div className="space-y-4">
-          <Field label={t("Категория")}>
-            <Select className={inputCls} value={draftCategory} onChange={(e) => setDraftCategory(e.target.value)} aria-label={t("Категория")}>
-              <option value="">{t("Все")}</option>
-              {topCats.map((c: AnyRec) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
-          </Field>
+          <CategoryFields value={draftCategory} onChange={setDraftCategory} categories={categories.data || []} emptyLabel={t("Все")} />
           <Field label={t("Сортировка")}>
             <Select className={inputCls} value={draftSort} onChange={(e) => setDraftSort(e.target.value)} aria-label={t("Сортировка")}>
               <option value="created_desc">{t("Сначала новые")}</option>
@@ -632,18 +649,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <input className={inputCls} value={edit.name || ""}
               onChange={(e) => { setEdit({ ...edit, name: e.target.value }); setNameError(""); }} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Категория")}>
-              <Select className={inputCls} value={edit.category_id || ""} onChange={(e) => setEdit({ ...edit, category_id: e.target.value || null })} aria-label={t("Категория")}>
-                <option value="">{t("Не выбрана")}</option>
-                {(categories.data || []).map((c: AnyRec) => <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>)}
-              </Select>
-            </Field>
-            <Field label={t("Цвета (через запятую)")}>
-              <input className={inputCls} value={(edit.colors || []).join(", ")}
-                onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
-            </Field>
-          </div>
+          <CategoryFields value={edit.category_id || ""} onChange={(id) => setEdit({ ...edit, category_id: id || null })} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
+          <Field label={t("Цвета (через запятую)")}>
+            <input className={inputCls} value={(edit.colors || []).join(", ")}
+              onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label={t("Производитель")}><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
             <Field label={t("Артикул")}><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
@@ -679,10 +689,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <Field label={t("Уход")}><textarea className={inputCls} rows={2} value={edit.care || ""} onChange={(e) => setEdit({ ...edit, care: e.target.value })} /></Field>
             <Field label={t("Особенности раскроя")}><textarea className={inputCls} rows={2} value={edit.cutting_notes || ""} onChange={(e) => setEdit({ ...edit, cutting_notes: e.target.value })} /></Field>
           </div>
-          <div className="sticky z-10 -mx-5 bg-[var(--color-surface)] px-4 pb-3 pt-3"
-            style={{ bottom: "calc(var(--bottom-reserved, 7.5rem) + env(safe-area-inset-bottom))" }}>
-            <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
-          </div>
+          <PrimaryButton type="submit" disabled={save.isPending} className="w-full">{save.isPending ? t("Сохранение…") : t("Сохранить")}</PrimaryButton>
           {edit.archived ? (
             <GhostButton className="w-full"
               onClick={async () => {
