@@ -38,13 +38,33 @@ createRoot(document.getElementById("root")!).render(
 );
 
 if ("serviceWorker" in navigator) {
-  registerSW({
+  // Новая версия применяется сама, как только это безопасно: нет фокуса в поле и открытых окон.
+  // Иначе установленное приложение остаётся на старой версии, пока его не закроют целиком.
+  const safeToReload = () => {
+    const el = document.activeElement;
+    const typing = el instanceof HTMLElement && el.matches("input, textarea, select, [contenteditable]");
+    return !typing && !document.querySelector("[role=dialog]");
+  };
+  let pending = false;
+  const updateSW = registerSW({
     immediate: true,
+    onRegisteredSW(_url, reg) {
+      // Проверяем обновление при возвращении в приложение и раз в час
+      const check = () => { reg?.update().catch(() => {}); };
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+      window.setInterval(check, 60 * 60 * 1000);
+    },
     onNeedRefresh() {
-      // Prompt-режим: пользователь обновит страницу сам, когда закончит работу.
-      window.dispatchEvent(new CustomEvent("swatch-toast", {
-        detail: { message: i18n.t("Доступно обновление. Перезагрузите страницу"), kind: "info" },
-      }));
+      pending = true;
+      const apply = () => { if (pending && (document.hidden || safeToReload())) { pending = false; void updateSW(true); } };
+      apply();
+      if (pending) {
+        document.addEventListener("visibilitychange", apply);
+        document.addEventListener("focusout", () => window.setTimeout(apply, 400));
+        window.dispatchEvent(new CustomEvent("swatch-toast", {
+          detail: { message: i18n.t("Доступно обновление. Применится, когда закончите ввод"), kind: "info" },
+        }));
+      }
     },
     onOfflineReady() {
       window.dispatchEvent(new CustomEvent("swatch-toast", {
