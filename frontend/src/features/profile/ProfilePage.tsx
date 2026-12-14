@@ -517,7 +517,7 @@ function SettingsTab() {
         <ul className="mt-3 space-y-1 text-sm">
           {(categories.data || []).map((c: AnyRec) => (
             <li key={c.id} className="flex items-center justify-between rounded-md bg-[var(--color-bg)] px-3 py-2">
-              <span>{c.parent_id ? "— " : ""}{c.name}</span>
+              <span className={c.parent_id ? "pl-5 text-[var(--color-muted)]" : "font-medium"}>{c.name}</span>
               <button aria-label={t("Архивировать категорию {{name}}", { name: c.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
                 onClick={() => setConfirmDelete({ kind: "category", id: c.id, name: c.name })}><Trash2 size={16} /></button>
             </li>
