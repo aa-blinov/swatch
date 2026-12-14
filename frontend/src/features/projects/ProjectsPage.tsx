@@ -106,7 +106,7 @@ export function ProjectsPage() {
           <div className="card-grid">
             {items.map((p: AnyRec) => (
               <div key={p.id} className="md3-card">
-                <Link to="/projects/$id" params={{ id: p.id }} className="block">
+                <Link to="/projects/$id" params={{ id: p.id }} className="block flex-1">
                   <ImgWithFallback src={p.primary_media_url} alt={p.name} />
                   <div className="p-3">
                     <span className="rounded-full bg-[var(--color-bg)] px-2 py-0.5 text-xs font-semibold">

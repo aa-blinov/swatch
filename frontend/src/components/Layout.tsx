@@ -18,7 +18,7 @@ function NavItem({ to, icon, label, active, indicator = false }: {
 }) {
   return (
     <Link to={to} aria-current={active ? "page" : undefined}
-      className={`flex flex-col items-center justify-center gap-1 rounded-sm px-1 text-sm font-medium sm:flex-row sm:gap-2 sm:px-4 ${
+      className={`flex flex-col items-center justify-center gap-1 rounded-sm px-1 text-xs font-medium sm:flex-row sm:gap-2 sm:px-4 ${
         indicator ? "min-h-20" : "min-h-12"
       } ${active ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
       {indicator ? (
@@ -472,7 +472,7 @@ export function Layout() {
           <button type="button" onClick={onCenterTimer}
             aria-label={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
             title={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
-            className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-sm px-1 text-sm font-medium ${session ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
+            className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-sm px-1 text-xs font-medium ${session ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
             <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${session ? "bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]" : ""}`}>
               {session?.status === "running" ? <Pause size={22} /> : <Play size={22} />}
             </span>
