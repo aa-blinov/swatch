@@ -471,7 +471,7 @@ function SettingsTab() {
             </Select>
           </Field>
           <Field label={t("Основной цвет темы")} hint={t("Остальные цвета приложения подбираются под него")}>
-            <div className="flex flex-wrap items-center gap-3 pt-1" role="radiogroup" aria-label={t("Основной цвет темы")}>
+            <div className="flex flex-wrap items-center gap-3 pt-3" role="radiogroup" aria-label={t("Основной цвет темы")}>
               {SEED_PRESETS.map((p) => {
                 const active = seed.toLowerCase() === p.hex.toLowerCase();
                 return (
@@ -481,7 +481,7 @@ function SettingsTab() {
                     className={`size-10 rounded-full transition-transform active:scale-90 ${active ? "ring-2 ring-[var(--color-ink)] ring-offset-2 ring-offset-[var(--color-surface)]" : ""}`} />
                 );
               })}
-              <input type="color" className="size-10 cursor-pointer rounded-full border border-[var(--color-outline-variant)] bg-transparent p-0.5"
+              <input type="color" className="color-dot size-10 cursor-pointer rounded-full border border-[var(--color-outline-variant)] bg-transparent p-0.5"
                 value={seed} onChange={(e) => { setSeed(e.target.value); setSeedColor(e.target.value); }}
                 aria-label={t("Свой цвет")} title={t("Свой цвет")} />
             </div>

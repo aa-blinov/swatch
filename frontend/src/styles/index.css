@@ -292,3 +292,9 @@ input, select, textarea {
 
 /* Экранная клавиатура открыта: нижние панели прячем, иначе они прыгают и перекрывают поля */
 html[data-kbd] .kbd-hide { display: none !important; }
+
+/* Круглый выбор своего цвета */
+.color-dot { -webkit-appearance: none; appearance: none; }
+.color-dot::-webkit-color-swatch-wrapper { padding: 0; }
+.color-dot::-webkit-color-swatch { border: 0; border-radius: 9999px; }
+.color-dot::-moz-color-swatch { border: 0; border-radius: 9999px; }
