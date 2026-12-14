@@ -5,13 +5,12 @@ import { AlertCircle, Camera, Check, CheckCircle2, FolderOpen, Info, Layers, Lis
 import { useEffect, useRef, useState } from "react";
 
 /** Центральная кнопка: повторное нажатие после паузы завершает сессию. */
-const STOP_REPEAT_MS = 5000;
 
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
 import { get, type AnyRec } from "../lib/api";
 import { clock, setCurrency } from "../lib/format";
 import { toast, toastError, useMe, useStages, type ToastKind } from "../lib/hooks";
-import { Field, GhostButton, PrimaryButton, Select, Sheet, inputCls } from "./ui";
+import { Field, GhostButton, Logo, PrimaryButton, Select, Sheet, inputCls } from "./ui";
 import { useTheme } from "../lib/theme";
 
 function NavItem({ to, icon, label, active, indicator = false }: {
@@ -19,7 +18,7 @@ function NavItem({ to, icon, label, active, indicator = false }: {
 }) {
   return (
     <Link to={to} aria-current={active ? "page" : undefined}
-      className={`flex flex-col items-center justify-center gap-1 rounded-lg px-3 text-xs font-medium sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${
+      className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 text-sm font-medium sm:flex-row sm:gap-2 sm:px-4 ${
         indicator ? "min-h-20" : "min-h-12"
       } ${active ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
       {indicator ? (
@@ -114,11 +113,7 @@ export function Layout() {
     };
   }, []);
 
-  const lastTimerAction = useRef<{ type: string; at: number } | null>(null);
-  const elapsed = session ? sessionElapsed(session, now) : 0;
-  const stopOnNextTap = !!session && session.status === "paused"
-    && lastTimerAction.current?.type === "pause"
-    && Date.now() - lastTimerAction.current.at < STOP_REPEAT_MS;
+    const elapsed = session ? sessionElapsed(session, now) : 0;
   const hasSession = !!session;
   useEffect(() => {
     document.documentElement.style.setProperty("--bottom-reserved", hasSession ? "15.5rem" : "9rem");
@@ -129,16 +124,8 @@ export function Layout() {
     if (!session) return;
     try {
       if (session.status === "running") {
-        lastTimerAction.current = { type: "pause", at: Date.now() };
         await act("pause", { session_id: session.id }, { ...session, status: "paused", started_at: null, accumulated_seconds: elapsed });
-        toast(t("timer.pauseRepeatHint"), "info");
-      } else if (lastTimerAction.current?.type === "pause"
-        && Date.now() - lastTimerAction.current.at < STOP_REPEAT_MS) {
-        lastTimerAction.current = { type: "complete", at: Date.now() };
-        await act("complete", { session_id: session.id }, null);
-        toast(t("timer.sessionFinished"));
       } else {
-        lastTimerAction.current = { type: "resume", at: Date.now() };
         await act("resume", { session_id: session.id }, { ...session, status: "running", started_at: new Date().toISOString() });
       }
     } catch (e) {
@@ -245,15 +232,13 @@ export function Layout() {
   const onboardingCurrent = onboardingSteps[onboardingStep];
 
   return (
-    <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(6.5rem+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-8">
+    <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(var(--bottom-reserved,9rem)+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-24">
       {/* Десктоп + шапка мобильной */}
       <header className="sticky top-0 z-30 border-b border-[var(--color-line)] bg-[var(--color-bg)] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3">
           <Link to="/" className="flex items-center gap-2" aria-label={t("nav.homeAria")}>
-            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-sage)] text-[var(--color-ink)]">
-              <Scissors size={20} />
-            </span>
-            <span className="font-display text-3xl leading-none">Swatch</span>
+            <Logo size={40} />
+            <span className="font-display text-2xl leading-none sm:text-3xl">{t("brand.name")}</span>
           </Link>
           {!online && (
             <span className="rounded-full bg-[var(--color-powder)] px-3 py-1 text-xs font-semibold" role="status">
@@ -272,11 +257,9 @@ export function Layout() {
       <main className="mx-auto w-full max-w-7xl px-4 pt-5">
         {/* Подсказка установки PWA: Android — нативный prompt, iOS — инструкция */}
         {installVisible && (
-          <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4" role="status">
+          <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4 md:max-w-2xl" role="status">
             <div className="flex items-start gap-3">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[var(--color-sage)] text-[var(--color-ink)]">
-                <Scissors size={22} />
-              </span>
+              <Logo size={48} className="shrink-0" />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{t("install.title")}</p>
                 {isIos ? (
@@ -294,7 +277,7 @@ export function Layout() {
               </button>
             </div>
             {!isIos && deferredInstall && (
-              <button type="button" className="mt-3 min-h-12 w-full rounded-full bg-[var(--color-ink)] px-4 text-sm font-semibold text-[var(--color-bg)]"
+              <button type="button" className="mt-3 min-h-12 w-full rounded-full bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] md:ml-15 md:w-auto md:px-8"
                 onClick={async () => {
                   try {
                     await deferredInstall.prompt();
@@ -432,25 +415,25 @@ export function Layout() {
         {addOpen && (
           <div className="animate-fade absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2" role="menu">
             <div className="flex items-center gap-2">
-              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuMaterial")}</span>
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuMaterial")}</span>
               <button role="menuitem" aria-label={t("timer.menuMaterial")}
-                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>
                 <Layers size={18} />
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuProject")}</span>
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuProject")}</span>
               <button role="menuitem" aria-label={t("timer.menuProject")}
-                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>
                 <Scissors size={18} />
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuCollection")}</span>
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuCollection")}</span>
               <button role="menuitem" aria-label={t("timer.menuCollection")}
-                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>
                 <FolderOpen size={18} />
               </button>
@@ -458,8 +441,9 @@ export function Layout() {
           </div>
         )}
         <button onClick={() => setAddOpen((v) => !v)} aria-label={t("common.add")} title={t("common.add")} aria-expanded={addOpen}
-          className="ml-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
-          <Plus size={26} className={addOpen ? "rotate-45 transition" : "transition"} />
+          className="ml-auto flex h-14 items-center justify-center gap-2 rounded-2xl bg-[var(--color-primary)] px-5 text-base font-medium text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95">
+          <Plus size={24} className={addOpen ? "rotate-45 transition" : "transition"} />
+          <span>{addOpen ? t("common.close") : t("common.add")}</span>
         </button>
       </div>
 
@@ -472,17 +456,18 @@ export function Layout() {
             <button
               type="button"
               onClick={onCenterTimer}
-              aria-label={!session ? t("timer.startTimer") : stopOnNextTap ? t("timer.stopSession") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
-              title={!session ? t("timer.startTimer") : stopOnNextTap ? t("timer.stopSession") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
-              className="absolute -top-4 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
+              aria-label={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
+              title={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
+              className="absolute -top-4 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
             >
-              {stopOnNextTap ? <Square size={22} /> : session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
+              {session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
               {session && (
                 <span className="font-mono text-xs font-bold leading-none tabular-nums">
                   {clock(elapsed).replace(/^00:/, "")}
                 </span>
               )}
             </button>
+            <span className="pointer-events-none absolute bottom-1.5 text-sm font-medium text-[var(--color-muted)]">{t("nav.timer")}</span>
           </span>
           <NavItem to="/projects" indicator icon={<Scissors size={22} />} label={t("nav.projects")} active={pathname.startsWith("/projects")} />
           <NavItem to="/profile" indicator icon={<User size={22} />} label={t("nav.profile")} active={pathname.startsWith("/profile")} />

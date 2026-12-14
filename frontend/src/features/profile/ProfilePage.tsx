@@ -200,7 +200,7 @@ function ShoppingTab() {
   return (
     <div className="space-y-6">
       <section>
-        <h3 className="font-display text-2xl">{t("Не хватает для проектов")}</h3>
+        <h3 className="font-display text-2xl">{t("Не хватает для изделий")}</h3>
         {(q.data?.deficit || []).length === 0 ? (
           <p className="mt-2 text-[var(--color-muted)]">{t("Дефицита нет: запланированные материалы закрыты запасами.")}</p>
         ) : (
@@ -470,7 +470,7 @@ function SettingsTab() {
               <option value="light">{t("Светлая")}</option><option value="dark">{t("Тёмная")}</option><option value="system">{t("Системная")}</option>
             </Select>
           </Field>
-          <Field label={t("Основной цвет темы")} hint={t("Цвет задаёт палитру MD3 динамически")}>
+          <Field label={t("Основной цвет темы")} hint={t("Остальные цвета приложения подбираются под него")}>
             <input type="color" className={`${inputCls} h-14 cursor-pointer p-1`}
               defaultValue={getSeedColor()} onChange={(e) => setSeedColor(e.target.value)}
               aria-label={t("Основной цвет темы")} />
@@ -489,7 +489,7 @@ function SettingsTab() {
         <Field label={t("Типы изделий (каждый с новой строки)")}>
           <textarea className={inputCls} rows={5} value={typesText ?? (s.project_types || []).join("\n")} onChange={(e) => setTypesText(e.target.value)} />
         </Field>
-        <p className="text-sm text-[var(--color-muted)]">{t("Длина ткани по умолчанию — метры, ширина — сантиметры. Смена валюты не пересчитывает историю.")}</p>
+        <p className="text-sm text-[var(--color-muted)]">{t("Длина ткани по умолчанию в метрах, ширина в сантиметрах. Смена валюты не пересчитывает историю.")}</p>
         <div className="mt-4">
           <PrimaryButton type="submit" className="w-full">{t("Сохранить настройки")}</PrimaryButton>
         </div>

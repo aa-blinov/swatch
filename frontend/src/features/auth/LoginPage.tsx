@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
-import { Scissors } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 
-import { Field, PrimaryButton, inputCls } from "../../components/ui";
+import { Field, Logo, PrimaryButton, inputCls } from "../../components/ui";
 import { get, post, type AnyRec } from "../../lib/api";
 
 export function LoginPage() {
@@ -13,6 +13,7 @@ export function LoginPage() {
   const qc = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [fieldError, setFieldError] = useState("");
 
@@ -36,10 +37,8 @@ export function LoginPage() {
     <main className="flex min-h-dvh items-center justify-center bg-[var(--color-bg)] px-4 text-[var(--color-ink)]">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <span className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-xl bg-[var(--color-sage)]">
-            <Scissors size={30} />
-          </span>
-          <h1 className="font-display text-5xl">Swatch</h1>
+          <Logo size={72} className="mx-auto mb-3" />
+          <h1 className="font-display text-4xl sm:text-5xl">{t("brand.name")}</h1>
           <p className="mt-1 text-[var(--color-muted)]">{t("login.tagline")}</p>
         </div>
         <form className="space-y-4 rounded-xl bg-[var(--color-surface)] p-6" noValidate
@@ -63,12 +62,22 @@ export function LoginPage() {
             <input className={inputCls} value={username}
               onChange={(e) => { setUsername(e.target.value); setFieldError(""); }} autoComplete="username" />
           </Field>
-          <Field label={t("login.password")}>
-            <input className={inputCls} type="password" value={password}
-              onChange={(e) => { setPassword(e.target.value); setFieldError(""); }}
-              autoComplete={needsSetup ? "new-password" : "current-password"} />
-          </Field>
-          {fieldError && <p className="text-xs text-[var(--color-error)]" role="alert">{fieldError}</p>}
+          <div>
+            <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{t("login.password")}</span>
+            <div className="relative">
+              <input className={`${inputCls} pr-14`} type={showPassword ? "text" : "password"} value={password}
+                aria-label={t("login.password")}
+                onChange={(e) => { setPassword(e.target.value); setFieldError(""); }}
+                autoComplete={needsSetup ? "new-password" : "current-password"} />
+              <button type="button" onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
+                title={showPassword ? t("login.hidePassword") : t("login.showPassword")}
+                className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-[var(--color-muted)]">
+                {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+              </button>
+            </div>
+          </div>
+          {fieldError && <p className="text-sm text-[var(--color-error)]" role="alert">{fieldError}</p>}
           {error && <p className="rounded-lg bg-[var(--color-error-container)] px-4 py-3 text-sm text-[var(--color-on-error-container)]" role="alert">{error}</p>}
           <PrimaryButton type="submit" disabled={submit.isPending} className="w-full">
             {submit.isPending ? t("login.checking") : needsSetup ? t("login.createAndSignIn") : t("login.signIn")}

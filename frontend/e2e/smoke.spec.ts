@@ -6,7 +6,7 @@ const PASSWORD = process.env.SWATCH_PASSWORD || "secret-password";
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Логин").fill(USERNAME);
-  await page.getByLabel("Пароль").fill(PASSWORD);
+  await page.getByLabel("Пароль", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Войти" }).click();
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
 });

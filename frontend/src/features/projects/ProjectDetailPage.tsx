@@ -178,7 +178,7 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
       </div>
       {session && session.project_id !== project.id && (
         <p className="mt-3 rounded-lg bg-[var(--color-powder)] px-4 py-3 text-sm">
-          {t("Активна сессия по другому изделию — завершите её в панели внизу экрана, чтобы начать эту.")}
+          {t("Идёт сессия по другому изделию. Завершите её в панели внизу экрана, чтобы начать эту.")}
         </p>
       )}
 
@@ -356,7 +356,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
               temp_name: tempName.trim(), planned_qty: qty || "0", unit: tempUnit,
               planned_unit_cost: tempCost || null,
             });
-            reset(); invalidate(); toast(t("Временная позиция добавлена — она попадёт в список покупок"));
+            reset(); invalidate(); toast(t("Временная позиция добавлена и попадёт в список покупок"));
           }}>{t("Добавить")}</PrimaryButton>
         </div>
       )}
@@ -626,7 +626,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 await patch(`/api/v1/projects/${id}`, { name: p.name, status: k });
                 invalidate(); setStatusOpen(false); toast(t("Статус изменён"));
               } catch (err) {
-                toast(err instanceof Error ? err.message : t("Переход статуса запрещён"), "error");
+                toast(err instanceof Error ? err.message : t("Так сменить статус нельзя"), "error");
               }
             }}>{v}</Pill>
           ))}
@@ -642,7 +642,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           )}
           <GhostButton className="w-full justify-start" onClick={async () => {
             await patch(`/api/v1/projects/${id}`, { name: p.name, status: "cancelled" });
-            setActionsOpen(false); invalidate(); toast(t("Проект отменён, резервы освобождены"));
+            setActionsOpen(false); invalidate(); toast(t("Изделие отменено, резервы освобождены"));
           }}>{t("Отменить проект")}</GhostButton>
           <GhostButton className="w-full justify-start" onClick={async () => {
             await patch(`/api/v1/projects/${id}`, { name: p.name, status: "archived" });
@@ -675,7 +675,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
         {gallery.length === 0 ? (
           <p className="mt-3 text-[var(--color-muted)]">
-            {t("Фотографий пока нет. Сфотографируйте готовое изделие — фото этапов из дневника тоже появятся здесь.")}
+            {t("Фотографий пока нет. Сфотографируйте готовое изделие, фото этапов из дневника тоже появятся здесь.")}
           </p>
         ) : (
           <div className="mt-3 grid grid-cols-3 gap-2">
@@ -733,7 +733,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <div>
                         <div className="font-semibold">{pm.material_name || pm.temp_name}</div>
                         <div className="text-sm text-[var(--color-muted)]">
-                          {t("План")} {num(pm.planned_qty)} {UNITS[pm.unit] || pm.unit}, {t("резерв")} {num(pm.reserved_qty || 0)}, {t("факт")} {num(done)}
+                          {t("План")} {num(pm.planned_qty)} {UNITS[pm.unit] || pm.unit}, {t("отложено")} {num(pm.reserved_qty || 0)}, {t("факт")} {num(done)}
                           {pm.material_id ? `, свободно ${num(pm.free_qty)}` : t(", временная позиция")}
                         </div>
                       </div>
@@ -960,7 +960,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <Sheet open={completeOpen} onClose={() => setCompleteOpen(false)} title={t("Завершение изделия")}>
         <div className="space-y-4">
           <p className="text-[var(--color-muted)]">
-            {t("Укажите фактический расход. Неиспользованные резервы будут освобождены, рабочее время зафиксировано, а себестоимость — сохранена снимком.")}
+            {t("Укажите фактический расход. Неиспользованные резервы освободятся, рабочее время зафиксируется, а себестоимость сохранится снимком.")}
           </p>
           {(p.materials || []).filter((pm: AnyRec) => pm.material_id).map((pm: AnyRec) => (
             <Field key={pm.id} label={t("{{name}} (план {{qty}} {{unit}}, уже списано {{used}})", { name: pm.material_name, qty: num(pm.planned_qty), unit: UNITS[pm.unit] || pm.unit, used: num(consumedByPm[pm.id] || 0) })}>

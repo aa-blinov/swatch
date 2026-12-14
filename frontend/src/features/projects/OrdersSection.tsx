@@ -107,6 +107,15 @@ export function OrdersSection() {
     onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
   });
 
+  const markPaid = useMutation({
+    mutationFn: async (o: AnyRec) => patch<AnyRec>(`/api/v1/orders/${o.id}`, { prepayment: o.total_price }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      toast(t("orders.paidToast"));
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
+  });
+
   const setArchived = useMutation({
     mutationFn: async ({ id, archived }: { id: string; archived: boolean }) =>
       patch<AnyRec>(`/api/v1/orders/${id}`, { archived }),
@@ -279,7 +288,10 @@ export function OrdersSection() {
                     <dt className="font-medium">{t("orders.balanceDue")}</dt><dd className="font-semibold">{moneyOf(o, o.balance_due)}</dd>
                   </div>
                 )}
-                {o.profit != null && (
+                {o.profit != null && !o.planned_cost && o.profit_basis !== "snapshot" && (
+                  <p className="text-[var(--color-muted)]">{t("orders.profitUnknown")}</p>
+                )}
+                {o.profit != null && (o.planned_cost || o.profit_basis === "snapshot") && (
                   <div className="flex justify-between">
                     <dt className="text-[var(--color-muted)]">
                       {o.profit_basis === "snapshot" ? t("orders.profitSnapshot") : t("orders.profitPlanned")}
@@ -300,11 +312,16 @@ export function OrdersSection() {
                   </div>
                 )}
               </dl>
+              {!o.archived && o.status !== "cancelled" && o.total_price != null && Number(o.balance_due) > 0 && (
+                <PrimaryButton className="mt-3 w-full" disabled={markPaid.isPending} onClick={() => markPaid.mutate(o)}>
+                  {t("orders.markPaid", { sum: moneyOf(o, o.balance_due) })}
+                </PrimaryButton>
+              )}
               {o.has_unknown_costs && <p className="mt-1 text-xs text-[var(--color-muted)]">{t("orders.unknownCosts")}</p>}
 
               <div className="mt-3 space-y-2">
                 {orderProjects.length > 0 && (
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                  <p className="text-sm font-medium text-[var(--color-muted)]">
                     {t("orders.projects")}, {orderProjects.length}
                   </p>
                 )}

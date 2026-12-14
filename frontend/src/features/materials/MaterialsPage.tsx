@@ -12,6 +12,14 @@ import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
 import { useCategories, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
+/** Размеры ткани хранятся в мм, а в интерфейсе везде показываются в сантиметрах. */
+const mmToCm = (mm: unknown) => (mm ? String(Math.round(Number(mm)) / 10).replace(".", ",") : "");
+const cmToMm = (cm: unknown, fallbackMm: unknown) => {
+  if (cm === undefined) return fallbackMm ? Number(fallbackMm) : null;
+  const v = parseFloat(String(cm).replace(",", "."));
+  return Number.isFinite(v) && v > 0 ? Math.round(v * 10) : null;
+};
+
 export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -199,21 +207,6 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             </button>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={t("Категория")}>
-            <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label={t("Категория")}>
-              <option value="">{t("Не выбрана")}</option>
-              {(categories.data || []).map((c: AnyRec) => (
-                <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={t("Тип")}>
-            <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип материала")}>
-              {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </Select>
-          </Field>
-        </div>
         {!bulkMode && (<>
         <div className="grid grid-cols-[1fr_110px] gap-3">
           <Field label={t("Количество")}>
@@ -237,9 +230,27 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             <Pill active={priceMode === "total"} onClick={() => setPriceMode("total")}>{t("Общая")}</Pill>
           </div>
           <input className={inputCls} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)}
-            placeholder={t("Необязательно — можно указать позже")} />
+            placeholder={t("Необязательно, можно указать позже")} />
         </div>
         </>)}
+        <details className="rounded-xl border border-[var(--color-outline-variant)] px-4 py-1">
+          <summary className="flex min-h-12 cursor-pointer items-center font-medium">{t("Ещё: категория и тип")}</summary>
+<div className="grid grid-cols-2 gap-3">
+            <Field label={t("Категория")}>
+              <Select className={inputCls} value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label={t("Категория")}>
+                <option value="">{t("Не выбрана")}</option>
+                {(categories.data || []).map((c: AnyRec) => (
+                  <option key={c.id} value={c.id}>{c.parent_id ? "— " : ""}{c.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t("Тип")}>
+              <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип материала")}>
+                {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </Select>
+            </Field>
+          </div>
+        </details>
         <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
           <PrimaryButton type="submit" disabled={submit.isPending || (bulkMode ? !bulkRows.some((r) => r.name.trim()) : !name.trim())} className="w-full">
             {submit.isPending ? t("Сохранение…") : bulkMode ? t("Добавить все в каталог") : t("Добавить в каталог")}
@@ -349,6 +360,14 @@ export function MaterialsPage() {
             <option value="last_used">{t("По последнему использованию")}</option>
           </Select>
         </span>
+        <div className="hidden shrink-0 items-center gap-2 md:flex" role="group" aria-label={t("Цена, ₸:")}>
+          <span className="text-sm font-medium text-[var(--color-muted)]">{t("Цена, ₸:")}</span>
+          <input className="min-h-12 w-24 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
+            inputMode="decimal" placeholder={t("от")} value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
+          <input className="min-h-12 w-24 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
+            inputMode="decimal" placeholder={t("до")} value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
+          {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>{t("Сбросить цену")}</GhostButton>}
+        </div>
         <FilterButton onClick={openFilters} count={activeFilterCount} className="w-12 px-0 md:hidden" />
         <button onClick={() => setView(view === "grid" ? "list" : "grid")} aria-label={t("Переключить вид")}
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)]">
@@ -364,20 +383,11 @@ export function MaterialsPage() {
         <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
       </div>
 
-      <div className="no-scrollbar mb-4 hidden items-center gap-2 overflow-x-auto pb-1 md:flex">
-        <span className="shrink-0 text-sm font-medium text-[var(--color-muted)]">{t("Цена, ₸:")}</span>
-        <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-          inputMode="decimal" placeholder={t("от")} value={priceFrom} onChange={(e) => setPriceFrom(e.target.value)} aria-label={t("Минимальная цена материала")} />
-        <input className="min-h-12 w-28 shrink-0 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
-          inputMode="decimal" placeholder={t("до")} value={priceTo} onChange={(e) => setPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
-        {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>{t("Сбросить цену")}</GhostButton>}
-      </div>
-
       {query.isPending ? <SkeletonGrid /> :
         query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : t("Ошибка загрузки")} onRetry={() => query.refetch()} /> :
         items.length === 0 ? (
           <EmptyState title={t("Здесь будет ваша коллекция тканей")}
-            text={t("Добавьте первый материал — сфотографируйте ткань, и она появится здесь.")}
+            text={t("Добавьте первый материал: сфотографируйте ткань, и она появится здесь.")}
             action={<PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить материал")}</PrimaryButton>} />
         ) : view === "grid" ? (
           <div className="card-grid">
@@ -394,7 +404,7 @@ export function MaterialsPage() {
                       <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-2 py-0.5 text-xs font-semibold">{t("В архиве")}</span>
                     )}
                     {!m.archived && m.reserved_qty > 0 && (
-                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">{t("резерв")}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--color-powder)] px-2 py-0.5 text-xs font-semibold">{t("отложено")}</span>
                     )}
                   </div>
                   <p className="mt-1 text-sm text-[var(--color-muted)]">
@@ -504,11 +514,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
       manufacturer: edit.manufacturer || "", sku: edit.sku || "",
       supplier: edit.supplier || "", product_url: edit.product_url || "",
       notes: edit.notes || "", fabric_type: edit.fabric_type || "",
-      composition: edit.composition || "", width_mm: edit.width_mm ? Number(edit.width_mm) : null,
+      composition: edit.composition || "", width_mm: cmToMm(edit.width_cm, edit.width_mm),
       density_gm2: edit.density_gm2 ? Number(edit.density_gm2) : null,
       stretch: edit.stretch || "", stretch_direction: edit.stretch_direction || "",
       shrinkage_percent: edit.shrinkage_percent || null,
-      repeat_mm: edit.repeat_mm ? Number(edit.repeat_mm) : null,
+      repeat_mm: cmToMm(edit.repeat_cm, edit.repeat_mm),
       transparency: edit.transparency || "", season: edit.season || "",
       care: edit.care || "", decatized: !!edit.decatized,
       cutting_notes: edit.cutting_notes || "",
@@ -551,7 +561,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               {m.media.length > 1 && (
                 <div className="mt-1 flex justify-between">
                   <button aria-label={t("Сместить фото влево")} disabled={idx === 0}
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
                     onClick={async () => {
                       const ids = m.media.map((y: AnyRec) => y.id);
                       [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
@@ -559,7 +569,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       qc.invalidateQueries({ queryKey: ["material", id] });
                     }}><ChevronLeft size={16} /></button>
                   <button aria-label={t("Сместить фото вправо")} disabled={idx === m.media.length - 1}
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] disabled:opacity-30"
                     onClick={async () => {
                       const ids = m.media.map((y: AnyRec) => y.id);
                       [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
@@ -581,7 +591,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
           onIndex={setLightbox}
         >
           {(m.media[lightbox] && edit?.primary_media_id !== m.media[lightbox].id) && (
-            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast(t("Главное фото выбрано — сохраните карточку")); }}>
+            <PrimaryButton onClick={() => { setEdit({ ...edit, primary_media_id: m.media[lightbox].id }); toast(t("Главное фото выбрано: сохраните карточку")); }}>
               {t("Сделать главным фото")}
             </PrimaryButton>
           )}
@@ -600,7 +610,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         {[
           [t("Фактически"), `${num(m.actual_qty)} ${UNITS[m.base_unit] || ""}`],
-          [t("В резерве"), `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
+          [t("Отложено под изделия"), `${num(m.reserved_qty)} ${UNITS[m.base_unit] || ""}`],
           [t("Свободно"), `${num(m.free_qty)} ${UNITS[m.base_unit] || ""}`],
         ].map(([label, v]) => (
           <div key={label} className="rounded-xl bg-[var(--color-surface)] p-3">
@@ -654,7 +664,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <div className="grid grid-cols-2 gap-3 pt-2">
               <Field label={t("Тип ткани")}><input className={inputCls} value={edit.fabric_type || ""} onChange={(e) => setEdit({ ...edit, fabric_type: e.target.value })} /></Field>
               <Field label={t("Состав")}><input className={inputCls} value={edit.composition || ""} onChange={(e) => setEdit({ ...edit, composition: e.target.value })} /></Field>
-              <Field label={t("Ширина, мм")}><input className={inputCls} inputMode="numeric" value={edit.width_mm || ""} onChange={(e) => setEdit({ ...edit, width_mm: e.target.value })} /></Field>
+              <Field label={t("Ширина, см")}><input className={inputCls} inputMode="decimal" value={edit.width_cm ?? mmToCm(edit.width_mm)} onChange={(e) => setEdit({ ...edit, width_cm: e.target.value })} /></Field>
               <Field label={t("Плотность, г/м²")}><input className={inputCls} inputMode="numeric" value={edit.density_gm2 || ""} onChange={(e) => setEdit({ ...edit, density_gm2: e.target.value })} /></Field>
               <Field label={t("Растяжимость")}>
                 <Select className={inputCls} value={edit.stretch || ""} onChange={(e) => setEdit({ ...edit, stretch: e.target.value })} aria-label={t("Растяжимость")}>
@@ -664,7 +674,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               </Field>
               <Field label={t("Сезонность")}><input className={inputCls} value={edit.season || ""} onChange={(e) => setEdit({ ...edit, season: e.target.value })} /></Field>
               <Field label={t("Усадка, %")}><input className={inputCls} inputMode="decimal" value={edit.shrinkage_percent || ""} onChange={(e) => setEdit({ ...edit, shrinkage_percent: e.target.value })} /></Field>
-              <Field label={t("Раппорт, мм")}><input className={inputCls} inputMode="numeric" value={edit.repeat_mm || ""} onChange={(e) => setEdit({ ...edit, repeat_mm: e.target.value })} /></Field>
+              <Field label={t("Раппорт, см")}><input className={inputCls} inputMode="decimal" value={edit.repeat_cm ?? mmToCm(edit.repeat_mm)} onChange={(e) => setEdit({ ...edit, repeat_cm: e.target.value })} /></Field>
             </div>
             <label className="mt-3 flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={!!edit.decatized} onChange={(e) => setEdit({ ...edit, decatized: e.target.checked })} className="h-5 w-5" />
@@ -723,7 +733,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
           {(m.all_cuts || []).map((c: AnyRec) => (
             <li key={c.id} className="rounded-lg bg-[var(--color-bg)] px-4 py-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>{t("Осталось")} {(c.remaining_length_mm / 1000).toFixed(2)} {t("м из")} {(c.length_mm / 1000).toFixed(2)} {t("м, ширина")} {c.width_mm} {t("мм")}{c.is_irregular ? t(", нерегулярный") : ""}</span>
+                <span>{t("Осталось")} {(c.remaining_length_mm / 1000).toFixed(2)} {t("м из")} {(c.length_mm / 1000).toFixed(2)} {t("м, ширина")} {mmToCm(c.width_mm)} {t("см")}{c.is_irregular ? t(", нерегулярный") : ""}</span>
                 {c.status === "active" && (
                   <GhostButton onClick={() => setSplitFor(splitFor === c.id ? null : c.id)}>{t("Разделить")}</GhostButton>
                 )}

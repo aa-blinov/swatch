@@ -40,7 +40,7 @@ if ("serviceWorker" in navigator) {
     onNeedRefresh() {
       // Prompt-режим: пользователь обновит страницу сам, когда закончит работу.
       window.dispatchEvent(new CustomEvent("swatch-toast", {
-        detail: { message: i18n.t("Доступно обновление — перезагрузите страницу"), kind: "info" },
+        detail: { message: i18n.t("Доступно обновление. Перезагрузите страницу"), kind: "info" },
       }));
     },
     onOfflineReady() {

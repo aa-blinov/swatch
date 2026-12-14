@@ -82,7 +82,7 @@ export function ProjectsPage() {
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Изделия")}</h1>
-          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Проекты, идеи и завершённые работы")}</p>
+          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Изделия: идеи, в работе и готовые")}</p>
         </div>
         <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Новое")}</GhostButton>
       </div>
@@ -105,7 +105,7 @@ export function ProjectsPage() {
         query.isError ? <ErrorState message={t("Не удалось загрузить изделия")} onRetry={() => query.refetch()} /> :
         items.length === 0 ? (
           <EmptyState title={(status || q) ? t("Ничего не найдено") : t("У каждого изделия есть история")}
-            text={(status || q) ? t("Измените поиск или фильтры.") : t("Начните с первой идеи — добавьте название и фотографию референса.")}
+            text={(status || q) ? t("Измените поиск или фильтры.") : t("Начните с первой идеи: добавьте название и фотографию референса.")}
             action={(status || q)
               ? <GhostButton onClick={() => { setStatus(""); setQ(""); }}>{t("Сбросить")}</GhostButton>
               : <PrimaryButton onClick={() => setAddOpen(true)}>{t("Создать изделие")}</PrimaryButton>} />
@@ -179,7 +179,7 @@ export function ProjectsPage() {
             <Field label={t("Размер")}><input className={inputCls} value={size} onChange={(e) => setSize(e.target.value)} placeholder="44–46" /></Field>
           </div>
           <p className="text-sm text-[var(--color-muted)]">
-            {t("Почасовая ставка скопирована из настроек")}{me.data?.settings?.hourly_rate ? `: ${me.data.settings.hourly_rate} ₸/ч` : t("(не задана — укажите в Профиле)")}.
+            {t("Почасовая ставка скопирована из настроек")}{me.data?.settings?.hourly_rate ? `: ${me.data.settings.hourly_rate} ₸/ч` : t("(не задана, укажите в Профиле)")}.
           </p>
           <div className="sticky bottom-0 -mx-6 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
             <PrimaryButton type="submit" disabled={create.isPending || !name.trim()} className="w-full">{t("Создать")}</PrimaryButton>

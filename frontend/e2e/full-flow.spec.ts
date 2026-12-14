@@ -20,7 +20,7 @@ test("полный сценарий пошива", async ({ page }) => {
   // 1. Логин
   await page.goto("/login");
   await page.getByLabel("Логин").fill(username);
-  await page.getByLabel("Пароль").fill(password);
+  await page.getByLabel("Пароль", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Войти" }).click();
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
 
@@ -51,7 +51,7 @@ test("полный сценарий пошива", async ({ page }) => {
   await sheet.getByPlaceholder("Например, лён шалфейный").fill(matName);
   await sheet.getByPlaceholder("2,5").fill("5");
   await sheet.getByLabel("Ширина ткани, см").fill("150");
-  await sheet.getByPlaceholder("Необязательно — можно указать позже").fill("3500");
+  await sheet.getByPlaceholder("Необязательно, можно указать позже").fill("3500");
   await sheet.getByRole("button", { name: "Добавить в каталог" }).click();
   await expect(sheet).toBeHidden();
 
@@ -66,10 +66,10 @@ test("полный сценарий пошива", async ({ page }) => {
   expect(materialId).toBeTruthy();
 
   // 3. Подборка с материалом
-  await page.getByRole("link", { name: "Подборки" }).click();
-  await expect(page.getByRole("heading", { name: "Подборки" })).toBeVisible();
+  await page.getByRole("link", { name: "Идеи" }).click();
+  await expect(page.getByRole("heading", { name: "Идеи" })).toBeVisible();
   await page.getByRole("button", { name: "Новая", exact: true }).click();
-  const collSheet = page.getByRole("dialog", { name: "Новая подборка" });
+  const collSheet = page.getByRole("dialog", { name: "Новая идея" });
   await collSheet.getByPlaceholder("Летний гардероб").fill(collName);
   await collSheet.getByRole("button", { name: "Создать" }).click();
   await expect(collSheet).toBeHidden();
@@ -77,7 +77,7 @@ test("полный сценарий пошива", async ({ page }) => {
   await expect(page.getByRole("heading", { name: collName })).toBeVisible();
 
   await page.locator("main").getByRole("button", { name: "Добавить", exact: true }).click();
-  const itemSheet = page.getByRole("dialog", { name: "Элемент подборки" });
+  const itemSheet = page.getByRole("dialog", { name: "Элемент идеи" });
   await itemSheet.getByRole("button", { name: new RegExp(matName) }).click();
   await expect(itemSheet).toBeHidden();
   await expect(page.getByText(matName).first()).toBeVisible();
@@ -85,13 +85,13 @@ test("полный сценарий пошива", async ({ page }) => {
   // 4. Изделие из подборки
   await page.getByRole("button", { name: "Создать изделие" }).click();
   await expect(page.getByRole("heading", { name: collName })).toBeVisible();
-  await expect(page.getByText(/резерв 0/)).toBeVisible();
+  await expect(page.getByText(/отложено 0/)).toBeVisible();
 
   // 5. Резервирование 2,2 м
   await page.getByRole("button", { name: "Зарезервировать" }).click();
   await page.getByLabel("Количество резерва").fill("2.2");
   await page.getByRole("button", { name: "Резерв", exact: true }).click();
-  await expect(page.getByText(/резерв 2,2/)).toBeVisible();
+  await expect(page.getByText(/отложено 2,2/)).toBeVisible();
 
   // 6. Таймер: старт → пауза в глобальной панели → завершение; + ручные 2 часа
   await page.getByRole("button", { name: "Начать работу" }).first().click();

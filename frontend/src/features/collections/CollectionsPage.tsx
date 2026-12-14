@@ -47,7 +47,7 @@ export function CollectionsPage() {
   const activeFilterCount = (q.trim() ? 1 : 0) + (sort !== "created_desc" ? 1 : 0);
   const create = useMutation({
     mutationFn: () => post("/api/v1/collections", { name: name.trim(), description: desc }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); setOpen(false); setName(""); setDesc(""); setNameError(""); toast(t("Подборка создана")); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); setOpen(false); setName(""); setDesc(""); setNameError(""); toast(t("Идея сохранена")); },
     onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
   });
 
@@ -55,8 +55,8 @@ export function CollectionsPage() {
     <div>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Подборки")}</h1>
-          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Мудборды тканей, референсов и идей")}</p>
+          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Идеи")}</h1>
+          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Ткани, фото и ссылки для будущих изделий")}</p>
         </div>
         <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={18} /> {t("Новая")}</GhostButton>
       </div>
@@ -71,13 +71,13 @@ export function CollectionsPage() {
         }} />
       </div>
       {query.isPending ? <SkeletonGrid /> :
-        query.isError ? <ErrorState message={t("Не удалось загрузить подборки")} onRetry={() => query.refetch()} /> :
+        query.isError ? <ErrorState message={t("Не удалось загрузить идеи")} onRetry={() => query.refetch()} /> :
         !visible.length ? (
-          <EmptyState title={activeFilterCount ? t("Ничего не найдено") : t("Соберите свою первую доску")}
+          <EmptyState title={activeFilterCount ? t("Ничего не найдено") : t("Соберите первую идею")}
             text={activeFilterCount ? t("Измените поиск или фильтры.") : t("Соберите ткани, выкройки и референсы для будущего проекта.")}
             action={activeFilterCount
               ? <GhostButton onClick={() => { setQ(""); setSort("created_desc"); }}>{t("Сбросить")}</GhostButton>
-              : <PrimaryButton onClick={() => setOpen(true)}>{t("Создать подборку")}</PrimaryButton>} />
+              : <PrimaryButton onClick={() => setOpen(true)}>{t("Добавить идею")}</PrimaryButton>} />
         ) : (
           <div className="card-grid">
             {visible.map((c: AnyRec) => (
@@ -97,7 +97,7 @@ export function CollectionsPage() {
                 )}
                 <div className="p-3">
                   <h3 className="font-semibold">{c.name}</h3>
-                  <p className="text-sm text-[var(--color-muted)]">{c.items_count} {t("эл., подборка не резервирует материалы")}</p>
+                  <p className="text-sm text-[var(--color-muted)]">{c.items_count} {t("эл., идея не резервирует материалы")}</p>
                 </div>
               </Link>
             ))}
@@ -119,7 +119,7 @@ export function CollectionsPage() {
           <PrimaryButton className="flex-1" onClick={() => { setQ(draftQ); setSort(draftSort); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
         </div>
       </Sheet>
-      <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая подборка")}>
+      <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая идея")}>
         <form className="space-y-4" noValidate onSubmit={(e) => {
           e.preventDefault();
           if (!name.trim()) { setNameError(t("Укажите название")); return; }
@@ -184,12 +184,12 @@ export function CollectionDetailPage({ id }: { id: string }) {
   };
 
   if (query.isPending) return <SkeletonGrid count={4} />;
-  if (query.isError || !c) return <ErrorState message={t("Подборка не найдена")} onRetry={() => query.refetch()} />;
+  if (query.isError || !c) return <ErrorState message={t("Идея не найдена")} onRetry={() => query.refetch()} />;
 
   return (
     <div className="mx-auto max-w-5xl">
       <Link to="/collections" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-[var(--color-muted)]">
-        <ChevronLeft size={18} aria-hidden="true" /> {t("Подборки")}
+        <ChevronLeft size={18} aria-hidden="true" /> {t("Идеи")}
       </Link>
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -200,7 +200,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           <GhostButton onClick={() => setAddOpen(true)}><Plus size={16} /> {t("Добавить")}</GhostButton>
           <PrimaryButton onClick={async () => {
             const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
-            toast(t("Изделие создано из подборки"));
+            toast(t("Изделие создано из идеи"));
             navigate({ to: "/projects/$id", params: { id: p.id } });
           }}>{t("Создать изделие")}</PrimaryButton>
         </div>
@@ -240,13 +240,13 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   <GripVertical size={18} aria-hidden="true" />
                 </button>
                 <span className="text-xs">{it.kind}</span>
-                <button aria-label={t("Удалить элемент подборки")} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
+                <button aria-label={t("Удалить элемент идеи")} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
                   onClick={() => setConfirmItem(it.id)}>
                   <Trash2 size={16} />
                 </button>
               </div>
               {it.thumb_url ? (
-                <img src={it.thumb_url} alt={it.ref_name || t("Элемент подборки")} className="w-full object-cover" loading="lazy" />
+                <img src={it.thumb_url} alt={it.ref_name || t("Элемент идеи")} className="w-full object-cover" loading="lazy" />
               ) : it.kind === "link" ? (
                 <a href={it.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 p-4 font-medium text-[var(--color-success)]">
                   <Link2 size={18} /> {it.title || it.url}
@@ -284,7 +284,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </div>
       )}
 
-      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Элемент подборки")}>
+      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Элемент идеи")}>
         <div className="mb-4 flex flex-wrap gap-2">
           <Pill active={tab === "material"} onClick={() => setTab("material")}>{t("Ткань из каталога")}</Pill>
           <Pill active={tab === "photo"} onClick={() => setTab("photo")}>{t("Фото")}</Pill>
@@ -359,8 +359,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </form>
         )}
       </Sheet>
-      <ConfirmDialog open={!!confirmItem} title={t("Удалить элемент подборки")}
-        text={t("Элемент будет убран из подборки.")}
+      <ConfirmDialog open={!!confirmItem} title={t("Удалить элемент идеи")}
+        text={t("Элемент будет убран из идеи.")}
         onCancel={() => setConfirmItem(null)}
         onConfirm={async () => {
           const itemId = confirmItem; setConfirmItem(null);

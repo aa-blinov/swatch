@@ -64,12 +64,19 @@
   --color-on-error: #330001;
   --color-error-container: #93000A;
   --color-on-error-container: #FFB4AB;
-  --color-line: #434842;
+  --color-line: #8D928A;
   --color-outline-variant: #434842;
+  --color-on-surface: #DFE4DC;
+  --color-on-surface-variant: #C1C9BE;
+  --color-outline: #8D928A;
 }
 
 :root {
   color-scheme: light;
+  /* Базовые роли до запуска dynamic color — те же значения, что даёт seed по умолчанию */
+  --color-on-surface: #181D18;
+  --color-on-surface-variant: #414941;
+  --color-outline: #737872;
 }
 .dark {
   color-scheme: dark;

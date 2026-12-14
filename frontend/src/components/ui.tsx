@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, SlidersHorizontal, X } from "lucide-react";
 import {
   Children, Fragment, cloneElement, isValidElement, useEffect, useId, useMemo, useRef, useState,
   type ReactElement, type ReactNode,
@@ -50,6 +50,63 @@ function useModalFocus(open: boolean, panelRef: { current: HTMLElement | null },
   }, [open, panelRef]);
 }
 
+/** Фото с зумом: щипок двумя пальцами, колесо мыши, двойной тап и кнопки +/−. Сдвиг — при увеличении. */
+function ZoomableImage({ src, alt }: { src: string; alt: string }) {
+  const { t } = useTranslation();
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ dist: number; scale: number } | null>(null);
+  const lastTap = useRef(0);
+  const clamp = (v: number) => Math.min(5, Math.max(1, v));
+  const zoomTo = (scale: number) => setView((v) => {
+    const next = clamp(scale);
+    return next === 1 ? { scale: 1, x: 0, y: 0 } : { ...v, scale: next };
+  });
+  const dist = () => {
+    const [a, b] = [...pointers.current.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  return (
+    <>
+      <div
+        className="flex h-full w-full items-center justify-center"
+        style={{ touchAction: view.scale > 1 ? "none" : "pan-y" }}
+        onWheel={(e) => zoomTo(view.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))}
+        onPointerDown={(e) => {
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          if (pointers.current.size === 2) gesture.current = { dist: dist(), scale: view.scale };
+          const now = Date.now();
+          if (pointers.current.size === 1 && now - lastTap.current < 300) zoomTo(view.scale > 1 ? 1 : 2.5);
+          lastTap.current = now;
+        }}
+        onPointerMove={(e) => {
+          const prev = pointers.current.get(e.pointerId);
+          if (!prev) return;
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pointers.current.size === 2 && gesture.current) {
+            zoomTo(gesture.current.scale * (dist() / gesture.current.dist));
+          } else if (pointers.current.size === 1 && view.scale > 1) {
+            setView((v) => ({ ...v, x: v.x + e.clientX - prev.x, y: v.y + e.clientY - prev.y }));
+          }
+        }}
+        onPointerUp={(e) => { pointers.current.delete(e.pointerId); gesture.current = null; }}
+        onPointerCancel={(e) => { pointers.current.delete(e.pointerId); gesture.current = null; }}
+      >
+        <img src={src} alt={alt} draggable={false}
+          className="max-h-full max-w-full select-none object-contain"
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
+      </div>
+      <div className="absolute bottom-3 right-3 flex flex-col gap-2">
+        <button type="button" onClick={() => zoomTo(view.scale * 1.5)} aria-label={t("lightbox.zoomIn")}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10"><Plus size={22} /></button>
+        <button type="button" onClick={() => zoomTo(view.scale / 1.5)} aria-label={t("lightbox.zoomOut")}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10"><Minus size={22} /></button>
+      </div>
+    </>
+  );
+}
+
 /** Полноэкранный просмотр фото (lightbox): стрелки, Esc, счётчик. */
 export function Lightbox({ images, index, onClose, onIndex, children }: {
   images: { src: string; alt: string }[];
@@ -80,7 +137,7 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
         </button>
       </div>
       <div className="relative flex flex-1 items-center justify-center overflow-hidden px-2 pb-2">
-        <img src={current.src} alt={current.alt} className="max-h-full max-w-full object-contain" />
+        <ZoomableImage key={current.src} src={current.src} alt={current.alt} />
         {images.length > 1 && (
           <>
             <button onClick={() => onIndex(Math.max(0, index - 1))} disabled={index === 0} aria-label={t("lightbox.previous")}
@@ -420,7 +477,7 @@ export function PrimaryButton({ children, onClick, type, disabled, className = "
 }) {
   return (
     <button type={type || "button"} disabled={disabled} onClick={onClick}
-      className={`flex min-h-12 items-center justify-center gap-2 rounded-full bg-[var(--color-ink)] px-6 py-3 text-sm font-semibold text-[var(--color-bg)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 ${className}`}>
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-full bg-[var(--color-primary)] px-6 py-3 text-sm font-semibold text-[var(--color-on-primary)] transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 ${className}`}>
       {children}
     </button>
   );
@@ -505,18 +562,35 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
-const SWATCH_TINTS = ["#EADDFF", "#F3EDF7", "#E7E0EC", "#DDE7F5", "#F2E3E8", "#E6E0EC"];
+/* Тона заглушки выводятся из ролей темы: primary-container с долей tertiary.
+   Текст on-primary-container держит контраст в обеих темах и при смене seed. */
+/** Знак Swatch: образец ткани с зубчатым краем и строчкой. Цвета берутся из ролей темы. */
+export function Logo({ size = 40, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" className={className}>
+      <g transform="rotate(-8 50 50) translate(6 6) scale(.88)">
+        <path d="M8.0 0.0 L16.4 4.5 L24.8 0.0 L33.2 4.5 L41.6 0.0 L50.0 4.5 L58.4 0.0 L66.8 4.5 L75.2 0.0 L83.6 4.5 L92.0 0.0 L100.0 8.0 L95.5 16.4 L100.0 24.8 L95.5 33.2 L100.0 41.6 L95.5 50.0 L100.0 58.4 L95.5 66.8 L100.0 75.2 L95.5 83.6 L100.0 92.0 L92.0 100.0 L83.6 95.5 L75.2 100.0 L66.8 95.5 L58.4 100.0 L50.0 95.5 L41.6 100.0 L33.2 95.5 L24.8 100.0 L16.4 95.5 L8.0 100.0 L0.0 92.0 L4.5 83.6 L0.0 75.2 L4.5 66.8 L0.0 58.4 L4.5 50.0 L0.0 41.6 L4.5 33.2 L0.0 24.8 L4.5 16.4 L0.0 8.0Z" fill="var(--color-primary)" stroke="var(--color-primary)" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M22 50 H78" stroke="var(--color-on-primary)" strokeWidth="3.6" strokeLinecap="round" strokeDasharray="9 6.5" fill="none" />
+      </g>
+    </svg>
+  );
+}
+
+const SWATCH_MIX = [0, 12, 24, 8, 18, 30];
 
 /** Заглушка без фото — плоский «образец ткани»: ровный тон из палитры, без градиентов. */
 export function PhotoFallback({ label, className = "" }: { label: string; className?: string }) {
   const hash = [...label].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-  const tint = SWATCH_TINTS[hash % SWATCH_TINTS.length];
+  const mix = SWATCH_MIX[hash % SWATCH_MIX.length];
   return (
     <div
       className={`flex aspect-[4/5] w-full items-center justify-center p-4 text-center ${className}`}
-      style={{ backgroundColor: tint, color: "var(--color-on-surface)" }}
+      style={{
+        backgroundColor: `color-mix(in oklab, var(--color-tertiary) ${mix}%, var(--color-primary-container))`,
+        color: "var(--color-on-primary-container)",
+      }}
     >
-      <span className="font-display text-xl leading-snug opacity-80">{label}</span>
+      <span className="font-display text-xl leading-snug">{label}</span>
     </div>
   );
 }
