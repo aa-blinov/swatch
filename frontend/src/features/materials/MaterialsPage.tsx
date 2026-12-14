@@ -404,7 +404,10 @@ export function MaterialsPage() {
         items.length === 0 ? (
           <EmptyState title={t("Здесь будет ваша коллекция тканей")}
             text={t("Добавьте первый материал: сфотографируйте ткань, и она появится здесь.")}
-            action={<PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить материал")}</PrimaryButton>} />
+            action={<div className="flex flex-col items-center gap-2">
+              <PrimaryButton onClick={() => setAddOpen(true)}>{t("Добавить материал")}</PrimaryButton>
+              <GhostButton onClick={() => window.dispatchEvent(new Event("swatch-show-onboarding"))}>{t("Как это работает")}</GhostButton>
+            </div>} />
         ) : view === "grid" ? (
           <div className="card-grid">
             {items.map((m: AnyRec) => (

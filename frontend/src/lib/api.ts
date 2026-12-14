@@ -45,6 +45,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       code = data?.error?.code || code;
       message = data?.error?.message || message;
     } catch { /* не JSON */ }
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) window.dispatchEvent(new Event("swatch-unauthorized"));
     if (mutating) notifyError(message);
     throw new ApiError(res.status, code, message);
   }

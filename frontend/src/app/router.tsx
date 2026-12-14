@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ApiError, get } from "../lib/api";
+import { queryClient } from "../lib/query-client";
 
 // Lazy-маршруты: страницы грузятся отдельными чанками по мере навигации
 const MaterialsPage = lazy(() => import("../features/materials/MaterialsPage").then((m) => ({ default: m.MaterialsPage })));
@@ -32,15 +33,28 @@ function withSuspense(Comp: any) {
   };
 }
 
+// Сессию проверяем один раз и кладём в кэш "me": раньше каждый переход между экранами
+// ждал лишний запрос /auth/me. При 401 любого запроса сбрасываем кэш и уводим на вход.
+const AUTH_TTL = 5 * 60 * 1000;
+
 async function requireAuth() {
   try {
-    await get("/api/v1/auth/me");
+    await queryClient.fetchQuery({ queryKey: ["me"], queryFn: () => get("/api/v1/auth/me"), staleTime: AUTH_TTL });
   } catch (e) {
     // Нет сети — показываем кешированную оболочку и таймер; только реальная
     // ошибка авторизации отправляет на форму входа.
     if (e instanceof ApiError && e.status === 0) return;
     throw redirect({ to: "/login" });
   }
+}
+
+// Код страницы начинает грузиться сразу, не дожидаясь ответа /auth/me
+{
+  const path = window.location.pathname;
+  if (path === "/" || path.startsWith("/materials")) void import("../features/materials/MaterialsPage");
+  else if (path.startsWith("/collections")) void import("../features/collections/CollectionsPage");
+  else if (path.startsWith("/projects")) void import("../features/projects/ProjectsPage");
+  else if (path.startsWith("/profile")) void import("../features/profile/ProfilePage");
 }
 
 const rootRoute = createRootRoute();
@@ -125,6 +139,11 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 export const router = createRouter({ routeTree, defaultPreload: "intent", defaultViewTransition: true });
+
+window.addEventListener("swatch-unauthorized", () => {
+  queryClient.removeQueries({ queryKey: ["me"] });
+  if (router.state.location.pathname !== "/login") void router.navigate({ to: "/login" });
+});
 
 declare module "@tanstack/react-router" {
   interface Register { router: typeof router }

@@ -206,13 +206,6 @@ export function Layout() {
     }
   };
   useEffect(() => {
-    if (!me.data || !onboardMaterials.data) return;
-    try {
-      if (localStorage.getItem("swatch-onboarding-done")) return;
-    } catch { /* noop */ }
-    if (Number(onboardMaterials.data.total || 0) === 0) showOnboarding();
-  }, [me.data, onboardMaterials.data]);
-  useEffect(() => {
     const show = () => showOnboarding();
     window.addEventListener("swatch-show-onboarding", show);
     return () => window.removeEventListener("swatch-show-onboarding", show);

@@ -14,10 +14,11 @@ import i18n, { changeLanguage } from "../../lib/i18n";
 import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
 import { useCategories, useMe, useStages, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
+import { queryClient } from "../../lib/query-client";
 
 const TABS = [
-  ["stats", "Статистика"], ["shopping", "Список покупок"], ["history", "История операций"],
-  ["patterns", "Выкройки"], ["settings", "Настройки"], ["backup", "Резервная копия"],
+  ["stats", "Статистика"], ["shopping", "Покупки"], ["patterns", "Выкройки"],
+  ["history", "История"], ["settings", "Настройки"],
 ] as const;
 
 const PERIODS = [
@@ -690,7 +691,7 @@ export function ProfilePage() {
   const [tab, setTab] = useState<string>("stats");
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
-    onSuccess: () => navigate({ to: "/login" }),
+    onSuccess: () => { queryClient.clear(); navigate({ to: "/login" }); },
   });
   return (
     <div className="mx-auto max-w-5xl">
@@ -712,7 +713,7 @@ export function ProfilePage() {
             role="tab"
             aria-selected={tab === k}
             onClick={() => setTab(k)}
-            className={`relative min-h-12 shrink-0 px-3 text-sm font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
+            className={`relative min-h-12 shrink-0 px-2.5 text-sm font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
           >
             {t(v)}
             {tab === k && <span className="animate-underline absolute inset-x-3 -bottom-px h-[3px] rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
@@ -723,8 +724,7 @@ export function ProfilePage() {
       {tab === "shopping" && <ShoppingTab />}
       {tab === "history" && <HistoryTab />}
       {tab === "patterns" && <PatternsTab />}
-      {tab === "settings" && <SettingsTab />}
-      {tab === "backup" && <BackupTab />}
+      {tab === "settings" && <div className="space-y-8"><SettingsTab /><BackupTab /></div>}
     </div>
   );
 }

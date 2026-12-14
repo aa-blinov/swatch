@@ -3,7 +3,7 @@ import "@fontsource/cormorant-garamond/600.css";
 import "@fontsource/roboto/400.css";
 import "@fontsource/roboto/500.css";
 import "@fontsource/roboto/700.css";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,6 +14,7 @@ import i18n from "./lib/i18n";
 import { router } from "./app/router";
 import "./styles/index.css";
 import { installRipple } from "./lib/ripple";
+import { queryClient } from "./lib/query-client";
 
 installRipple();
 
@@ -23,10 +24,6 @@ window.addEventListener("unhandledrejection", (event) => {
   if (!message) return;
   event.preventDefault();
   window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
-});
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30000, refetchOnWindowFocus: true } },
 });
 
 createRoot(document.getElementById("root")!).render(
