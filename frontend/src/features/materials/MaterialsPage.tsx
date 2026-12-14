@@ -393,7 +393,7 @@ export function MaterialsPage() {
                   className="transition-transform duration-300 group-hover:scale-[1.03]" />
                 <div className="p-3">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-semibold leading-snug">{m.name}</h3>
+                    <h3 className="min-w-0 break-words font-semibold leading-snug">{m.name}</h3>
                     {m.archived && (
                       <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-2 py-0.5 text-xs font-semibold">{t("В архиве")}</span>
                     )}
