@@ -3,18 +3,18 @@
 /* MD3 baseline: значения заданы здесь, а при включённом dynamic color
    переопределяются тональными палитрами из seed-цвета (lib/dynamic-color.ts). */
 @theme {
-  --color-primary: #97425D;
+  --color-primary: #AB2C5D;
   --color-on-primary: #FFFFFF;
   --color-primary-container: #FFD9E1;
-  --color-on-primary-container: #3F001A;
-  --color-secondary: #7C535D;
+  --color-on-primary-container: #3F001B;
+  --color-secondary: #94445D;
   --color-tertiary: #8C5000;
   --color-bg: #FFF8F8;
   --color-surface: #FFF8F8;
   --color-surface-container: #FBEAEC;
   --color-ink: #22191B;
-  --color-muted: #613C46;
-  --color-sage: #97425D;
+  --color-muted: #772D46;
+  --color-sage: #AB2C5D;
   --color-powder: #8C5000;
   --color-success: #006D3A;
   --color-error: #BA1A1A;
@@ -85,7 +85,7 @@
   --color-tertiary-container: #FFDCBF;
   --color-on-tertiary-container: #2D1600;
   --color-on-surface: #22191B;
-  --color-on-surface-variant: #613C46;
+  --color-on-surface-variant: #772D46;
   --color-outline: #817476;
 }
 .dark {
