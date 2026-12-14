@@ -3,26 +3,26 @@
 /* MD3 baseline: значения заданы здесь, а при включённом dynamic color
    переопределяются тональными палитрами из seed-цвета (lib/dynamic-color.ts). */
 @theme {
-  --color-primary: #46664B;
+  --color-primary: #97425D;
   --color-on-primary: #FFFFFF;
-  --color-primary-container: #C8ECC9;
-  --color-on-primary-container: #03210C;
-  --color-secondary: #596058;
-  --color-tertiary: #40646B;
-  --color-bg: #F6FBF2;
-  --color-surface: #F6FBF2;
-  --color-surface-container: #EBEFE7;
-  --color-ink: #181D18;
-  --color-muted: #414941;
-  --color-sage: #46664B;
-  --color-powder: #40646B;
+  --color-primary-container: #FFD9E1;
+  --color-on-primary-container: #3F001A;
+  --color-secondary: #7C535D;
+  --color-tertiary: #8C5000;
+  --color-bg: #FFF8F8;
+  --color-surface: #FFF8F8;
+  --color-surface-container: #FBEAEC;
+  --color-ink: #22191B;
+  --color-muted: #613C46;
+  --color-sage: #97425D;
+  --color-powder: #8C5000;
   --color-success: #006D3A;
   --color-error: #BA1A1A;
   --color-on-error: #FFFFFF;
   --color-error-container: #FFDAD6;
   --color-on-error-container: #330001;
-  --color-line: #737872;
-  --color-outline-variant: #C3C8C0;
+  --color-line: #817476;
+  --color-outline-variant: #D2C3C5;
   --font-sans: "Roboto", system-ui, sans-serif;
   --font-display: "Cormorant Garamond", Georgia, serif;
   /* Единая шкала MD3: spacing 4dp и type scale (sp→px для веба). */
@@ -52,41 +52,41 @@
 }
 
 .dark {
-  --color-primary: #ACCFAD;
-  --color-on-primary: #19371F;
-  --color-primary-container: #2F4E34;
-  --color-on-primary-container: #C8ECC9;
-  --color-secondary: #C1C9BE;
-  --color-tertiary: #A7CDD5;
-  --color-bg: #101510;
-  --color-surface: #1C211C;
-  --color-surface-container: #1C211C;
-  --color-ink: #DFE4DC;
-  --color-muted: #C1C9BE;
-  --color-sage: #ACCFAD;
-  --color-powder: #A7CDD5;
+  --color-primary: #FFB1C7;
+  --color-on-primary: #5E1133;
+  --color-primary-container: #7A2A49;
+  --color-on-primary-container: #FFD9E1;
+  --color-secondary: #E3BDC6;
+  --color-tertiary: #FFB878;
+  --color-bg: #191113;
+  --color-surface: #22191B;
+  --color-surface-container: #22191B;
+  --color-ink: #F0DEE0;
+  --color-muted: #E3BDC6;
+  --color-sage: #FFB1C7;
+  --color-powder: #FFB878;
   --color-success: #7DDA9A;
   --color-error: #FFB4AB;
   --color-on-error: #330001;
   --color-error-container: #93000A;
   --color-on-error-container: #FFB4AB;
-  --color-line: #8D928A;
-  --color-outline-variant: #434842;
-  --color-tertiary-container: #274C53;
-  --color-on-tertiary-container: #C2E8F0;
-  --color-on-surface: #DFE4DC;
-  --color-on-surface-variant: #C1C9BE;
-  --color-outline: #8D928A;
+  --color-line: #9F8C90;
+  --color-outline-variant: #514347;
+  --color-tertiary-container: #6A3A00;
+  --color-on-tertiary-container: #FFDCBF;
+  --color-on-surface: #F0DEE0;
+  --color-on-surface-variant: #E3BDC6;
+  --color-outline: #9F8C90;
 }
 
 :root {
   color-scheme: light;
   /* Базовые роли до запуска dynamic color — те же значения, что даёт seed по умолчанию */
-  --color-tertiary-container: #C2E8F0;
-  --color-on-tertiary-container: #001F25;
-  --color-on-surface: #181D18;
-  --color-on-surface-variant: #414941;
-  --color-outline: #737872;
+  --color-tertiary-container: #FFDCBF;
+  --color-on-tertiary-container: #2D1600;
+  --color-on-surface: #22191B;
+  --color-on-surface-variant: #613C46;
+  --color-outline: #817476;
 }
 .dark {
   color-scheme: dark;

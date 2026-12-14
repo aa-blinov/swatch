@@ -4,7 +4,17 @@ import { Hct, TonalPalette, argbFromHex, hexFromArgb } from "@material/material-
  * MD3 dynamic color: роли темы выводятся из seed-цвета через тональные палитры
  * Material Color Utilities, а не задаются жёстко.
  */
-export const DEFAULT_SEED = "#4F6A52";
+export const DEFAULT_SEED = "#D0708C";
+
+/** Готовые палитры для быстрого выбора в настройках. */
+export const SEED_PRESETS: { name: string; hex: string }[] = [
+  { name: "Розовая пудра", hex: "#D0708C" },
+  { name: "Сирень", hex: "#9B7BC9" },
+  { name: "Персик", hex: "#E58E6B" },
+  { name: "Небо", hex: "#5E9BD1" },
+  { name: "Мята", hex: "#4F9C86" },
+  { name: "Шалфей", hex: "#4F6A52" },
+];
 const STORAGE_KEY = "swatch-theme-seed";
 
 export function getSeedColor(): string {

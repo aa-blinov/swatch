@@ -9,7 +9,7 @@ import {
 import {
   ConfirmDialog, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls, SheetActions } from "../../components/ui";
 import { api, del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { getSeedColor, setSeedColor } from "../../lib/dynamic-color";
+import { SEED_PRESETS, getSeedColor, setSeedColor } from "../../lib/dynamic-color";
 import i18n, { changeLanguage } from "../../lib/i18n";
 import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
 import { useCategories, useMe, useStages, toast, usePersistentState } from "../../lib/hooks";
@@ -420,6 +420,7 @@ function SettingsTab() {
   const [currency, setCurrencyValue] = useState<string | null>(null);
   const [rate, setRate] = useState<string | null>(null);
   const [theme, setTheme] = useState<string | null>(null);
+  const [seed, setSeed] = useState(getSeedColor());
   const [tz, setTz] = useState<string | null>(null);
   const [warnH, setWarnH] = useState<string | null>(null);
   const [typesText, setTypesText] = useState<string | null>(null);
@@ -470,9 +471,20 @@ function SettingsTab() {
             </Select>
           </Field>
           <Field label={t("Основной цвет темы")} hint={t("Остальные цвета приложения подбираются под него")}>
-            <input type="color" className={`${inputCls} h-14 cursor-pointer p-1`}
-              defaultValue={getSeedColor()} onChange={(e) => setSeedColor(e.target.value)}
-              aria-label={t("Основной цвет темы")} />
+            <div className="flex flex-wrap items-center gap-3 pt-1" role="radiogroup" aria-label={t("Основной цвет темы")}>
+              {SEED_PRESETS.map((p) => {
+                const active = seed.toLowerCase() === p.hex.toLowerCase();
+                return (
+                  <button key={p.hex} type="button" role="radio" aria-checked={active} aria-label={t(p.name)} title={t(p.name)}
+                    onClick={() => { setSeed(p.hex); setSeedColor(p.hex); }}
+                    style={{ background: p.hex }}
+                    className={`size-10 rounded-full transition-transform active:scale-90 ${active ? "ring-2 ring-[var(--color-ink)] ring-offset-2 ring-offset-[var(--color-surface)]" : ""}`} />
+                );
+              })}
+              <input type="color" className="size-10 cursor-pointer rounded-full border border-[var(--color-outline-variant)] bg-transparent p-0.5"
+                value={seed} onChange={(e) => { setSeed(e.target.value); setSeedColor(e.target.value); }}
+                aria-label={t("Свой цвет")} title={t("Свой цвет")} />
+            </div>
           </Field>
           <Field label={t("settings.language")}>
             <Select className={inputCls} value={i18n.language} onChange={(e) => changeLanguage(e.target.value)} aria-label={t("settings.language")}>
