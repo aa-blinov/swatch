@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import { queryClient } from "../../lib/query-client";
 
 const TABS = [
-  ["stats", "Статистика"], ["shopping", "Покупки"], ["patterns", "Выкройки"],
+  ["stats", "Итоги"], ["shopping", "Покупки"], ["patterns", "Выкройки"],
   ["history", "История"], ["settings", "Настройки"],
 ] as const;
 
@@ -705,7 +705,7 @@ export function ProfilePage() {
         </div>
         <GhostButton className="shrink-0" onClick={() => logout.mutate()}><LogOut size={16} /> {t("Выйти")}</GhostButton>
       </div>
-      <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto border-b border-[var(--color-line)] md:gap-6" role="tablist" aria-label={t("Разделы профиля")}>
+      <div className="no-scrollbar mb-6 flex gap-0 overflow-x-auto border-b border-[var(--color-line)] md:gap-6" role="tablist" aria-label={t("Разделы профиля")}>
         {TABS.map(([k, v]) => (
           <button
             key={k}
@@ -713,10 +713,10 @@ export function ProfilePage() {
             role="tab"
             aria-selected={tab === k}
             onClick={() => setTab(k)}
-            className={`relative min-h-12 shrink-0 px-2.5 text-sm font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
+            className={`relative min-h-12 flex-1 shrink-0 px-1 text-sm md:flex-none md:px-3 font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
           >
             {t(v)}
-            {tab === k && <span className="animate-underline absolute inset-x-3 -bottom-px h-[3px] rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
+            {tab === k && <span className="animate-underline absolute inset-x-1 -bottom-px h-[3px] md:inset-x-3 rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
           </button>
         ))}
       </div>
