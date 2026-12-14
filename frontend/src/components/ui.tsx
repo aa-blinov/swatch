@@ -339,7 +339,8 @@ export function Select({ value, onChange, children, className = "", disabled, ..
 
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxH: number } | null>(null);
+  const menu = usePresence(open, 150);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -351,12 +352,16 @@ export function Select({ value, onChange, children, className = "", disabled, ..
   const reposition = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const panelH = Math.min(320, options.length * 44 + 16);
-    const belowTop = rect.bottom + 6;
-    if (belowTop + panelH <= window.innerHeight) {
-      setPos({ top: belowTop, left: rect.left, width: rect.width });
+    // Список открывается туда, где больше места, и никогда не вылезает за экран
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const wanted = Math.min(320, options.length * 48 + 12);
+    const below = vh - rect.bottom - 12;
+    const above = rect.top - 12;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8));
+    if (below >= wanted || below >= above) {
+      setPos({ top: rect.bottom + 6, left, width: rect.width, maxH: Math.max(96, Math.min(wanted, below)) });
     } else {
-      setPos({ bottom: window.innerHeight - rect.top + 6, left: rect.left, width: rect.width });
+      setPos({ bottom: window.innerHeight - rect.top + 6, left, width: rect.width, maxH: Math.max(96, Math.min(wanted, above)) });
     }
   };
 
@@ -373,16 +378,22 @@ export function Select({ value, onChange, children, className = "", disabled, ..
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) setOpen(false);
     };
-    const onScrollOrResize = () => reposition();
-    document.addEventListener("mousedown", onDown);
+    const onScrollOrResize = (e: Event) => {
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
+      const r = buttonRef.current?.getBoundingClientRect();
+      // Кнопку прокрутили за пределы экрана: закрываем, а не таскаем список за ней
+      if (!r || r.bottom < 0 || r.top > window.innerHeight) { setOpen(false); return; }
+      reposition();
+    };
+    document.addEventListener("pointerdown", onDown);
     window.addEventListener("resize", onScrollOrResize);
     window.addEventListener("scroll", onScrollOrResize, true);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown);
       window.removeEventListener("resize", onScrollOrResize);
       window.removeEventListener("scroll", onScrollOrResize, true);
     };
@@ -450,7 +461,7 @@ export function Select({ value, onChange, children, className = "", disabled, ..
         <span className="truncate">{selectedLabel}</span>
         <ChevronDown size={18} className={`shrink-0 text-[var(--color-muted)] transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && pos && createPortal(
+      {menu.mounted && pos && createPortal(
         <div
           ref={panelRef}
           tabIndex={-1}
@@ -459,8 +470,8 @@ export function Select({ value, onChange, children, className = "", disabled, ..
           aria-label={(rest["aria-label"] as string) || t("common.chooseValue")}
           aria-activedescendant={options[highlight] ? `${listId}-opt-${highlight}` : undefined}
           onKeyDown={onListKeyDown}
-          className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-sm border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
-          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width }}
+          className={`${menu.closing ? "animate-fade-out" : "animate-fade"} fixed z-[80] overflow-y-auto overscroll-contain rounded-sm border border-[var(--color-outline-variant)] bg-[var(--color-surface-container)] p-1 shadow-xl outline-none`}
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxH }}
         >
           {options.map((opt, i) => (
             <button
@@ -473,12 +484,14 @@ export function Select({ value, onChange, children, className = "", disabled, ..
               disabled={opt.disabled}
               onMouseEnter={() => setHighlight(i)}
               onClick={() => choose(i)}
-              className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-base ${
-                i === highlight ? "bg-[var(--color-bg)] font-semibold" : ""
+              className={`ripple flex min-h-12 w-full items-center justify-between gap-2 rounded-xs px-3 py-2 text-left text-base ${
+                i === selectedIndex
+                  ? "bg-[var(--color-primary-container)] font-semibold text-[var(--color-on-primary-container)]"
+                  : i === highlight ? "bg-[color-mix(in_srgb,var(--color-ink)_8%,transparent)]" : ""
               } ${opt.disabled ? "opacity-40" : ""}`}
             >
               <span className="truncate">{opt.label}</span>
-              {i === selectedIndex && <Check size={18} className="shrink-0 text-[var(--color-success)]" />}
+              {i === selectedIndex && <Check size={18} className="shrink-0" />}
             </button>
           ))}
           {options.length === 0 && <p className="px-3 py-2 text-[var(--color-muted)]">{t("common.noOptions")}</p>}

@@ -455,8 +455,10 @@ export function MaterialsPage() {
                 onChange={(e) => setDraftPriceTo(e.target.value)} aria-label={t("Максимальная цена материала")} />
             </div>
           </div>
-          <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
-          <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
+          <div className="flex flex-wrap gap-2">
+            <Pill active={draftOnlyStock} onClick={() => setDraftOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
+            <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
+          </div>
           <SheetActions className="flex gap-2">
             <GhostButton className="flex-1" onClick={resetFilters}>{t("Сбросить")}</GhostButton>
             <PrimaryButton className="flex-1" onClick={applyFilters}>{t("Показать")}</PrimaryButton>
