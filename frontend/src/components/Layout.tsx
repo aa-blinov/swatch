@@ -454,23 +454,15 @@ export function Layout() {
         <div className="grid grid-cols-5">
           <NavItem to="/" indicator icon={<Layers size={22} />} label={t("nav.materials")} active={pathname === "/"} />
           <NavItem to="/collections" indicator icon={<FolderOpen size={22} />} label={t("nav.collections")} active={pathname.startsWith("/collections")} />
-          <span className="relative flex items-center justify-center">
-            <button
-              type="button"
-              onClick={onCenterTimer}
-              aria-label={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
-              title={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
-              className="absolute -top-4 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
-            >
-              {session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
-              {session && (
-                <span className="font-mono text-xs font-bold leading-none tabular-nums">
-                  {clock(elapsed).replace(/^00:/, "")}
-                </span>
-              )}
-            </button>
-            <span className="pointer-events-none absolute bottom-1.5 text-sm font-medium text-[var(--color-muted)]">{t("nav.timer")}</span>
-          </span>
+          <button type="button" onClick={onCenterTimer}
+            aria-label={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
+            title={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
+            className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-sm px-1 text-sm font-medium ${session ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
+            <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${session ? "bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]" : ""}`}>
+              {session?.status === "running" ? <Pause size={22} /> : <Play size={22} />}
+            </span>
+            <span className={session ? "font-mono tabular-nums" : ""}>{session ? clock(elapsed).replace(/^00:/, "") : t("nav.timer")}</span>
+          </button>
           <NavItem to="/projects" indicator icon={<Scissors size={22} />} label={t("nav.projects")} active={pathname.startsWith("/projects")} />
           <NavItem to="/profile" indicator icon={<User size={22} />} label={t("nav.profile")} active={pathname.startsWith("/profile")} />
         </div>
