@@ -1,4 +1,4 @@
-import { currencySymbol } from "./currency";
+import { currencySymbol, symbolOf } from "./currency";
 import i18n from "./i18n";
 
 export { getCurrency, setCurrency } from "./currency";
@@ -20,7 +20,7 @@ export function num(v: number | string | null | undefined): string {
 export function money(v: number | string | null | undefined, currency = ""): string {
   if (v === null || v === undefined || v === "") return i18n.t("format.priceUnknown");
   const n = typeof v === "string" ? Number(v) : v;
-  return `${numberFormat().format(n)} ${currency || currencySymbol()}`;
+  return `${numberFormat().format(n)} ${currency ? symbolOf(currency) : currencySymbol()}`;
 }
 
 export function durationRu(seconds: number): string {

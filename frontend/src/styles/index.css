@@ -237,16 +237,32 @@ input[type="checkbox"], input[type="radio"] {
 .card-grid > :nth-child(7) { animation-delay: 240ms; }
 .card-grid > :nth-child(n+8) { animation-delay: 280ms; }
 
-/* Отклик на нажатие: мягкое «вдавливание». Через scale, как и утилиты Tailwind, без конфликта transform */
+/* Состояния MD3: hover-слой 8% и ripple от точки касания (рисует src/lib/ripple.ts).
+   Оба слоя идут background-image, поэтому не конфликтуют с цветом и тенью компонента. */
+@property --rr { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --ra { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+@keyframes ripple-grow {
+  0% { --rr: 0px; --ra: 20%; }
+  55% { --rr: var(--rmax, 120px); --ra: 14%; }
+  100% { --rr: var(--rmax, 120px); --ra: 0%; }
+}
 button:not(:disabled):not(.sheet-handle):not(.inset-0),
 a.md3-card, [role="tab"] {
-  transition: scale 0.18s var(--ease-out), background-color 0.2s ease, border-color 0.2s ease,
-    color 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+  background-image: var(--ripple-layer, linear-gradient(transparent, transparent));
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease,
+    opacity 0.2s ease, box-shadow 0.2s ease;
 }
-button:not(:disabled):not(.sheet-handle):not(.inset-0):active,
-a.md3-card:active {
-  scale: 0.97;
-  transition-duration: 0.08s;
+@media (hover: hover) {
+  button:not(:disabled):not(.sheet-handle):not(.inset-0):hover,
+  a.md3-card:hover, [role="tab"]:hover {
+    background-image: var(--ripple-layer, linear-gradient(transparent, transparent)),
+      linear-gradient(color-mix(in srgb, currentColor 8%, transparent), color-mix(in srgb, currentColor 8%, transparent));
+  }
+}
+.ripple {
+  --ripple-layer: radial-gradient(circle at var(--rx, 50%) var(--ry, 50%),
+    color-mix(in srgb, currentColor var(--ra), transparent) var(--rr), transparent calc(var(--rr) + 1px));
+  animation: ripple-grow 0.55s var(--ease-out) both;
 }
 
 /* Смена экрана: мягкое растворение, остальное (шапка, навигация) остаётся на месте */
@@ -272,7 +288,7 @@ a.md3-card:active {
   }
   .animate-sheet-out { animation: fade-out 0.12s linear both; }
   .animate-toast { animation: toast-fade 3.5s linear both; }
-  button:not(:disabled):active, a.md3-card:active { scale: 1; }
+  .ripple { animation: none; --rr: var(--rmax, 120px); --ra: 12%; }
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.1s; animation-delay: 0s; }
 }
 

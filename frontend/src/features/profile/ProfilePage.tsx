@@ -72,9 +72,9 @@ function StatsTab() {
         ))}
         {period === "custom" && (
           <span className="flex flex-wrap items-center gap-2">
-            <input type="date" className={`${inputCls} w-auto rounded-full`} value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label={t("Дата начала периода")} />
+            <input type="date" className={`${inputCls} w-auto rounded-full!`} value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label={t("Дата начала периода")} />
             <span className="text-[var(--color-muted)]">—</span>
-            <input type="date" className={`${inputCls} w-auto rounded-full`} value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label={t("Дата окончания периода")} />
+            <input type="date" className={`${inputCls} w-auto rounded-full!`} value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label={t("Дата окончания периода")} />
           </span>
         )}
       </div>

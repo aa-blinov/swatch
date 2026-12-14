@@ -16,6 +16,10 @@ export function getCurrency(): string {
   return currentCurrency;
 }
 
+export function symbolOf(code: string): string {
+  return SYMBOLS[code] || code;
+}
+
 export function currencySymbol(): string {
   return SYMBOLS[currentCurrency] || currentCurrency;
 }

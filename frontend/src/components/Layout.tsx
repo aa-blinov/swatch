@@ -354,7 +354,7 @@ export function Layout() {
             <p className="mt-2 text-sm text-[var(--color-muted)]">{onboardingCurrent.text}</p>
             {onboardingCurrent.done && (
               <p className="mt-3 flex items-center gap-2 text-sm font-medium text-[var(--color-success)]">
-                <CheckCircle2 size={18} aria-label={t("onboarding.done")} /> {t("onboarding.done")}
+                <CheckCircle2 size={18} aria-hidden="true" /> {t("onboarding.stepDone")}
               </p>
             )}
           </div>

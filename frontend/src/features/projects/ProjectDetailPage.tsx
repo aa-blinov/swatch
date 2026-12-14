@@ -511,9 +511,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
         <ChevronLeft size={18} aria-hidden="true" /> {t("Изделия")}
       </Link>
       <div className="md3-card order-1">
-        <div className="hidden md:block">
-          <ImgWithFallback src={p.primary_media_url} alt={p.name} className="max-h-80" />
-        </div>
+        {p.primary_media_url && (
+          <div className="hidden md:block">
+            <ImgWithFallback src={p.primary_media_url} alt={p.name} className="max-h-80" />
+          </div>
+        )}
         <div className="p-4 md:p-6">
           <div className="flex items-start gap-3 md:gap-4">
             <label className="relative h-20 w-20 shrink-0 cursor-pointer overflow-hidden rounded-sm bg-[var(--color-bg)] md:h-28 md:w-28"
@@ -545,7 +547,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   <>
                     <span className="relative text-xs font-medium text-[var(--color-success)]">
                       <CheckCircle2 size={14} className="absolute right-full top-0.5 mr-1" aria-hidden="true" />
-                      {t("Завершено")}{p.completed_at ? `, ${dateRu(p.completed_at)}` : ""}
+                      {p.status === "completed" && p.completed_at
+                        ? dateRu(p.completed_at)
+                        : `${t("Завершено")}${p.completed_at ? `, ${dateRu(p.completed_at)}` : ""}`}
                     </span>
                     {p.cost_snapshot && (
                       <span className="text-xs text-[var(--color-muted)]">

@@ -13,6 +13,9 @@ import i18n from "./lib/i18n";
 
 import { router } from "./app/router";
 import "./styles/index.css";
+import { installRipple } from "./lib/ripple";
+
+installRipple();
 
 // Любой непойманный промис мутации получает error-toast, а не тихий сбой в консоли.
 window.addEventListener("unhandledrejection", (event) => {

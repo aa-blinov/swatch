@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ConfirmDialog, EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Lightbox, Pill, PrimaryButton,
-  Select, Sheet, SkeletonGrid, inputCls, SheetActions } from "../../components/ui";
+  Select, Sheet, SkeletonGrid, inputCls, SheetActions, IconButton } from "../../components/ui";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
 import { useCategories, toast, usePersistentState } from "../../lib/hooks";
@@ -340,18 +340,14 @@ export function MaterialsPage() {
       <div className="mb-4 flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
-          <input className={`${inputCls} rounded-full pl-11 pr-12`} placeholder={t("Поиск…")} value={q}
+          <input className={`${inputCls} rounded-full! pl-11 pr-12`} placeholder={t("Поиск…")} value={q}
             onChange={(e) => setQ(e.target.value)} aria-label={t("Поиск материалов")} />
           {q && (
-            <button type="button" aria-label={t("Очистить поиск")} title={t("Очистить поиск")}
-              className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full text-[var(--color-muted)]"
-              onClick={() => setQ("")}>
-              <X size={18} />
-            </button>
+            <IconButton label={t("Очистить поиск")} onClick={() => setQ("")} className="absolute right-1 top-1/2 -translate-y-1/2"><X size={18} /></IconButton>
           )}
         </label>
         <span className="hidden shrink-0 md:block">
-          <Select className={`${inputCls} w-auto rounded-full`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label={t("Сортировка")}>
+          <Select className={`${inputCls} w-auto rounded-full!`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label={t("Сортировка")}>
             <option value="created_desc">{t("Сначала новые")}</option>
             <option value="name">{t("По названию")}</option>
             <option value="price">{t("По стоимости")}</option>
@@ -368,10 +364,9 @@ export function MaterialsPage() {
           {(priceFrom || priceTo) && <GhostButton onClick={() => { setPriceFrom(""); setPriceTo(""); }}>{t("Сбросить цену")}</GhostButton>}
         </div>
         <FilterButton onClick={openFilters} count={activeFilterCount} className="w-12 px-0 md:hidden" />
-        <button onClick={() => setView(view === "grid" ? "list" : "grid")} aria-label={t("Переключить вид")}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)]">
+        <IconButton label={t("Переключить вид")} variant="outlined" onClick={() => setView(view === "grid" ? "list" : "grid")}>
           {view === "grid" ? <List size={20} /> : <LayoutGrid size={20} />}
-        </button>
+        </IconButton>
       </div>
 
       <div className="no-scrollbar mb-4 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">

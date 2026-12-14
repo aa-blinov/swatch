@@ -215,9 +215,7 @@ export function Sheet({ open, onClose, title, children }: {
         </button>
         <div className="mb-4 flex items-center justify-between">
           <h2 id={titleId} className="font-display text-2xl">{title}</h2>
-          <button onClick={onClose} aria-label={t("common.close")} className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-bg)]">
-            <X size={20} />
-          </button>
+          <IconButton label={t("common.close")} onClick={onClose} variant="tonal"><X size={20} /></IconButton>
         </div>
         {children}
       </div>
@@ -286,8 +284,9 @@ export function Field({ label, children, hint, error }: { label: string; childre
     if (Object.keys(props).length) content = cloneElement(child, props);
   }
   return (
-    <div>
-      <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{label}</span>
+    <div className="relative pt-2">
+      {/* MD3 outlined: подпись сидит на верхней рамке; нижняя половина плашки в цвет поля, верхняя прозрачна */}
+      <span className="pointer-events-none absolute left-3 top-0 z-[1] px-1 text-xs font-medium leading-4 text-[var(--color-muted)] [background:linear-gradient(to_bottom,transparent_50%,var(--color-surface-container)_50%)]">{label}</span>
       {content}
       {hint && <span id={hintId} className="mt-1 block text-xs text-[var(--color-muted)]">{hint}</span>}
       {error && <span id={errorId} role="alert" className="mt-1 block text-xs font-medium text-[var(--color-error)]">{error}</span>}
@@ -509,6 +508,43 @@ export function GhostButton({ children, onClick, className = "", title, disabled
       className={`flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}>
       {children}
     </button>
+  );
+}
+
+/** Иконочная кнопка 48×48 (MD3 icon button): plain, outlined или tonal. Подпись обязательна: это aria-label и title. */
+export function IconButton({ label, onClick, children, variant = "plain", className = "", disabled }: {
+  label: string; onClick?: () => void; children: ReactNode; variant?: "plain" | "outlined" | "tonal";
+  className?: string; disabled?: boolean;
+}) {
+  const look = variant === "outlined"
+    ? "border border-[var(--color-line)] bg-[var(--color-surface)]"
+    : variant === "tonal" ? "bg-[var(--color-bg)]" : "text-[var(--color-muted)]";
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label}
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full disabled:opacity-40 ${look} ${className}`}>
+      {children}
+    </button>
+  );
+}
+
+/** Сегментированный переключатель (MD3 segmented button) со скользящим индикатором. */
+export function Segmented<T extends string>({ value, options, onChange, label }: {
+  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string;
+}) {
+  const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const n = options.length;
+  return (
+    <div className="relative flex rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-1" role="group" aria-label={label}>
+      <span aria-hidden="true"
+        className="absolute inset-y-1 left-1 rounded-full bg-[var(--color-primary-container)] transition-transform duration-300 ease-[var(--ease-emph)]"
+        style={{ width: `calc((100% - 0.5rem) / ${n})`, transform: `translateX(${index * 100}%)` }} />
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}
+          className={`relative min-h-12 flex-1 rounded-full text-sm font-semibold ${o.value === value ? "text-[var(--color-on-primary-container)]" : "text-[var(--color-muted)]"}`}>
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }
 

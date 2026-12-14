@@ -62,7 +62,7 @@ export function CollectionsPage() {
       <div className="mb-4 flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
-          <input className={`${inputCls} rounded-full pl-11`} placeholder={t("Поиск…")}
+          <input className={`${inputCls} rounded-full! pl-11`} placeholder={t("Поиск…")}
             value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Поиск…")} />
         </label>
         <FilterButton className="md:hidden" count={activeFilterCount} onClick={() => {
