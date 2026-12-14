@@ -42,14 +42,49 @@ export async function queueTimerAction(type: OutboxRow["type"], payload: Record<
   });
 }
 
+// StrictMode монтирует хуки дважды: без общего замка два слушателя 'online'
+// отправляли одну и ту же очередь параллельно (тройные complete и 409 на start).
+let inFlight: Promise<boolean> | null = null;
+
+type SortedRow = { row: OutboxRow; phase: number; order: number };
+
+/**
+ * Порядок фаз зависит от того, какой id несёт complete:
+ * - complete реальной сессии должен уйти до start, иначе start получит 409;
+ * - complete локальной сессии — после start, чтобы locals id успел стать реальным.
+ */
+export function orderRows(rows: OutboxRow[]): OutboxRow[] {
+  const localIds = new Set(rows.filter((r) => r.type === "timer_start")
+    .map((r) => String(r.payload.__local_id || "")).filter(Boolean));
+  const sorted: SortedRow[] = rows.map((row, order) => {
+    const referencesLocal = localIds.has(String(row.payload.session_id || ""));
+    let phase: number;
+    if (row.type === "timer_start") phase = 1;
+    else if (referencesLocal) phase = 2;
+    else phase = 0; // действия над реальной сессией до запуска новой
+    return { row, phase, order };
+  });
+  return sorted
+    .sort((a, b) => a.phase - b.phase || a.row.created_at - b.row.created_at || a.order - b.order)
+    .map((s) => s.row);
+}
+
 /**
  * Синхронизация офлайн-действий таймера при появлении сети.
- * Idempotent: серверные ошибки валидации не останавливают остальные действия,
- * а повторяемая отправка start при уже активной сессии игнорируется.
+ * Действия над реальной сессией уходят до start, а действия над локальной —
+ * после, с подстановкой серверного id из `__local_id`. Idempotent: серверные
+ * ошибки валидации не останавливают остальные действия.
  */
-export async function syncOutbox(): Promise<boolean> {
-  const rows = await db.outbox.orderBy("created_at").toArray();
+export function syncOutbox(): Promise<boolean> {
+  if (inFlight) return inFlight;
+  inFlight = runSyncOutbox().finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+async function runSyncOutbox(): Promise<boolean> {
+  const rows = orderRows(await db.outbox.orderBy("created_at").toArray());
   if (!rows.length) return true;
+
   const idMap = new Map<string, string>();
   for (const row of rows) {
     try {
@@ -63,17 +98,18 @@ export async function syncOutbox(): Promise<boolean> {
         const sid = String(row.payload.session_id || "");
         const realId = idMap.get(sid) || sid;
         const action = row.type.replace("timer_", "");
-        await api(`/api/v1/work-sessions/${realId}/${action}`, { method: "POST" });
+        // Время действия фиксируется в момент офлайн-нажатия, а не в момент синхронизации.
+        const at = String(row.payload.at || new Date(row.created_at).toISOString());
+        await api(`/api/v1/work-sessions/${realId}/${action}`, {
+          method: "POST", body: JSON.stringify({ at }),
+        });
       }
       await db.outbox.delete(row.id);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) return false; // ещё офлайн
-      if (e instanceof ApiError && e.code === "active_session_exists") {
-        await db.outbox.delete(row.id);
-        continue;
-      }
+      // 400/404/409: сессия уже завершена/заменена или активна — не блокируем очередь.
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-        await db.outbox.delete(row.id); // битое действие не блокирует очередь
+        await db.outbox.delete(row.id);
         continue;
       }
       return false;

@@ -15,6 +15,11 @@ function csrfToken(): string {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
+/** Ошибки мутаций показываются централизованно, даже если вызывающий код не ловит Promise. */
+function notifyError(message: string) {
+  window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && typeof init.body === "string") headers.set("Content-Type", "application/json");
@@ -23,11 +28,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const token = csrfToken();
     if (token) headers.set("X-CSRF-Token", token);
   }
+  const mutating = !["GET", "HEAD"].includes(method);
   let res: Response;
   try {
     res = await fetch(path, { ...init, headers, credentials: "same-origin" });
   } catch {
-    throw new ApiError(0, "offline", i18n.t("Нет соединения с сервером"));
+    const error = new ApiError(0, "offline", i18n.t("Нет соединения с сервером"));
+    if (mutating) notifyError(error.message);
+    throw error;
   }
   if (!res.ok) {
     let code = "http_error";
@@ -37,6 +45,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       code = data?.error?.code || code;
       message = data?.error?.message || message;
     } catch { /* не JSON */ }
+    if (mutating) notifyError(message);
     throw new ApiError(res.status, code, message);
   }
   if (res.status === 204) return undefined as T;
@@ -76,7 +85,9 @@ export async function uploadMedia(file: File, ownerType?: string, ownerId?: stri
   const res = await fetch(path, { method: "POST", body: form, headers, credentials: "same-origin" });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error?.code || "upload_failed", data?.error?.message || i18n.t("Не удалось загрузить файл"));
+    const message = data?.error?.message || i18n.t("Не удалось загрузить файл");
+    notifyError(message);
+    throw new ApiError(res.status, data?.error?.code || "upload_failed", message);
   }
   return res.json();
 }

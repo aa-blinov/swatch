@@ -1,4 +1,7 @@
+import { currencySymbol } from "./currency";
 import i18n from "./i18n";
+
+export { getCurrency, setCurrency } from "./currency";
 
 function locale(): string {
   return (i18n.language || "ru").toLowerCase().startsWith("ru") ? "ru-KZ" : "en-US";
@@ -14,10 +17,10 @@ export function num(v: number | string | null | undefined): string {
   return numberFormat().format(n);
 }
 
-export function money(v: number | string | null | undefined, currency = "₸"): string {
+export function money(v: number | string | null | undefined, currency = ""): string {
   if (v === null || v === undefined || v === "") return i18n.t("format.priceUnknown");
   const n = typeof v === "string" ? Number(v) : v;
-  return `${numberFormat().format(n)} ${currency}`;
+  return `${numberFormat().format(n)} ${currency || currencySymbol()}`;
 }
 
 export function durationRu(seconds: number): string {

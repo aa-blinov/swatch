@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Camera, Check, CheckCircle2, ChevronRight, FolderOpen, Layers, ListChecks, Pause, Play, Plus, Scissors, Share, Square, Timer, User, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertCircle, Camera, Check, CheckCircle2, FolderOpen, Info, Layers, ListChecks, Pause, Play, Plus, Scissors, Share, Square, Timer, User, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+/** Центральная кнопка: повторное нажатие после паузы завершает сессию. */
+const STOP_REPEAT_MS = 5000;
 
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
 import { get, type AnyRec } from "../lib/api";
-import { clock } from "../lib/format";
-import { toast, useMe, useStages } from "../lib/hooks";
+import { clock, setCurrency } from "../lib/format";
+import { toast, toastError, useMe, useStages, type ToastKind } from "../lib/hooks";
 import { Field, GhostButton, PrimaryButton, Select, Sheet, inputCls } from "./ui";
 import { useTheme } from "../lib/theme";
 
@@ -16,7 +19,7 @@ function NavItem({ to, icon, label, active, indicator = false }: {
 }) {
   return (
     <Link to={to} aria-current={active ? "page" : undefined}
-      className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-3 text-[11px] font-medium sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${
+      className={`flex flex-col items-center justify-center gap-1 rounded-lg px-3 text-xs font-medium sm:flex-row sm:gap-2 sm:px-4 sm:text-sm ${
         indicator ? "min-h-20" : "min-h-12"
       } ${active ? "text-[var(--color-ink)]" : "text-[var(--color-muted)]"}`}>
       {indicator ? (
@@ -35,12 +38,14 @@ export function Layout() {
   useTheme(me.data?.settings?.theme);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { session, act, localPending } = useActiveSession();
+  useEffect(() => { setCurrency(me.data?.settings?.currency); }, [me.data?.settings?.currency]);
   const ticking = session?.status === "running";
   const now = useNowTicking(!!ticking);
   const [addOpen, setAddOpen] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const navigate = useNavigate();
-  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; text: string; kind: ToastKind }[]>([]);
+  const lastToast = useRef<{ message: string; kind: ToastKind; at: number } | null>(null);
   const [deferredInstall, setDeferredInstall] = useState<any>(null);
   const [installVisible, setInstallVisible] = useState(false);
   const [isIos, setIsIos] = useState(false);
@@ -91,9 +96,14 @@ export function Layout() {
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
     const onToast = (e: Event) => {
-      const msg = (e as CustomEvent<string>).detail;
-      const id = Date.now() + Math.random();
-      setToasts((t) => [...t, { id, text: msg }]);
+      const detail = (e as CustomEvent<string | { message: string; kind: ToastKind }>).detail;
+      const value = typeof detail === "string" ? { message: detail, kind: "success" as ToastKind } : detail;
+      const now = Date.now();
+      if (lastToast.current && lastToast.current.message === value.message
+        && lastToast.current.kind === value.kind && now - lastToast.current.at < 800) return;
+      lastToast.current = { message: value.message, kind: value.kind, at: now };
+      const id = now + Math.random();
+      setToasts((t) => [...t, { id, text: value.message, kind: value.kind }]);
       window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
     };
     window.addEventListener("swatch-toast", onToast);
@@ -104,18 +114,35 @@ export function Layout() {
     };
   }, []);
 
+  const lastTimerAction = useRef<{ type: string; at: number } | null>(null);
   const elapsed = session ? sessionElapsed(session, now) : 0;
+  const stopOnNextTap = !!session && session.status === "paused"
+    && lastTimerAction.current?.type === "pause"
+    && Date.now() - lastTimerAction.current.at < STOP_REPEAT_MS;
+  const hasSession = !!session;
+  useEffect(() => {
+    document.documentElement.style.setProperty("--bottom-reserved", hasSession ? "15.5rem" : "9rem");
+    return () => { document.documentElement.style.removeProperty("--bottom-reserved"); };
+  }, [hasSession]);
 
   const pauseOrResume = async () => {
     if (!session) return;
     try {
       if (session.status === "running") {
+        lastTimerAction.current = { type: "pause", at: Date.now() };
         await act("pause", { session_id: session.id }, { ...session, status: "paused", started_at: null, accumulated_seconds: elapsed });
+        toast(t("timer.pauseRepeatHint"), "info");
+      } else if (lastTimerAction.current?.type === "pause"
+        && Date.now() - lastTimerAction.current.at < STOP_REPEAT_MS) {
+        lastTimerAction.current = { type: "complete", at: Date.now() };
+        await act("complete", { session_id: session.id }, null);
+        toast(t("timer.sessionFinished"));
       } else {
+        lastTimerAction.current = { type: "resume", at: Date.now() };
         await act("resume", { session_id: session.id }, { ...session, status: "running", started_at: new Date().toISOString() });
       }
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("timer.actionFailed"));
+      toastError(e, t("timer.actionFailed"));
     }
   };
 
@@ -137,7 +164,7 @@ export function Layout() {
       setTimerSheetOpen(false);
       toast(t("timer.started", { name: project.name }));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("timer.startFailed"));
+      toastError(e, t("timer.startFailed"));
     }
   };
 
@@ -147,6 +174,8 @@ export function Layout() {
   };
 
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState(0);
+  const showOnboarding = () => { setOnboardingStep(0); setOnboardingOpen(true); };
   const onboardMaterials = useQuery({
     queryKey: ["onboarding-materials"],
     queryFn: () => get<AnyRec>("/api/v1/materials?page_size=1"),
@@ -178,10 +207,10 @@ export function Layout() {
     try {
       if (localStorage.getItem("swatch-onboarding-done")) return;
     } catch { /* noop */ }
-    if (Number(onboardMaterials.data.total || 0) === 0) setOnboardingOpen(true);
+    if (Number(onboardMaterials.data.total || 0) === 0) showOnboarding();
   }, [me.data, onboardMaterials.data]);
   useEffect(() => {
-    const show = () => setOnboardingOpen(true);
+    const show = () => showOnboarding();
     window.addEventListener("swatch-show-onboarding", show);
     return () => window.removeEventListener("swatch-show-onboarding", show);
   }, []);
@@ -190,29 +219,30 @@ export function Layout() {
     {
       icon: <Camera size={20} />, title: t("onboarding.step1Title"), text: t("onboarding.step1Text"),
       done: Number(onboardMaterials.data?.total || 0) > 0,
-      action: () => { setOnboardingOpen(false); navigate({ to: "/", search: { add: "material" } }); },
+      action: () => { dismissOnboarding(true); navigate({ to: "/", search: { add: "material" } }); },
     },
     {
       icon: <ListChecks size={20} />, title: t("onboarding.step2Title"), text: t("onboarding.step2Text"),
       done: !!firstMaterial?.composition,
-      action: firstMaterial ? () => { setOnboardingOpen(false); (navigate as any)({ to: `/materials/${firstMaterial.id}` }); } : null,
+      action: firstMaterial ? () => { dismissOnboarding(true); (navigate as any)({ to: `/materials/${firstMaterial.id}` }); } : null,
     },
     {
       icon: <FolderOpen size={20} />, title: t("onboarding.step3Title"), text: t("onboarding.step3Text"),
       done: (onboardCollections.data || []).length > 0,
-      action: () => { setOnboardingOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); },
+      action: () => { dismissOnboarding(true); navigate({ to: "/collections", search: { add: "collection" } }); },
     },
     {
       icon: <Scissors size={20} />, title: t("onboarding.step4Title"), text: t("onboarding.step4Text"),
       done: Number(onboardProjects.data?.total || 0) > 0,
-      action: () => { setOnboardingOpen(false); navigate({ to: "/projects", search: { add: "project" } }); },
+      action: () => { dismissOnboarding(true); navigate({ to: "/projects", search: { add: "project" } }); },
     },
     {
       icon: <Timer size={20} />, title: t("onboarding.step5Title"), text: t("onboarding.step5Text"),
       done: (onboardSessions.data || []).length > 0,
-      action: null,
+      action: () => { dismissOnboarding(true); setTimerSheetOpen(true); },
     },
   ];
+  const onboardingCurrent = onboardingSteps[onboardingStep];
 
   return (
     <div className="min-h-dvh bg-[var(--color-bg)] pb-[calc(6.5rem+env(safe-area-inset-bottom))] text-[var(--color-ink)] md:pb-8">
@@ -220,14 +250,14 @@ export function Layout() {
       <header className="sticky top-0 z-30 border-b border-[var(--color-line)] bg-[var(--color-bg)] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3">
           <Link to="/" className="flex items-center gap-2" aria-label={t("nav.homeAria")}>
-            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--color-sage)] text-[var(--color-ink)]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-sage)] text-[var(--color-ink)]">
               <Scissors size={20} />
             </span>
             <span className="font-display text-3xl leading-none">Swatch</span>
           </Link>
           {!online && (
             <span className="rounded-full bg-[var(--color-powder)] px-3 py-1 text-xs font-semibold" role="status">
-              {t("Нет сети")}{localPending ? ` · ${t("timer.offlineSuffix")}` : ""}
+              {t("Нет сети")}{localPending ? `, ${t("timer.offlineSuffix")}` : ""}
             </span>
           )}
           <nav className="ml-auto hidden items-center gap-1 md:flex" aria-label={t("nav.mainAria")}>
@@ -242,9 +272,9 @@ export function Layout() {
       <main className="mx-auto w-full max-w-7xl px-4 pt-5">
         {/* Подсказка установки PWA: Android — нативный prompt, iOS — инструкция */}
         {installVisible && (
-          <div className="mb-4 rounded-3xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4" role="status">
+          <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-4" role="status">
             <div className="flex items-start gap-3">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-sage)] text-[var(--color-ink)]">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[var(--color-sage)] text-[var(--color-ink)]">
                 <Scissors size={22} />
               </span>
               <div className="min-w-0 flex-1">
@@ -288,7 +318,7 @@ export function Layout() {
               {session.project_name ? (
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{session.project_name}</span>
-                  <span className="block text-xs opacity-70">{session.stage_name || t("timer.workNoStage")}{localPending ? ` · ${t("timer.offlineSuffix")}` : ""}</span>
+                  <span className="block text-xs opacity-70">{session.stage_name || t("timer.workNoStage")}{localPending ? `, ${t("timer.offlineSuffix")}` : ""}</span>
                 </span>
               ) : (
                 <span className="text-sm font-semibold">{t("timer.activeSessionFallback")}</span>
@@ -302,52 +332,62 @@ export function Layout() {
             <button aria-label={t("timer.stopSession")}
               onClick={async () => {
                 try { await act("complete", { session_id: session.id }, null); toast(t("timer.sessionFinished")); }
-                catch (e) { toast(e instanceof Error ? e.message : t("common.error")); }
+                catch (e) { toastError(e, t("common.error")); }
               }}
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/30">
               <Square size={16} />
             </button>
           </div>
           {session.is_long_running && (
-            <p className="mt-2 rounded-2xl bg-[var(--color-powder)] px-4 py-2 text-center text-sm text-[var(--color-ink)]">
+            <p className="mt-2 rounded-lg bg-[var(--color-powder)] px-4 py-2 text-center text-sm text-[var(--color-ink)]">
               {t("timer.longRunning", { hours: Math.floor(elapsed / 3600) })}
             </p>
           )}
         </div>
       )}
 
-      {/* Онбординг: чек-лист первого запуска и повторный показ из настроек */}
+      {/* Онбординг: пошаговый гид первого запуска и повторный показ из настроек */}
       <Sheet open={onboardingOpen} onClose={() => dismissOnboarding(true)} title={t("onboarding.title")}>
         <div className="space-y-4">
           <p className="text-sm text-[var(--color-muted)]">{t("onboarding.subtitle")}</p>
-          <ol className="space-y-2">
-            {onboardingSteps.map((step) => (
-              <li key={step.title}>
-                <button
-                  type="button"
-                  disabled={!step.action}
-                  onClick={step.action || undefined}
-                  className={`flex w-full items-center gap-3 rounded-2xl border border-[var(--color-line)] bg-[var(--color-bg)] p-3 text-left transition ${step.action ? "active:scale-[0.99]" : "cursor-default opacity-80"}`}
-                >
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--color-sage)]/40 text-[var(--color-ink)]">
-                    {step.icon}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold">{step.title}</span>
-                    <span className="block text-sm text-[var(--color-muted)]">{step.text}</span>
-                  </span>
-                  {step.done ? (
-                    <CheckCircle2 size={22} className="shrink-0 text-[var(--color-success)]" aria-label={t("onboarding.done")} />
-                  ) : step.action ? (
-                    <ChevronRight size={20} className="shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
-                  ) : null}
-                </button>
-              </li>
-            ))}
-          </ol>
-          <div className="flex gap-2">
-            <GhostButton className="flex-1" onClick={() => dismissOnboarding(true)}>{t("onboarding.skip")}</GhostButton>
-            <PrimaryButton className="flex-1" onClick={() => dismissOnboarding(true)}>{t("onboarding.done")}</PrimaryButton>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-medium text-[var(--color-muted)]" aria-live="polite">
+              {t("onboarding.stepOf", { current: onboardingStep + 1, total: onboardingSteps.length })}
+            </p>
+            <div className="flex flex-1 gap-1" role="progressbar" aria-valuemin={1}
+              aria-valuemax={onboardingSteps.length} aria-valuenow={onboardingStep + 1}
+              aria-label={t("onboarding.title")}>
+              {onboardingSteps.map((_, i) => (
+                <span key={i} className={`h-1 flex-1 rounded-full ${i <= onboardingStep ? "bg-[var(--color-ink)]" : "bg-[var(--color-line)]"}`} />
+              ))}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-bg)] p-5">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-sage)]/40 text-[var(--color-ink)]">
+              {onboardingCurrent.icon}
+            </span>
+            <h3 className="mt-3 font-display text-2xl leading-tight">{onboardingCurrent.title}</h3>
+            <p className="mt-2 text-sm text-[var(--color-muted)]">{onboardingCurrent.text}</p>
+            {onboardingCurrent.done && (
+              <p className="mt-3 flex items-center gap-2 text-sm font-medium text-[var(--color-success)]">
+                <CheckCircle2 size={18} aria-label={t("onboarding.done")} /> {t("onboarding.done")}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {onboardingStep > 0 && (
+              <GhostButton onClick={() => setOnboardingStep((i) => i - 1)}>{t("onboarding.back")}</GhostButton>
+            )}
+            {onboardingCurrent.action && (
+              <GhostButton onClick={onboardingCurrent.action}>{t("onboarding.openScreen")}</GhostButton>
+            )}
+            <GhostButton onClick={() => dismissOnboarding(true)}>{t("onboarding.skip")}</GhostButton>
+            <PrimaryButton className="flex-1" onClick={() => {
+              if (onboardingStep === onboardingSteps.length - 1) dismissOnboarding(true);
+              else setOnboardingStep((i) => i + 1);
+            }}>
+              {onboardingStep === onboardingSteps.length - 1 ? t("onboarding.done") : t("onboarding.next")}
+            </PrimaryButton>
           </div>
         </div>
       </Sheet>
@@ -359,7 +399,7 @@ export function Layout() {
             {t("timer.sheetHint")}
           </p>
           {pickableProjects.length === 0 ? (
-            <p className="rounded-2xl bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
+            <p className="rounded-lg bg-[var(--color-bg)] px-4 py-3 text-sm text-[var(--color-muted)]">
               {t("timer.noActiveProjects")}
             </p>
           ) : (
@@ -390,10 +430,31 @@ export function Layout() {
       {/* FAB */}
       <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
         {addOpen && (
-          <div className="animate-fade mb-3 flex gap-2 whitespace-nowrap rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] p-2" role="menu">
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>{t("timer.menuMaterial")}</button>
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>{t("timer.menuProject")}</button>
-            <button className="inline-flex min-h-12 items-center rounded-full px-4 py-2 text-sm font-semibold" onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>{t("timer.menuCollection")}</button>
+          <div className="animate-fade absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2" role="menu">
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuMaterial")}</span>
+              <button role="menuitem" aria-label={t("timer.menuMaterial")}
+                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>
+                <Layers size={18} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuProject")}</span>
+              <button role="menuitem" aria-label={t("timer.menuProject")}
+                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { add: "project" } }); }}>
+                <Scissors size={18} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-3 py-1 text-xs font-medium shadow-sm">{t("timer.menuCollection")}</span>
+              <button role="menuitem" aria-label={t("timer.menuCollection")}
+                className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                onClick={() => { setAddOpen(false); navigate({ to: "/collections", search: { add: "collection" } }); }}>
+                <FolderOpen size={18} />
+              </button>
+            </div>
           </div>
         )}
         <button onClick={() => setAddOpen((v) => !v)} aria-label={t("common.add")} title={t("common.add")} aria-expanded={addOpen}
@@ -411,13 +472,13 @@ export function Layout() {
             <button
               type="button"
               onClick={onCenterTimer}
-              aria-label={session ? (session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")) : t("timer.startTimer")}
-              title={session ? (session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")) : t("timer.startTimer")}
-              className="absolute -top-5 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
+              aria-label={!session ? t("timer.startTimer") : stopOnNextTap ? t("timer.stopSession") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
+              title={!session ? t("timer.startTimer") : stopOnNextTap ? t("timer.stopSession") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
+              className="absolute -top-4 flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition active:scale-95"
             >
-              {session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
+              {stopOnNextTap ? <Square size={22} /> : session?.status === "running" ? <Pause size={24} /> : <Play size={24} />}
               {session && (
-                <span className="font-mono text-[10px] font-bold leading-none tabular-nums">
+                <span className="font-mono text-xs font-bold leading-none tabular-nums">
                   {clock(elapsed).replace(/^00:/, "")}
                 </span>
               )}
@@ -430,13 +491,21 @@ export function Layout() {
 
       {/* Тосты */}
       <div className="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col gap-2 md:inset-x-auto md:bottom-6 md:left-auto md:right-6 md:w-96" aria-live="polite">
-        {toasts.map((toastItem) => (
-          <div key={toastItem.id} className="flex items-center gap-2 rounded-full bg-[var(--color-ink)] py-2 pl-4 pr-2 text-sm font-medium text-[var(--color-bg)]">
-            <Check size={16} className="shrink-0 text-[var(--color-sage)]" />
-            <span className="min-w-0 flex-1">{toastItem.text}</span>
+        {toasts.map((item) => (
+          <div key={item.id} role={item.kind === "error" ? "alert" : "status"}
+            className={`flex items-center gap-2 rounded-full py-2 pl-4 pr-2 text-sm font-medium ${
+              item.kind === "error"
+                ? "bg-[var(--color-error)] text-[var(--color-on-error)]"
+                : "bg-[var(--color-ink)] text-[var(--color-bg)]"}`}>
+            {item.kind === "error"
+              ? <AlertCircle size={16} className="shrink-0" />
+              : item.kind === "info"
+                ? <Info size={16} className="shrink-0 text-[var(--color-sage)]" />
+                : <Check size={16} className="shrink-0 text-[var(--color-sage)]" />}
+            <span className="min-w-0 flex-1">{item.text}</span>
             <button type="button" aria-label={t("common.closeNotification")} title={t("common.close")}
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
-              onClick={() => setToasts((list) => list.filter((x) => x.id !== toastItem.id))}>
+              onClick={() => setToasts((list) => list.filter((x) => x.id !== item.id))}>
               <X size={16} />
             </button>
           </div>

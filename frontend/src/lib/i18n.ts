@@ -1,6 +1,8 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
+import { currencySymbol } from "./currency";
+
 import enFromRu from "./i18n-en.json";
 
 const enCommon = {
@@ -46,6 +48,7 @@ const enCommon = {
   },
   timer: {
     pauseTitle: "Pause",
+    pauseRepeatHint: "Tap again to finish the session",
     resumeTitle: "Resume",
     stopSession: "Finish session",
     pauseTimer: "Pause timer",
@@ -98,7 +101,7 @@ const ruCommon = {
     delete: "Удалить",
     add: "Добавить",
     create: "Создать",
-    edit: "Edit",
+    edit: "Изменить",
     loading: "Загрузка…",
     none: "Нет вариантов",
     notSpecified: "Не указано",
@@ -133,6 +136,7 @@ const ruCommon = {
   },
   timer: {
     pauseTitle: "Пауза",
+    pauseRepeatHint: "Повторное нажатие завершит сессию",
     resumeTitle: "Продолжить",
     stopSession: "Завершить сессию",
     pauseTimer: "Пауза таймера",
@@ -267,8 +271,12 @@ const enExtra = {
     step4Title: "Create your first project",
     step4Text: "Pick materials, enter the planned metres — the cost estimate appears right away.",
     step5Title: "Sew with the timer",
-    step5Text: "The central button at the bottom starts and pauses time tracking from any screen.",
+    step5Text: "The central button at the bottom starts tracking, pauses it, and finishes the session on the next tap.",
     skip: "Skip",
+    next: "Next",
+    back: "Back",
+    openScreen: "Go to screen",
+    stepOf: "Step {{current}} of {{total}}",
     done: "Got it",
     showAgain: "Show the guide again",
     firstAddSlice: "Add fabric first",
@@ -363,8 +371,12 @@ const ruExtra = {
     step4Title: "Создайте первое изделие",
     step4Text: "Выберите материалы, введите плановый метраж — предварительная себестоимость появится сразу.",
     step5Title: "Шейте с таймером",
-    step5Text: "Центральная кнопка внизу экрана запускает и ставит учёт времени на паузу с любого экрана.",
+    step5Text: "Центральная кнопка внизу экрана запускает учёт времени, ставит его на паузу, а повторное нажатие завершает сессию.",
     skip: "Пропустить",
+    next: "Далее",
+    back: "Назад",
+    openScreen: "Перейти на экран",
+    stepOf: "Шаг {{current}} из {{total}}",
     done: "Понятно",
     showAgain: "Показать обучение снова",
     firstAddSlice: "Сначала добавить ткань",
@@ -388,6 +400,7 @@ const stored = (() => {
   try { return localStorage.getItem("swatch-language"); } catch { return null; }
 })();
 const initialLng = stored || (navigator.language || "").toLowerCase().startsWith("ru") ? (stored || "ru") : "en";
+document.documentElement.lang = initialLng;
 
 void i18n.use(initReactI18next).init({
   resources: { en: { translation: en }, ru: { translation: ru } },
@@ -398,8 +411,16 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 });
 
+// Подписи полей содержат знак валюты; заменяем его на символ активной валюты.
+const rawT = i18n.t.bind(i18n);
+(i18n as any).t = (...args: any[]) => {
+  const value = rawT(...(args as [any]));
+  return typeof value === "string" ? value.replace(/₸/g, currencySymbol()) : value;
+};
+
 export function changeLanguage(lng: string) {
   try { localStorage.setItem("swatch-language", lng); } catch { /* noop */ }
+  document.documentElement.lang = lng;
   void i18n.changeLanguage(lng);
 }
 export { initialLng };

@@ -42,6 +42,7 @@ from app.api.schemas import (
     SessionManualIn,
     SessionPatch,
     SessionStartIn,
+    TimerEventIn,
     SettingsPatch,
     ShoppingIn,
     StageChangeIn,
@@ -1160,7 +1161,7 @@ def start_session_ep(body: SessionStartIn, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(body.project_id))
     s = start_session(db, user_id=user.id, project=p, stage_id=uq(body.stage_id),
-                      hourly_rate=body.hourly_rate)
+                      hourly_rate=body.hourly_rate, at=body.at if body else None)
     db.commit()
     return session_ser(db, user, s)
 
@@ -1181,22 +1182,25 @@ def own_session(db, user, sid):
 
 
 @router.post("/work-sessions/{sid}/pause")
-def pause_ep(sid: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    s = pause_session(db, own_session(db, user, sid))
+def pause_ep(sid: str, body: TimerEventIn | None = None, db: Session = Depends(get_db),
+             user: User = Depends(get_current_user)):
+    s = pause_session(db, own_session(db, user, sid), at=body.at if body else None)
     db.commit()
     return session_ser(db, user, s)
 
 
 @router.post("/work-sessions/{sid}/resume")
-def resume_ep(sid: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    s = resume_session(db, own_session(db, user, sid))
+def resume_ep(sid: str, body: TimerEventIn | None = None, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    s = resume_session(db, own_session(db, user, sid), at=body.at if body else None)
     db.commit()
     return session_ser(db, user, s)
 
 
 @router.post("/work-sessions/{sid}/complete")
-def complete_session_ep(sid: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    s = complete_session(db, own_session(db, user, sid))
+def complete_session_ep(sid: str, body: TimerEventIn | None = None, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    s = complete_session(db, own_session(db, user, sid), at=body.at if body else None)
     db.commit()
     return session_ser(db, user, s)
 

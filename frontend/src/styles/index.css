@@ -1,24 +1,71 @@
 @import "tailwindcss";
 
+/* MD3 baseline: значения заданы здесь, а при включённом dynamic color
+   переопределяются тональными палитрами из seed-цвета (lib/dynamic-color.ts). */
 @theme {
-  --color-bg: #F8F7F4;
-  --color-surface: #FFFFFF;
-  --color-ink: #292825;
-  --color-muted: #6E6E68;
-  --color-sage: #A8B5A2;
-  --color-powder: #D7B8A7;
-  --color-success: #527A64;
-  --color-line: #E8E5DF;
-  --font-sans: "Manrope", system-ui, sans-serif;
-  --font-display: "Cormorant Garamond", serif;
+  --color-primary: #46664B;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #C8ECC9;
+  --color-on-primary-container: #03210C;
+  --color-secondary: #596058;
+  --color-tertiary: #40646B;
+  --color-bg: #F6FBF2;
+  --color-surface: #F6FBF2;
+  --color-surface-container: #EBEFE7;
+  --color-ink: #181D18;
+  --color-muted: #414941;
+  --color-sage: #46664B;
+  --color-powder: #40646B;
+  --color-success: #006D3A;
+  --color-error: #BA1A1A;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #330001;
+  --color-line: #737872;
+  --color-outline-variant: #C3C8C0;
+  --font-sans: "Roboto", system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  /* Единая шкала MD3: spacing 4dp и type scale (sp→px для веба). */
+  --spacing: 0.25rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 1.75rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl: 2rem;
+  --text-4xl--line-height: 2.5rem;
 }
 
 .dark {
-  --color-bg: #171614;
-  --color-surface: #23211E;
-  --color-ink: #F0EDE6;
-  --color-muted: #A49F96;
-  --color-line: #37342F;
+  --color-primary: #ACCFAD;
+  --color-on-primary: #19371F;
+  --color-primary-container: #2F4E34;
+  --color-on-primary-container: #C8ECC9;
+  --color-secondary: #C1C9BE;
+  --color-tertiary: #A7CDD5;
+  --color-bg: #101510;
+  --color-surface: #1C211C;
+  --color-surface-container: #1C211C;
+  --color-ink: #DFE4DC;
+  --color-muted: #C1C9BE;
+  --color-sage: #ACCFAD;
+  --color-powder: #A7CDD5;
+  --color-success: #7DDA9A;
+  --color-error: #FFB4AB;
+  --color-on-error: #330001;
+  --color-error-container: #93000A;
+  --color-on-error-container: #FFB4AB;
+  --color-line: #434842;
+  --color-outline-variant: #434842;
 }
 
 :root {
@@ -58,8 +105,8 @@ body {
 
 /* Поверхности браузера — часть дизайн-системы: выделение, каретка, скроллбар */
 ::selection {
-  background: var(--color-sage);
-  color: #292825;
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
 }
 input, textarea, select {
   caret-color: var(--color-success);
@@ -75,23 +122,39 @@ input[type="checkbox"], input[type="radio"] {
 *::-webkit-scrollbar-thumb { background: var(--color-sage); border-radius: 999px; }
 *::-webkit-scrollbar-track { background: transparent; }
 
-/* Masonry без JS: колонки, карточка не разрывается */
-.masonry {
+/* MD3 filled card: surface-container + outline-variant, радиус 12 */
+.md3-card {
+  overflow: hidden;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 12px;
+  background: var(--color-surface-container);
+}
+
+/* Pinterest-кладка: колонки разной высоты без пустот под короткими карточками */
+.card-grid {
   column-count: 2;
   column-gap: 12px;
 }
+.card-grid > * {
+  break-inside: avoid;
+  margin: 0 0 12px;
+}
+/* Разная высота превью: 3/4, 1/1, 4/5, 2/3 — ритм образцов ткани */
+.card-grid > :nth-child(4n+2) > a > :first-child,
+.card-grid > :nth-child(4n+2) > :not(a):first-child { aspect-ratio: 1 / 1; }
+.card-grid > :nth-child(4n+3) > a > :first-child,
+.card-grid > :nth-child(4n+3) > :not(a):first-child { aspect-ratio: 4 / 5; }
+.card-grid > :nth-child(4n+4) > a > :first-child,
+.card-grid > :nth-child(4n+4) > :not(a):first-child { aspect-ratio: 2 / 3; }
 @media (min-width: 768px) {
-  .masonry { column-count: 3; column-gap: 16px; }
+  .card-grid { column-count: 3; column-gap: 16px; }
+  .card-grid > * { margin-bottom: 16px; }
 }
 @media (min-width: 1024px) {
-  .masonry { column-count: 4; }
+  .card-grid { column-count: 4; }
 }
 @media (min-width: 1440px) {
-  .masonry { column-count: 6; }
-}
-.masonry > * {
-  break-inside: avoid;
-  margin-bottom: 12px;
+  .card-grid { column-count: 5; }
 }
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -109,9 +172,16 @@ input[type="checkbox"], input[type="radio"] {
 .animate-sheet { animation: sheet-in 0.25s cubic-bezier(0.2, 0, 0, 1); }
 .animate-fade { animation: fade-in 0.2s cubic-bezier(0.2, 0, 0, 1); }
 
+/* Контрастная обводка на обеих темах и на тёмных кнопках: светлый зазор + тёмная линия */
 :focus-visible {
-  outline: 2px solid var(--color-sage);
+  outline: 3px solid var(--color-ink);
   outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--color-bg);
+}
+/* Ручка шита: фокус виден по цвету полосы, без прямоугольной рамки */
+.sheet-handle:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

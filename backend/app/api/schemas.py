@@ -167,6 +167,11 @@ class SessionStartIn(BaseModel):
     project_id: str
     stage_id: str | None = None
     hourly_rate: Decimal | None = None
+    at: datetime | None = None
+
+
+class TimerEventIn(BaseModel):
+    at: datetime | None = None
 
 
 class SessionManualIn(BaseModel):

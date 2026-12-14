@@ -1,21 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Camera, CheckCircle2, Clock3, Pause, Play, Plus, Square, Star, Trash2, TrendingDown, TrendingUp,
+  Camera, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, List, MoreHorizontal, Pause, Play, Plus, Square, Star, Trash2, TrendingDown, TrendingUp,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  Field, GhostButton, ImgWithFallback, Lightbox, Pill, PrimaryButton, Select, Sheet, SkeletonGrid, inputCls,
+  ConfirmDialog, Field, GhostButton, ImgWithFallback, Lightbox, Pill, PrimaryButton, Select, Sheet, SkeletonGrid, inputCls,
 } from "../../components/ui";
-import { useActiveSession } from "../timer/useTimer";
+import { useActiveSession, useNowTicking } from "../timer/useTimer";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { PROJECT_STATUSES, UNITS, clock, dateRu, durationRu, money, num } from "../../lib/format";
 import { useStages, toast } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
+const SESSION_STATUS: Record<string, string> = {
+  completed: "Завершено",
+  running: "В работе",
+  paused: "Пауза",
+};
+
 /* ---------------- таймер ---------------- */
-function TimerPanel({ project, sessions }: { project: AnyRec; sessions: AnyRec[] }) {
+function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; sessions: AnyRec[]; confirmDelete: (sessionId: string) => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { session, act } = useActiveSession();
@@ -23,17 +29,22 @@ function TimerPanel({ project, sessions }: { project: AnyRec; sessions: AnyRec[]
   const [stageId, setStageId] = useState("");
   const [manH, setManH] = useState("");
   const [manM, setManM] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualError, setManualError] = useState("");
   const [editSid, setEditSid] = useState<string | null>(null);
   const [editMin, setEditMin] = useState("");
   const [rateInput, setRateInput] = useState(project.hourly_rate != null ? String(project.hourly_rate) : "");
+  const [rateError, setRateError] = useState("");
+  const [rateSaving, setRateSaving] = useState(false);
   useEffect(() => {
     setRateInput(project.hourly_rate != null ? String(project.hourly_rate) : "");
   }, [project.hourly_rate]);
 
   const mine = session && session.project_id === project.id ? session : null;
+  const now = useNowTicking(mine?.status === "running");
   const elapsedNow = mine
     ? mine.status === "running" && mine.started_at
-      ? mine.accumulated_seconds + Math.max(0, Math.floor((Date.now() - new Date(mine.started_at).getTime()) / 1000))
+      ? mine.accumulated_seconds + Math.max(0, Math.floor((now - new Date(mine.started_at).getTime()) / 1000))
       : mine.accumulated_seconds
     : 0;
   const totalSeconds = (project.total_work_seconds || 0) + (mine && mine.status !== "completed" ? elapsedNow - (sessions.find((s) => s.id === mine.id)?.elapsed_seconds || 0) : 0);
@@ -46,26 +57,35 @@ function TimerPanel({ project, sessions }: { project: AnyRec; sessions: AnyRec[]
     qc.invalidateQueries({ queryKey: ["work-sessions"] });
   };
 
+  const startChanging = useRef(false);
+  const [startPending, setStartPending] = useState(false);
+  const [finishPending, setFinishPending] = useState(false);
   const startOrChange = async () => {
+    if (startChanging.current) return;
+    startChanging.current = true;
+    setStartPending(true);
     try {
-      if (mine && (mine.status === "running" || mine.status === "paused")) {
-        await act("pause", { session_id: mine.id }, null).catch(() => undefined);
-        const done = await post(`/api/v1/work-sessions/${mine.id}/complete`, {});
-        void done;
-        const s = await post("/api/v1/work-sessions/start", { project_id: project.id, stage_id: stageId || null });
-        void s;
-      } else {
-        await post("/api/v1/work-sessions/start", { project_id: project.id, stage_id: stageId || null });
-      }
+      const changing = !!mine && (mine.status === "running" || mine.status === "paused");
+      if (mine) await act("complete", { session_id: mine.id }, null);
+      const localId = crypto.randomUUID();
+      await act("start", { project_id: project.id, stage_id: stageId || null, __local_id: localId }, {
+        id: localId, project_id: project.id, project_name: project.name,
+        status: "running", accumulated_seconds: 0, started_at: new Date().toISOString(),
+        stage_name: (stages.data || []).find((s: AnyRec) => s.id === stageId)?.name || "",
+        hourly_rate: mine?.hourly_rate ?? project.hourly_rate ?? null,
+      });
       invalidate();
-      toast(t("Сессия запущена"));
+      toast(t(changing ? "Этап изменён" : "Сессия запущена"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("Не удалось запустить таймер"));
+      toast(e instanceof Error ? e.message : t("Не удалось запустить таймер"), "error");
+    } finally {
+      startChanging.current = false;
+      setStartPending(false);
     }
   };
 
   return (
-    <section id="project-timer" className="order-3 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Таймер работы")}>
+    <section id="project-timer" className="order-3 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Таймер работы")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-2xl">{t("Рабочее время")}</h2>
         <span className="rounded-full bg-[var(--color-bg)] px-3 py-1 text-sm font-medium">
@@ -73,108 +93,147 @@ function TimerPanel({ project, sessions }: { project: AnyRec; sessions: AnyRec[]
         </span>
       </div>
       <form
-        className="mt-3 flex flex-wrap items-center gap-2"
+        className="mt-3 space-y-2"
+        noValidate
         onSubmit={async (e) => {
           e.preventDefault();
+          if (rateSaving) return;
+          const value = rateInput.trim() ? Number(rateInput.replace(",", ".")) : null;
+          if (value !== null && Number.isNaN(value)) { setRateError(t("Ставка должна быть числом")); return; }
+          setRateError("");
+          setRateSaving(true);
           try {
-            const value = rateInput.trim() ? Number(rateInput.replace(",", ".")) : null;
-            if (value !== null && Number.isNaN(value)) { toast(t("Ставка должна быть числом")); return; }
             await patch(`/api/v1/projects/${project.id}`, { name: project.name, hourly_rate: value });
             invalidate();
             toast(t("Ставка изделия сохранена"));
           } catch (err) {
-            toast(err instanceof Error ? err.message : t("Не удалось сохранить ставку"));
+            toast(err instanceof Error ? err.message : t("Не удалось сохранить ставку"), "error");
+          } finally {
+            setRateSaving(false);
           }
         }}
       >
-        <label className="text-sm font-medium text-[var(--color-muted)]" htmlFor="project-rate">{t("Ставка изделия, ₸/ч")}</label>
+        <label className="block text-sm font-medium text-[var(--color-muted)]" htmlFor="project-rate">{t("Ставка изделия, ₸/ч")}</label>
         <input
           id="project-rate"
-          className="min-h-12 w-32 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4"
+          className={inputCls}
           inputMode="decimal" placeholder={t("не задана")} value={rateInput}
-          onChange={(e) => setRateInput(e.target.value)} aria-label={t("Почасовая ставка изделия")}
+          onChange={(e) => { setRateInput(e.target.value); setRateError(""); }} aria-label={t("Почасовая ставка изделия")}
+          aria-invalid={!!rateError}
         />
-        <PrimaryButton type="submit">{t("Сохранить ставку")}</PrimaryButton>
-        <p className="w-full text-xs leading-snug text-[var(--color-muted)]">
+        {rateError && <p className="text-xs text-[var(--color-error)]" role="alert">{rateError}</p>}
+        <PrimaryButton type="submit" className="w-full" disabled={rateSaving}>
+          {rateSaving ? t("Сохранение…") : t("Сохранить ставку")}
+        </PrimaryButton>
+        <p className="text-xs leading-snug text-[var(--color-muted)]">
           {t("Новые сессии возьмут эту ставку. Уже записанное время и завершённые изделия не изменятся.")}
         </p>
       </form>
       <div className="mt-3 grid grid-cols-2 gap-2 text-center">
-        <div className="rounded-2xl bg-[var(--color-bg)] p-3">
+        <div className="rounded-lg bg-[var(--color-bg)] p-3">
           <div className="font-mono text-2xl font-bold tabular-nums">{clock(elapsedNow)}</div>
-          <div className="text-xs text-[var(--color-muted)]">{t("Текущая сессия")}{mine?.stage_name ? ` · ${mine.stage_name}` : ""}</div>
+          <div className="text-xs text-[var(--color-muted)]">{t("Текущая сессия")}{mine?.stage_name ? `, ${mine.stage_name}` : ""}</div>
         </div>
-        <div className="rounded-2xl bg-[var(--color-bg)] p-3">
+        <div className="rounded-lg bg-[var(--color-bg)] p-3">
           <div className="text-2xl font-bold">{durationRu(totalSeconds)}</div>
-          <div className="text-xs text-[var(--color-muted)]">{t("Всего над изделием")}{runningCost !== null ? t("· работа {{cost}}", { cost: money(runningCost) }) : ""}</div>
+          <div className="text-xs text-[var(--color-muted)]">{t("Всего над изделием")}{runningCost !== null ? t(", работа {{cost}}", { cost: money(runningCost) }) : ""}</div>
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Select className={`${inputCls} w-auto flex-1`} value={stageId} onChange={(e) => setStageId(e.target.value)} aria-label={t("Этап работы")}>
+      <div className="mt-4 space-y-2">
+        <Select className={inputCls} value={stageId} onChange={(e) => setStageId(e.target.value)} aria-label={t("Этап работы")}>
           <option value="">{t("Без этапа")}</option>
           {(stages.data || []).map((s: AnyRec) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </Select>
         {!mine ? (
-          <PrimaryButton onClick={startOrChange}><Play size={18} /> {t("Начать работу")}</PrimaryButton>
+          <PrimaryButton className="w-full" disabled={startPending} onClick={startOrChange}><Play size={18} /> {t("Начать работу")}</PrimaryButton>
         ) : (
           <>
             {mine.status === "running" ? (
-              <GhostButton onClick={async () => { await act("pause", { session_id: mine.id }, { ...mine, status: "paused", started_at: null, accumulated_seconds: elapsedNow }); invalidate(); }}>
+              <GhostButton className="w-full" onClick={async () => { await act("pause", { session_id: mine.id }, { ...mine, status: "paused", started_at: null, accumulated_seconds: elapsedNow }); invalidate(); }}>
                 <Pause size={18} /> {t("Пауза")}
               </GhostButton>
             ) : (
-              <PrimaryButton onClick={async () => { await act("resume", { session_id: mine.id }, { ...mine, status: "running", started_at: new Date().toISOString() }); invalidate(); }}>
+              <PrimaryButton className="w-full" onClick={async () => { await act("resume", { session_id: mine.id }, { ...mine, status: "running", started_at: new Date().toISOString() }); invalidate(); }}>
                 <Play size={18} /> {t("Продолжить")}
               </PrimaryButton>
             )}
-            <GhostButton onClick={async () => { await act("complete", { session_id: mine.id }, null); invalidate(); toast(t("Сессия завершена")); }}>
-              <Square size={16} /> {t("Завершить")}
-            </GhostButton>
-            <GhostButton onClick={startOrChange}>{t("Сменить этап")}</GhostButton>
+            <div className="grid grid-cols-2 gap-2">
+              <GhostButton disabled={finishPending || startPending} onClick={async () => {
+                if (finishPending) return;
+                setFinishPending(true);
+                try {
+                  await act("complete", { session_id: mine.id }, null);
+                  invalidate(); toast(t("Сессия завершена"));
+                } finally {
+                  setFinishPending(false);
+                }
+              }}>
+                <Square size={16} /> {t("Завершить")}
+              </GhostButton>
+              <GhostButton disabled={startPending} onClick={startOrChange}>{t("Сменить этап")}</GhostButton>
+            </div>
           </>
         )}
       </div>
       {session && session.project_id !== project.id && (
-        <p className="mt-3 rounded-2xl bg-[var(--color-powder)] px-4 py-3 text-sm">
+        <p className="mt-3 rounded-lg bg-[var(--color-powder)] px-4 py-3 text-sm">
           {t("Активна сессия по другому изделию — завершите её в панели внизу экрана, чтобы начать эту.")}
         </p>
       )}
 
-      <details className="mt-4">
-        <summary className="cursor-pointer py-2 font-semibold">{t("Добавить время вручную")}</summary>
-        <form className="mt-2 flex gap-2" onSubmit={async (e) => {
-          e.preventDefault();
-          const secs = (Number(manH || 0) * 60 + Number(manM || 0)) * 60;
-          if (!secs) { toast(t("Укажите продолжительность")); return; }
-          await post("/api/v1/work-sessions/manual", { project_id: project.id, duration_seconds: secs, stage_id: stageId || null });
-          invalidate(); setManH(""); setManM(""); toast(t("Время добавлено"));
-        }}>
-          <input className={inputCls} inputMode="numeric" placeholder={t("Часы")} value={manH} onChange={(e) => setManH(e.target.value)} aria-label={t("Часы вручную")} />
-          <input className={inputCls} inputMode="numeric" placeholder={t("Минуты")} value={manM} onChange={(e) => setManM(e.target.value)} aria-label={t("Минуты вручную")} />
-          <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
-        </form>
-      </details>
+      <div className="mt-4 space-y-2">
+        <GhostButton className="w-full justify-start" onClick={() => setManualOpen((v) => !v)} aria-expanded={manualOpen}>
+          <Plus size={18} /> {t("Добавить время вручную")}
+        </GhostButton>
+        {manualOpen && (
+          <form className="space-y-2" noValidate onSubmit={async (e) => {
+            e.preventDefault();
+            const secs = (Number(manH || 0) * 60 + Number(manM || 0)) * 60;
+            if (!secs) { setManualError(t("Укажите продолжительность")); return; }
+            setManualError("");
+            await post("/api/v1/work-sessions/manual", { project_id: project.id, duration_seconds: secs, stage_id: stageId || null });
+            invalidate(); setManH(""); setManM(""); setManualOpen(false); toast(t("Время добавлено"));
+          }}>
+            <div className="grid grid-cols-2 gap-2">
+              <input className={inputCls} inputMode="numeric" placeholder={t("Часы")} value={manH}
+                onChange={(e) => { setManH(e.target.value); setManualError(""); }} aria-label={t("Часы вручную")} />
+              <input className={inputCls} inputMode="numeric" placeholder={t("Минуты")} value={manM}
+                onChange={(e) => { setManM(e.target.value); setManualError(""); }} aria-label={t("Минуты вручную")} />
+            </div>
+            {manualError && <p className="text-xs text-[var(--color-error)]" role="alert">{manualError}</p>}
+            <PrimaryButton type="submit" className="w-full">{t("Добавить")}</PrimaryButton>
+          </form>
+        )}
+      </div>
 
       {sessions.length > 0 && (
         <ul className="mt-4 space-y-2 text-sm">
           {sessions.map((s: AnyRec) => (
-            <li key={s.id} className="rounded-2xl bg-[var(--color-bg)] px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">{dateRu(s.created_at)} · {s.stage_name || t("Без этапа")} · {durationRu(s.elapsed_seconds || s.duration_seconds || 0)}</span>
+            <li key={s.id} className="rounded-lg bg-[var(--color-bg)] px-4 py-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-medium">{dateRu(s.created_at)}</span>
                 <span className="text-[var(--color-muted)]">
-                  {s.hourly_rate ? `${money(s.labor_cost)} · ` : t("ставка не задана ·")}
-                  {s.source === "manual" ? t("вручную") : t("таймер")} · {s.status}
+                  {s.stage_name || t("Без этапа")}, {durationRu(s.elapsed_seconds || s.duration_seconds || 0)}
                 </span>
               </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[var(--color-primary-container)] px-3 py-1 text-xs font-medium text-[var(--color-on-primary-container)]">
+                  {t(SESSION_STATUS[s.status] || s.status)}
+                </span>
+                <span className="rounded-full bg-[var(--color-surface)] px-3 py-1 text-xs text-[var(--color-muted)]">
+                  {s.source === "manual" ? t("вручную") : t("таймер")}
+                </span>
+                {s.hourly_rate && <span className="ml-auto font-semibold">{money(s.labor_cost)}</span>}
+              </div>
               {s.status === "completed" && editSid !== s.id && (
-                <div className="mt-2 flex gap-2">
+                <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
                   <GhostButton onClick={() => { setEditSid(s.id); setEditMin(String(Math.round((s.duration_seconds || 0) / 60))); }}>{t("Исправить время")}</GhostButton>
-                  <GhostButton onClick={async () => {
-                    if (window.confirm(t("Удалить запись рабочего времени?"))) {
-                      await del(`/api/v1/work-sessions/${s.id}`); invalidate();
-                    }
-                  }}><Trash2 size={16} /></GhostButton>
+                  <button type="button" onClick={() => confirmDelete(s.id)}
+                    aria-label={t("Удалить запись рабочего времени?")} title={t("Удалить запись рабочего времени?")}
+                    className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] px-4 text-sm font-medium">
+                    <Trash2 size={16} />
+                  </button>
                 </div>
               )}
               {editSid === s.id && (
@@ -230,7 +289,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
       }
       reset(); invalidate(); toast(t("Материал добавлен в изделие"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("Ошибка"));
+      toast(e instanceof Error ? e.message : t("Ошибка"), "error");
     }
   };
 
@@ -245,7 +304,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
           {!selected ? (
             <div className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto pr-1">
               {(catalog.data?.items || []).map((m: AnyRec) => (
-                <button key={m.id} onClick={() => setSelected(m)} className="overflow-hidden rounded-2xl bg-[var(--color-bg)] text-left">
+                <button key={m.id} onClick={() => setSelected(m)} className="overflow-hidden rounded-lg bg-[var(--color-bg)] text-left">
                   <ImgWithFallback src={m.primary_media_url} alt={m.name} />
                   <span className="block p-2 text-xs font-medium leading-tight">{m.name}
                     <span className="block font-normal text-[var(--color-muted)]">{t("своб.")} {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
@@ -258,8 +317,8 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
             <div className="space-y-3">
               <p className="font-semibold">{selected.name}</p>
               <p className="text-sm text-[var(--color-muted)]">
-                {t("Фактически:")} {num(selected.actual_qty)} {UNITS[selected.base_unit]} · {t("свободно:")} {num(selected.free_qty)} {UNITS[selected.base_unit]}
-                {selected.unit_cost ? ` · ${money(selected.unit_cost)}/${UNITS[selected.base_unit]}` : ""}
+                {t("Фактически:")} {num(selected.actual_qty)} {UNITS[selected.base_unit]}, {t("свободно:")} {num(selected.free_qty)} {UNITS[selected.base_unit]}
+                {selected.unit_cost ? `, ${money(selected.unit_cost)}/${UNITS[selected.base_unit]}` : ""}
               </p>
               {(selected.cuts || []).length > 0 && (
                 <p className="text-sm">{t("Отрезы:")} {selected.cuts.map((c: AnyRec) => `${(c.remaining_length_mm / 1000).toFixed(2)} ${t("м, ширина")} ${c.width_mm} ${t("мм")}`).join("; ")}</p>
@@ -313,19 +372,41 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const p = query.data;
   const [addMatOpen, setAddMatOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [confirm, setConfirm] = useState<null | { title: string; text: string; action: () => Promise<void> }>(null);
   const [expenseName, setExpenseName] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseErrors, setExpenseErrors] = useState<{ name?: string; amount?: string }>({});
   const [journalText, setJournalText] = useState("");
+  const [journalError, setJournalError] = useState("");
+  const [journalSaving, setJournalSaving] = useState(false);
   const [patternId, setPatternId] = useState("");
   const [patternShare, setPatternShare] = useState("");
+  const [patternError, setPatternError] = useState("");
+  const [patternSaving, setPatternSaving] = useState(false);
   const [rowAction, setRowAction] = useState<string | null>(null);
   const [rowQty, setRowQty] = useState("");
   const [rowWaste, setRowWaste] = useState("");
   const [completeQtys, setCompleteQtys] = useState<Record<string, string>>({});
   const [completeKeys] = useState<Record<string, string>>({});
+  const [completing, setCompleting] = useState(false);
 
   const patterns = useQuery({ queryKey: ["patterns"], queryFn: () => get<AnyRec[]>("/api/v1/patterns") });
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [activeSection, setActiveSection] = useState("");
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  useEffect(() => {
+    if (!p) return;
+    const ids = ["project-materials", "project-timer", "project-gallery", "project-cost", "project-journal"];
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter((e) => e.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (visible) setActiveSection(visible.target.id);
+    }, { rootMargin: "-20% 0px -65% 0px", threshold: 0 });
+    ids.forEach((sid) => { const el = document.getElementById(sid); if (el) observer.observe(el); });
+    return () => observer.disconnect();
+  }, [p?.id]);
   const mediaQuery = useQuery({
     queryKey: ["project-media", id],
     queryFn: () => get<AnyRec[]>(`/api/v1/media?owner_type=project&owner_id=${id}`),
@@ -360,7 +441,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   );
 
   if (query.isPending) return <SkeletonGrid count={3} />;
-  if (query.isError || !p) return <div className="rounded-3xl bg-[var(--color-surface)] p-8 text-center">{t("Изделие не найдено")}</div>;
+  if (query.isError || !p) return <div className="rounded-xl bg-[var(--color-surface)] p-8 text-center">{t("Изделие не найдено")}</div>;
 
   const cost = p.cost;
   const finished = p.status === "completed";
@@ -384,7 +465,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       setRowAction(null); setRowQty(""); setRowWaste("");
       invalidate();
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("Ошибка"));
+      toast(e instanceof Error ? e.message : t("Ошибка"), "error");
     }
   };
 
@@ -403,6 +484,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   };
 
   const doComplete = async () => {
+    if (completing) return;
+    setCompleting(true);
     const consumptions = (p.materials || [])
       .filter((pm: AnyRec) => pm.material_id && Number(completeQtys[pm.id] || 0) > 0)
       .map((pm: AnyRec) => ({
@@ -416,62 +499,77 @@ export function ProjectDetailPage({ id }: { id: string }) {
       invalidate();
       toast(t("Изделие завершено, себестоимость зафиксирована"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("Не удалось завершить изделие"));
+      toast(e instanceof Error ? e.message : t("Не удалось завершить изделие"), "error");
+    } finally {
+      setCompleting(false);
     }
   };
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col space-y-6">
-      <Link to="/projects" className="text-sm font-medium text-[var(--color-muted)]">{t("← Изделия")}</Link>
-      <div className="order-1 overflow-hidden rounded-3xl bg-[var(--color-surface)]">
-        <ImgWithFallback src={p.primary_media_url} alt={p.name} className="max-h-56 md:max-h-96" />
-        <div className="p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="font-display text-2xl leading-tight md:text-4xl">{p.name}</h1>
-              <p className="text-[var(--color-muted)]">
-                {p.project_type}{p.size ? t("· размер {{size}}", { size: p.size }) : ""} · {t("создано")} {dateRu(p.created_at)}
-              </p>
-              {finished && (
-                <p className="mt-2 flex items-center gap-2 font-semibold text-[var(--color-success)]">
-                  <CheckCircle2 size={18} /> {t("Завершено")}{p.completed_at ? ` ${dateRu(p.completed_at)}` : ""}
-                  {p.cost_snapshot ? t("· себестоимость {{cost}}", { cost: money(p.cost_snapshot.total_cost, p.cost_snapshot.currency) }) : ""}
-                </p>
-              )}
-            </div>
-            <label className="text-sm">
-              <span className="mb-1 block font-medium text-[var(--color-muted)]">{t("Статус")}</span>
-              <Select className={`${inputCls} w-auto`} value={p.status} aria-label={t("Статус изделия")}
+      <Link to="/projects" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-[var(--color-muted)]">
+        <ChevronLeft size={18} aria-hidden="true" /> {t("Изделия")}
+      </Link>
+      <div className="md3-card order-1">
+        <div className="hidden md:block">
+          <ImgWithFallback src={p.primary_media_url} alt={p.name} className="max-h-80" />
+        </div>
+        <div className="p-4 md:p-6">
+          <div className="flex items-start gap-3 md:gap-4">
+            <label className="relative h-20 w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg bg-[var(--color-bg)] md:h-28 md:w-28"
+              title={t("Добавить фото изделия")}>
+              <ImgWithFallback src={p.primary_media_url} alt={p.name}
+                className="h-full w-full object-cover [&>span]:line-clamp-2 [&>span]:text-xs" />
+              <span className="absolute bottom-1 right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-bg)]">
+                <Camera size={16} aria-hidden="true" />
+              </span>
+              <input type="file" accept="image/*" capture="environment" className="sr-only"
+                aria-label={t("Фото изделия")}
                 onChange={async (e) => {
-                  try {
-                    await patch(`/api/v1/projects/${id}`, { name: p.name, status: e.target.value });
-                    invalidate();
-                  } catch (err) {
-                    toast(err instanceof Error ? err.message : t("Переход статуса запрещён"));
-                  }
-                }}>
-                {Object.entries(PROJECT_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </Select>
+                  const f = e.target.files?.[0];
+                  if (f) { await uploadMedia(f, "project", id); invalidate(); }
+                }} />
             </label>
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-xl leading-tight md:text-4xl">{p.name}</h1>
+              <p className="mt-1 text-xs text-[var(--color-muted)] md:text-sm">
+                {p.project_type}{p.size ? t(", размер {{size}}", { size: p.size }) : ""}, {t("создано")} {dateRu(p.created_at)}
+              </p>
+              <div className="mt-2 flex flex-col items-start gap-1">
+                <button type="button" onClick={() => setStatusOpen(true)}
+                  className="-ml-3 relative inline-flex h-8 items-center gap-1 rounded-full bg-[var(--color-bg)] px-3 text-xs font-semibold after:absolute after:-inset-2 after:content-[''] md:text-sm"
+                  aria-label={t("Статус изделия")}>
+                  {PROJECT_STATUSES[p.status] || p.status} <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {finished && (
+                  <>
+                    <span className="relative text-xs font-medium text-[var(--color-success)]">
+                      <CheckCircle2 size={14} className="absolute right-full top-0.5 mr-1" aria-hidden="true" />
+                      {t("Завершено")}{p.completed_at ? `, ${dateRu(p.completed_at)}` : ""}
+                    </span>
+                    {p.cost_snapshot && (
+                      <span className="text-xs text-[var(--color-muted)]">
+                        {t("Себестоимость")}: <strong className="font-semibold text-[var(--color-ink)]">
+                          {money(p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
+                        </strong>
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-          <label className="mt-4 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] font-medium">
-            <Camera size={18} /> {t("Добавить фото изделия")}
-            <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (f) { await uploadMedia(f, "project", id); invalidate(); }
-            }} />
-          </label>
           {!finished && (
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               {!activeSession && (
-                <PrimaryButton onClick={async () => {
+                <PrimaryButton className="w-full sm:w-auto" onClick={async () => {
                   try {
                     await post("/api/v1/work-sessions/start", { project_id: id });
                     qc.invalidateQueries({ queryKey: ["active-session"] });
                     qc.invalidateQueries({ queryKey: ["project", id] });
                     toast(t("Таймер запущен"));
                   } catch (e) {
-                    toast(e instanceof Error ? e.message : t("Не удалось запустить таймер"));
+                    toast(e instanceof Error ? e.message : t("Не удалось запустить таймер"), "error");
                   }
                 }}><Play size={18} /> {t("Начать работу")}</PrimaryButton>
               )}
@@ -483,34 +581,84 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   <Clock3 size={18} /> {t("Таймер занят")}
                 </GhostButton>
               )}
-              <PrimaryButton onClick={openComplete}>{t("Завершить изделие")}</PrimaryButton>
-              <GhostButton onClick={async () => {
-                await patch(`/api/v1/projects/${id}`, { name: p.name, status: "cancelled" });
-                invalidate(); toast(t("Проект отменён, резервы освобождены"));
-              }}>{t("Отменить проект")}</GhostButton>
-              <GhostButton onClick={async () => {
-                await patch(`/api/v1/projects/${id}`, { name: p.name, status: "archived" });
-                invalidate();
-              }}>{t("Архивировать")}</GhostButton>
+              <div className="flex flex-1 items-center gap-2 sm:flex-none">
+                <GhostButton className="flex-1 sm:flex-none" onClick={openComplete}>{t("Завершить изделие")}</GhostButton>
+                <button type="button" onClick={() => setActionsOpen(true)}
+                  aria-label={t("Действия с изделием")} title={t("Действия с изделием")}
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] transition hover:bg-[var(--color-bg)] active:scale-[0.98]">
+                  <MoreHorizontal size={20} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
-          <div className="mt-3 flex flex-wrap gap-2" aria-label={t("Разделы изделия")}>
-            {([
-              ["Материалы", "project-materials"],
-              ["Таймер", "project-timer"],
-              ["Галерея", "project-gallery"],
-              ["Себестоимость", "project-cost"],
-              ["Дневник", "project-journal"],
-            ] as const).map(([label, target]) => (
-              <Pill key={target} active={false} onClick={() => goToSection(target)}>{t(label)}</Pill>
-            ))}
+          <div className="mt-3">
+            <GhostButton className="justify-start" onClick={() => setSectionsOpen(true)}>
+              <List size={18} /> {t("Разделы изделия")}
+            </GhostButton>
           </div>
         </div>
       </div>
 
-      <section id="project-gallery" className="order-4 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Галерея изделия")}>
+      <Sheet open={sectionsOpen} onClose={() => setSectionsOpen(false)} title={t("Разделы изделия")}>
+        <ul className="space-y-1">
+          {([
+            ["Материалы", "project-materials"],
+            ["Таймер", "project-timer"],
+            ["Галерея", "project-gallery"],
+            ["Себестоимость", "project-cost"],
+            ["Дневник", "project-journal"],
+          ] as const).map(([label, target]) => (
+            <li key={target}>
+              <button type="button" className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium"
+                onClick={() => { setSectionsOpen(false); setActiveSection(target); goToSection(target); }}>
+                <span className="min-w-0 flex-1">{t(label)}</span>
+                <ChevronRight size={18} className="text-[var(--color-muted)]" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+      <Sheet open={statusOpen} onClose={() => setStatusOpen(false)} title={t("Статус изделия")}>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("Статус изделия")}>
+          {Object.entries(PROJECT_STATUSES).map(([k, v]) => (
+            <Pill key={k} active={p.status === k} onClick={async () => {
+              try {
+                await patch(`/api/v1/projects/${id}`, { name: p.name, status: k });
+                invalidate(); setStatusOpen(false); toast(t("Статус изменён"));
+              } catch (err) {
+                toast(err instanceof Error ? err.message : t("Переход статуса запрещён"), "error");
+              }
+            }}>{v}</Pill>
+          ))}
+        </div>
+      </Sheet>
+      <Sheet open={actionsOpen} onClose={() => setActionsOpen(false)} title={t("Действия с изделием")}>
+        <div className="space-y-2">
+          {p.status === "archived" && (
+            <GhostButton className="w-full justify-start" onClick={async () => {
+              await patch(`/api/v1/projects/${id}`, { name: p.name, status: "in_progress" });
+              setActionsOpen(false); invalidate(); toast(t("Изделие восстановлено из архива"));
+            }}>{t("Восстановить из архива")}</GhostButton>
+          )}
+          <GhostButton className="w-full justify-start" onClick={async () => {
+            await patch(`/api/v1/projects/${id}`, { name: p.name, status: "cancelled" });
+            setActionsOpen(false); invalidate(); toast(t("Проект отменён, резервы освобождены"));
+          }}>{t("Отменить проект")}</GhostButton>
+          <GhostButton className="w-full justify-start" onClick={async () => {
+            await patch(`/api/v1/projects/${id}`, { name: p.name, status: "archived" });
+            setActionsOpen(false); invalidate(); toast(t("Изделие в архиве"));
+          }}>{t("Архивировать")}</GhostButton>
+        </div>
+      </Sheet>
+      <ConfirmDialog open={!!confirm}
+        title={confirm?.title || ""} text={confirm?.text || ""}
+        confirmLabel={t("Удалить")}
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => { const action = confirm?.action; setConfirm(null); if (action) await action(); }} />
+
+      <section id="project-gallery" className="order-4 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Галерея изделия")}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-2xl">{t("Галерея")}{gallery.length ? ` · ${gallery.length}` : ""}</h2>
+          <h2 className="font-display text-2xl">{t("Галерея")}{gallery.length ? `, ${gallery.length}` : ""}</h2>
           <label className="flex min-h-12 cursor-pointer shrink-0 items-center gap-2 rounded-full border border-[var(--color-line)] px-4 text-sm font-medium">
             <Camera size={18} /> {t("Добавить фото")}
             <input type="file" accept="image/*" multiple className="sr-only" aria-label={t("Фотографии изделия из галереи или камеры")}
@@ -532,7 +680,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         ) : (
           <div className="mt-3 grid grid-cols-3 gap-2">
             {gallery.map((x: AnyRec, i: number) => (
-              <div key={x.id} className="relative overflow-hidden rounded-2xl">
+              <div key={x.id} className="relative overflow-hidden rounded-lg">
                 <button type="button" className="block w-full" onClick={() => setGalleryIndex(i)} aria-label={t("Открыть фотографию изделия")}>
                   <img src={`/api/v1/media/${x.id}/content?variant=thumb`} alt={x.original_name || t("Фото изделия")} className="aspect-square w-full object-cover" loading="lazy" />
                 </button>
@@ -543,13 +691,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 )}
                 <button type="button" aria-label={t("Удалить фотографию")} title={t("Удалить фотографию")}
                   className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white"
-                  onClick={async () => {
-                    if (window.confirm(t("Удалить фотографию из галереи?"))) {
+                  onClick={() => setConfirm({
+                    title: t("Удалить фотографию из галереи?"), text: t("Фотография будет удалена."),
+                    action: async () => {
                       await del(`/api/v1/media/${x.id}`);
                       qc.invalidateQueries({ queryKey: ["project-media", id] });
                       qc.invalidateQueries({ queryKey: ["project", id] });
-                    }
-                  }}>
+                    },
+                  })}>
                   <Trash2 size={16} />
                 </button>
               </div>
@@ -558,9 +707,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
         )}
       </section>
 
-      <TimerPanel project={p} sessions={p.sessions || []} />
+      <TimerPanel project={p} sessions={p.sessions || []} confirmDelete={(sid) => setConfirm({
+        title: t("Удалить запись рабочего времени?"), text: t("Запись будет удалена без возможности восстановления."),
+        action: async () => { await del(`/api/v1/work-sessions/${sid}`); invalidate(); },
+      })} />
 
-      <section id="project-materials" className="order-2 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5">
+      <section id="project-materials" className="order-2 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl">{t("Материалы изделия")}</h2>
           {!finished && <GhostButton onClick={() => setAddMatOpen(true)}><Plus size={16} /> {t("Добавить материал")}</GhostButton>}
@@ -572,7 +724,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             {p.materials.map((pm: AnyRec) => {
               const done = consumedByPm[pm.id] || 0;
               return (
-                <li key={pm.id} className="rounded-2xl bg-[var(--color-bg)] p-4">
+                <li key={pm.id} className="rounded-lg bg-[var(--color-bg)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-3">
                       {pm.primary_media_url && (
@@ -581,19 +733,18 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <div>
                         <div className="font-semibold">{pm.material_name || pm.temp_name}</div>
                         <div className="text-sm text-[var(--color-muted)]">
-                          {t("План")} {num(pm.planned_qty)} {UNITS[pm.unit] || pm.unit} · {t("резерв")} {num(pm.reserved_qty || 0)} · {t("факт")} {num(done)}
-                          {pm.material_id ? ` · свободно ${num(pm.free_qty)}` : t("· временная позиция")}
+                          {t("План")} {num(pm.planned_qty)} {UNITS[pm.unit] || pm.unit}, {t("резерв")} {num(pm.reserved_qty || 0)}, {t("факт")} {num(done)}
+                          {pm.material_id ? `, свободно ${num(pm.free_qty)}` : t(", временная позиция")}
                         </div>
                       </div>
                     </div>
                     {!finished && pm.material_id && (
-                      <button aria-label={t("Удалить материал из изделия")} className="flex h-12 w-12 items-center justify-center rounded-full text-red-600 dark:text-red-300"
-                        onClick={async () => {
-                          if (window.confirm(t("Убрать материал из изделия? Его резервы будут освобождены."))) {
-                            await del(`/api/v1/projects/${id}/materials/${pm.id}`);
-                            invalidate();
-                          }
-                        }}><Trash2 size={18} /></button>
+                      <button aria-label={t("Удалить материал из изделия")} className="flex h-12 w-12 items-center justify-center rounded-full text-[var(--color-error)]"
+                        onClick={() => setConfirm({
+                          title: t("Убрать материал из изделия? Его резервы будут освобождены."),
+                          text: t("Материал останется в каталоге, резервы будут сняты."),
+                          action: async () => { await del(`/api/v1/projects/${id}/materials/${pm.id}`); invalidate(); },
+                        })}><Trash2 size={18} /></button>
                     )}
                   </div>
                   {!finished && pm.material_id && (
@@ -622,10 +773,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
         )}
       </section>
 
-      <section id="project-cost" className="order-5 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Себестоимость")}>
+      <section id="project-cost" className="order-5 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Себестоимость")}>
         <h2 className="font-display text-2xl">{t("Себестоимость")}</h2>
         {cost.has_unknown_costs && (
-          <p className="mt-2 rounded-2xl bg-[var(--color-powder)] px-4 py-2 text-sm">
+          <p className="mt-2 rounded-lg bg-[var(--color-powder)] px-4 py-2 text-sm">
             {t("Расчёт неполный: часть цен или почасовой ставки не указана. Неизвестное значение не считается нулём.")}
           </p>
         )}
@@ -640,14 +791,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </thead>
             <tbody className="[&>tr]:border-t [&>tr]:border-[var(--color-line)]">
               {(cost.planned_material_lines || []).map((l: AnyRec, i: number) => (
-                <tr key={i}><td className="py-2 pr-3">{l.name} · {num(l.qty)} {UNITS[l.unit] || l.unit}</td>
+                <tr key={i}><td className="py-2 pr-3">{l.name}, {num(l.qty)} {UNITS[l.unit] || l.unit}</td>
                   <td className="py-2 pr-3 text-right">{l.total !== null ? money(l.total) : "—"}</td><td /></tr>
               ))}
               {(cost.actual_material_lines || []).map((l: AnyRec, i: number) => (
-                <tr key={`a${i}`}><td className="py-2 pr-3">{l.name} · {num(l.qty)} {UNITS[l.unit] || l.unit}{l.waste_qty ? t(" (отходы {{qty}})", { qty: num(l.waste_qty) }) : ""}</td>
+                <tr key={`a${i}`}><td className="py-2 pr-3">{l.name}, {num(l.qty)} {UNITS[l.unit] || l.unit}{l.waste_qty ? t(" (отходы {{qty}})", { qty: num(l.waste_qty) }) : ""}</td>
                   <td /><td className="py-2 text-right">{l.total !== null ? money(l.total) : "—"}</td></tr>
               ))}
-              <tr><td className="py-2 pr-3">{t("Работа")} · {t("план")} {durationRu(cost.planned_duration_seconds || 0)} / {t("факт")} {durationRu(cost.actual_duration_seconds || 0)}</td>
+              <tr><td className="py-2 pr-3">{t("Работа")}, {t("план")} {durationRu(cost.planned_duration_seconds || 0)} / {t("факт")} {durationRu(cost.actual_duration_seconds || 0)}</td>
                 <td className="py-2 pr-3 text-right">{cost.planned_labor !== null && cost.planned_labor !== undefined ? money(cost.planned_labor) : "—"}</td>
                 <td className="py-2 text-right">{money(cost.labor_cost)}</td></tr>
               <tr><td className="py-2 pr-3">{t("Дополнительные расходы")}</td><td /><td className="py-2 text-right">{money(cost.expenses_total)}</td></tr>
@@ -662,14 +813,25 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </div>
 
         {!finished && (
-          <form className="mt-4 flex flex-wrap gap-2" onSubmit={async (e) => {
+          <form className="mt-4 space-y-2" noValidate onSubmit={async (e) => {
             e.preventDefault();
+            const next: typeof expenseErrors = {};
+            if (!expenseName.trim()) next.name = t("Укажите название");
+            if (!(Number(expenseAmount.replace(",", ".")) > 0)) next.amount = t("Укажите сумму");
+            setExpenseErrors(next);
+            if (Object.keys(next).length) return;
             await post(`/api/v1/projects/${id}/expenses`, { name: expenseName, amount: expenseAmount });
-            setExpenseName(""); setExpenseAmount(""); invalidate(); toast(t("Расход добавлен"));
+            setExpenseName(""); setExpenseAmount(""); setExpenseErrors({}); invalidate(); toast(t("Расход добавлен"));
           }}>
-            <input className={`${inputCls} min-w-40 flex-1`} placeholder={t("Расход: выкройка, доставка…")} value={expenseName} onChange={(e) => setExpenseName(e.target.value)} required aria-label={t("Название расхода")} />
-            <input className={`${inputCls} w-32`} inputMode="decimal" placeholder={t("Сумма")} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} required aria-label={t("Сумма расхода")} />
-            <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            <div className="flex flex-wrap gap-2">
+              <input className={`${inputCls} min-w-40 flex-1`} placeholder={t("Расход: выкройка, доставка…")} value={expenseName}
+                onChange={(e) => { setExpenseName(e.target.value); setExpenseErrors((x) => ({ ...x, name: undefined })); }} aria-label={t("Название расхода")} />
+              <input className={`${inputCls} w-32`} inputMode="decimal" placeholder={t("Сумма")} value={expenseAmount}
+                onChange={(e) => { setExpenseAmount(e.target.value); setExpenseErrors((x) => ({ ...x, amount: undefined })); }} aria-label={t("Сумма расхода")} />
+              <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            </div>
+            {expenseErrors.name && <p className="text-xs text-[var(--color-error)]" role="alert">{expenseErrors.name}</p>}
+            {expenseErrors.amount && <p className="text-xs text-[var(--color-error)]" role="alert">{expenseErrors.amount}</p>}
           </form>
         )}
         {(p.expenses || []).length > 0 && (
@@ -680,7 +842,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </ul>
         )}
 
-        <div className="mt-5 border-t border-[var(--color-line)] pt-4">
+        <div className="mt-4 border-t border-[var(--color-line)] pt-4">
           <h3 className="font-semibold">{t("Выкройки")}</h3>
           <ul className="mt-2 space-y-1 text-sm">
             {(p.pattern_links || []).map((l: AnyRec) => (
@@ -692,32 +854,54 @@ export function ProjectDetailPage({ id }: { id: string }) {
             {(p.pattern_links || []).length === 0 && <li className="text-[var(--color-muted)]">{t("Выкройки не привязаны")}</li>}
           </ul>
           {!finished && (patterns.data || []).length > 0 && (
-            <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
+            <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
               e.preventDefault();
-              if (!patternId) { toast(t("Выберите выкройку")); return; }
-              await post(`/api/v1/projects/${id}/patterns`, { pattern_id: patternId, cost_share: patternShare || null });
-              invalidate(); toast(t("Выкройка привязана"));
+              if (patternSaving) return;
+              if (!patternId) { setPatternError(t("Выберите выкройку")); return; }
+              setPatternError(""); setPatternSaving(true);
+              try {
+                await post(`/api/v1/projects/${id}/patterns`, { pattern_id: patternId, cost_share: patternShare || null });
+                invalidate(); toast(t("Выкройка привязана"));
+              } finally {
+                setPatternSaving(false);
+              }
             }}>
-              <Select className={`${inputCls} w-auto flex-1`} value={patternId} onChange={(e) => setPatternId(e.target.value)} required aria-label={t("Выкройка")}>
-                <option value="">{t("Выбрать выкройку")}</option>
-                {(patterns.data || []).map((x: AnyRec) => <option key={x.id} value={x.id}>{x.name}</option>)}
-              </Select>
-              <input className={`${inputCls} w-36`} inputMode="decimal" placeholder={t("Доля, ₸")} value={patternShare} onChange={(e) => setPatternShare(e.target.value)} aria-label={t("Учитываемая часть стоимости выкройки")} />
-              <PrimaryButton type="submit">{t("Привязать")}</PrimaryButton>
+              <div className="flex flex-wrap gap-2">
+                <Select className={`${inputCls} w-auto flex-1`} value={patternId}
+                  onChange={(e) => { setPatternId(e.target.value); setPatternError(""); }} aria-label={t("Выкройка")}>
+                  <option value="">{t("Выбрать выкройку")}</option>
+                  {(patterns.data || []).map((x: AnyRec) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </Select>
+                <input className={`${inputCls} w-36`} inputMode="decimal" placeholder={t("Доля, ₸")} value={patternShare} onChange={(e) => setPatternShare(e.target.value)} aria-label={t("Учитываемая часть стоимости выкройки")} />
+                <PrimaryButton type="submit" disabled={patternSaving}>{t("Привязать")}</PrimaryButton>
+              </div>
+              {patternError && <p className="text-xs text-[var(--color-error)]" role="alert">{patternError}</p>}
             </form>
           )}
         </div>
       </section>
 
-      <section id="project-journal" className="order-6 scroll-mt-24 rounded-3xl bg-[var(--color-surface)] p-5" aria-label={t("Дневник пошива")}>
+      <section id="project-journal" className="order-6 scroll-mt-24 rounded-xl bg-[var(--color-surface)] p-4" aria-label={t("Дневник пошива")}>
         <h2 className="flex items-center gap-2 font-display text-2xl"><Clock3 size={20} /> {t("Дневник пошива")}</h2>
-        <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
+        <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
           e.preventDefault();
-          await post(`/api/v1/projects/${id}/journal`, { text: journalText, kind: "note" });
-          setJournalText(""); invalidate();
+          if (journalSaving) return;
+          if (!journalText.trim()) { setJournalError(t("Введите запись")); return; }
+          setJournalError("");
+          setJournalSaving(true);
+          try {
+            await post(`/api/v1/projects/${id}/journal`, { text: journalText, kind: "note" });
+            setJournalText(""); invalidate();
+          } finally {
+            setJournalSaving(false);
+          }
         }}>
-          <input className={`${inputCls} min-w-52 flex-1`} placeholder={t("Запись: примерка, проблема, изменение выкройки…")} value={journalText} onChange={(e) => setJournalText(e.target.value)} required aria-label={t("Текст записи дневника")} />
-          <PrimaryButton type="submit">{t("В дневник")}</PrimaryButton>
+          <div className="flex flex-wrap gap-2">
+            <input className={`${inputCls} min-w-52 flex-1`} placeholder={t("Запись: примерка, проблема, изменение выкройки…")} value={journalText}
+              onChange={(e) => { setJournalText(e.target.value); setJournalError(""); }} aria-label={t("Текст записи дневника")} />
+            <PrimaryButton type="submit" disabled={journalSaving}>{t("В дневник")}</PrimaryButton>
+          </div>
+          {journalError && <p className="text-xs text-[var(--color-error)]" role="alert">{journalError}</p>}
         </form>
         <label className="mt-2 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] text-sm font-medium">
           <Camera size={16} /> {t("Фото этапа")}
@@ -731,14 +915,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </label>
         <ol className="mt-4 space-y-3">
           {(p.journal || []).map((j: AnyRec) => (
-            <li key={j.id} className="rounded-2xl bg-[var(--color-bg)] p-4">
+            <li key={j.id} className="rounded-lg bg-[var(--color-bg)] p-4">
               <div className="text-xs text-[var(--color-muted)]">{dateRu(j.created_at)}</div>
               <p className="mt-1">{j.text}</p>
               {(j.media_ids || []).map((mid: string) => {
                 const globalIdx = journalImages.findIndex((im: { src: string }) => im.src.endsWith(mid));
                 return (
                   <button key={mid} onClick={() => globalIdx >= 0 && setJournalLightbox(globalIdx)} aria-label={t("Открыть фотографию этапа")}>
-                    <img src={`/api/v1/media/${mid}/content?variant=thumb`} alt={t("Этап пошива")} className="mt-2 w-40 rounded-2xl object-cover" />
+                    <img src={`/api/v1/media/${mid}/content?variant=thumb`} alt={t("Этап пошива")} className="mt-2 w-40 rounded-lg object-cover" />
                   </button>
                 );
               })}
@@ -784,14 +968,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })} aria-label={t("Фактический расход: {{name}}", { name: pm.material_name })} />
             </Field>
           ))}
-          <div className="rounded-2xl bg-[var(--color-bg)] p-4 text-sm">
+          <div className="rounded-lg bg-[var(--color-bg)] p-4 text-sm">
             <div className="flex justify-between"><span>{t("Зафиксированное время")}</span><strong>{durationRu(cost.actual_duration_seconds || 0)}</strong></div>
             <div className="flex justify-between"><span>{t("Стоимость работы")}</span><strong>{money(cost.labor_cost)}</strong></div>
             <div className="flex justify-between"><span>{t("Материалы (факт)")}</span><strong>{money(cost.actual_materials)}</strong></div>
             <div className="flex justify-between"><span>{t("Расходы")}</span><strong>{money(cost.expenses_total)}</strong></div>
             <div className="mt-2 flex justify-between border-t border-[var(--color-line)] pt-2 text-base"><span>{t("Предварительный итог")}</span><strong>{money(cost.actual_total)}</strong></div>
           </div>
-          <PrimaryButton className="w-full" onClick={doComplete}>{t("Завершить и зафиксировать")}</PrimaryButton>
+          <PrimaryButton className="w-full" onClick={doComplete} disabled={completing}>
+            {completing ? t("Сохранение…") : t("Завершить и зафиксировать")}
+          </PrimaryButton>
         </div>
       </Sheet>
     </div>

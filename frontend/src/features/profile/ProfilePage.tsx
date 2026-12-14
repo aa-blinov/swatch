@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Camera, Download, FileUp, LogOut, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -7,12 +7,13 @@ import {
 } from "recharts";
 
 import {
-  Field, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls,
+  ConfirmDialog, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls,
 } from "../../components/ui";
 import { api, del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { getSeedColor, setSeedColor } from "../../lib/dynamic-color";
 import i18n, { changeLanguage } from "../../lib/i18n";
-import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num } from "../../lib/format";
-import { useCategories, useMe, useStages, toast } from "../../lib/hooks";
+import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
+import { useCategories, useMe, useStages, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
 const TABS = [
@@ -20,11 +21,20 @@ const TABS = [
   ["patterns", "Выкройки"], ["settings", "Настройки"], ["backup", "Резервная копия"],
 ] as const;
 
+const PERIODS = [
+  ["month", "Месяц"], ["quarter", "Квартал"], ["year", "Год"],
+  ["all", "Всё время"], ["custom", "Свой период"],
+] as const;
+
 function StatsTab() {
   const { t } = useTranslation();
-  const [period, setPeriod] = useState("all");
+  const [period, setPeriod] = usePersistentState("swatch.stats.period", "all");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
+  const [draftPeriod, setDraftPeriod] = useState(period);
+  const [draftFrom, setDraftFrom] = useState(customFrom);
+  const [draftTo, setDraftTo] = useState(customTo);
+  const [filterOpen, setFilterOpen] = useState(false);
   const analyticsUrl = period === "custom" && customFrom && customTo
     ? `/api/v1/analytics?period=custom&from=${customFrom}T00:00:00&to=${customTo}T23:59:59`
     : `/api/v1/analytics?period=${period === "custom" ? "all" : period}`;
@@ -49,8 +59,16 @@ function StatsTab() {
   ];
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {[["month", "Месяц"], ["quarter", "Квартал"], ["year", "Год"], ["all", "Всё время"], ["custom", "Свой период"]].map(([k, v]) => (
+      <div className="mb-4 flex items-center justify-between gap-2 md:hidden">
+        <span className="min-w-0 truncate text-sm font-medium text-[var(--color-muted)]">
+          {t("Период")}: {t(PERIODS.find(([k]) => k === period)?.[1] || "Всё время")}
+        </span>
+        <FilterButton count={period === "all" ? 0 : 1} onClick={() => {
+          setDraftPeriod(period); setDraftFrom(customFrom); setDraftTo(customTo); setFilterOpen(true);
+        }} />
+      </div>
+      <div className="mb-4 hidden flex-wrap items-center gap-2 md:flex">
+        {PERIODS.map(([k, v]) => (
           <Pill key={k} active={period === k} onClick={() => setPeriod(k)}>{t(v)}</Pill>
         ))}
         {period === "custom" && (
@@ -63,15 +81,15 @@ function StatsTab() {
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
         {kpis.map(([label, v]) => (
-          <div key={t(label)} className="rounded-3xl bg-[var(--color-surface)] p-4">
-            <div className="text-[22px] font-bold tabular-nums tracking-tight">{v}</div>
+          <div key={t(label)} className="rounded-xl bg-[var(--color-surface)] p-4">
+            <div className="text-xl font-bold tabular-nums tracking-tight">{v}</div>
             <div className="text-sm text-[var(--color-muted)]">{t(label)}</div>
           </div>
         ))}
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+        <section className="rounded-xl bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-xl">{t("Покупки по месяцам, ₸")}</h3>
           {purchases.length ? (
             <div className="mt-3 h-56">
@@ -81,14 +99,14 @@ function StatsTab() {
                   <XAxis dataKey="month" />
                   <YAxis width={64} tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${num(v / 1000)} ${t("тыс.")}` : String(v))} />
                   <Tooltip formatter={(v: number) => money(v)} />
-                  <Bar dataKey="value" fill="#A8B5A2" radius={[8, 8, 0, 0]} />
+                  <Bar dataKey="value" fill="var(--color-primary)" radius={[8, 8, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ) : <p className="mt-2 text-[var(--color-muted)]">{t("Покупок в периоде пока нет.")}</p>}
           <p className="mt-2 text-xs text-[var(--color-muted)]">{t("Закупки отделены от стоимости списанных материалов и расчётной стоимости труда.")}</p>
         </section>
-        <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+        <section className="rounded-xl bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-xl">{t("Время по этапам, ч")}</h3>
           <ul className="mt-3 space-y-2">
             {stages.map((s) => (
@@ -101,9 +119,9 @@ function StatsTab() {
             ))}
             {!stages.length && <li className="text-[var(--color-muted)]">{t("Рабочих сессий в периоде нет.")}</li>}
           </ul>
-          <h3 className="mt-5 font-semibold">{t("Материалы по категориям")}</h3>
+          <h3 className="mt-4 font-semibold">{t("Материалы по категориям")}</h3>
           <p className="mt-1 text-sm text-[var(--color-muted)]">
-            {Object.entries(a.by_category || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "—"}
+            {Object.entries(a.by_category || {}).map(([k, v]) => `${k}: ${v}`).join(", ") || "—"}
           </p>
         </section>
       </div>
@@ -111,16 +129,41 @@ function StatsTab() {
       {(a.stale_materials || []).length > 0 && (
         <section className="mt-6">
           <h3 className="font-display text-2xl">{t("Давно без использования")}</h3>
-          <div className="masonry mt-3">
+          <div className="card-grid mt-3">
             {a.stale_materials.map((m: AnyRec) => (
-              <div key={m.id} className="overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+              <Link key={m.id} to="/materials/$id" params={{ id: m.id }} className="md3-card block">
                 <ImgWithFallback src={m.primary_media_url} alt={m.name} />
-                <div className="p-3 text-sm">{m.name} · {t("не использовалась")} {num(m.days_unused)} {t("дн.")}</div>
-              </div>
+                <div className="p-3 text-sm">{m.name}, {t("не использовалась")} {num(m.days_unused)} {t("дн.")}</div>
+              </Link>
             ))}
           </div>
         </section>
       )}
+      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
+        <div>
+          <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="stats-period-label">{t("Период")}</p>
+          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="stats-period-label">
+            {PERIODS.map(([k, v]) => (
+              <Pill key={k} active={draftPeriod === k} onClick={() => setDraftPeriod(k)}>{t(v)}</Pill>
+            ))}
+          </div>
+        </div>
+        {draftPeriod === "custom" && (
+          <div className="mt-4">
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">{t("Свой период")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input type="date" className={inputCls} value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} aria-label={t("Дата начала периода")} />
+              <input type="date" className={inputCls} value={draftTo} onChange={(e) => setDraftTo(e.target.value)} aria-label={t("Дата окончания периода")} />
+            </div>
+          </div>
+        )}
+        <div className="sticky bottom-0 -mx-6 mt-6 flex gap-2 bg-[var(--color-surface)] px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <GhostButton className="flex-1" onClick={() => { setDraftPeriod("all"); setDraftFrom(""); setDraftTo(""); }}>{t("Сбросить")}</GhostButton>
+          <PrimaryButton className="flex-1" onClick={() => {
+            setPeriod(draftPeriod); setCustomFrom(draftFrom); setCustomTo(draftTo); setFilterOpen(false);
+          }}>{t("Показать")}</PrimaryButton>
+        </div>
+      </Sheet>
     </div>
   );
 }
@@ -134,6 +177,8 @@ function ShoppingTab() {
   const [unit, setUnit] = useState("m");
   const [cost, setCost] = useState("");
   const [buyState, setBuyState] = useState<Record<string, { qty: string; cost: string; reserve: boolean; width: string }>>({});
+  const [confirmPurchase, setConfirmPurchase] = useState<{ id: string; name: string } | null>(null);
+  const [shoppingNameError, setShoppingNameError] = useState("");
   const invalidate = () => qc.invalidateQueries({ queryKey: ["shopping"] });
 
   const buyDeficit = async (d: AnyRec) => {
@@ -148,7 +193,7 @@ function ShoppingTab() {
       toast(t("Материал добавлен на склад"));
       invalidate();
       qc.invalidateQueries({ queryKey: ["materials"] });
-    } catch (e) { toast(e instanceof Error ? e.message : t("Ошибка покупки")); }
+    } catch (e) { toast(e instanceof Error ? e.message : t("Ошибка покупки"), "error"); }
   };
 
   if (q.isPending) return <p className="text-[var(--color-muted)]">{t("Загрузка списка покупок…")}</p>;
@@ -164,9 +209,9 @@ function ShoppingTab() {
               const st = buyState[d.auto_key] || { qty: String(d.qty), cost: "", reserve: true, width: "150" };
               const setSt = (patchState: Partial<typeof st>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...patchState } });
               return (
-                <li key={d.auto_key} className="rounded-3xl bg-[var(--color-surface)] p-4">
+                <li key={d.auto_key} className="rounded-xl bg-[var(--color-surface)] p-4">
                   <div className="font-semibold">{d.name}</div>
-                  <div className="text-sm text-[var(--color-muted)]">{t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit} · {t("проекты:")} {(d.projects || []).join(", ")}</div>
+                  <div className="text-sm text-[var(--color-muted)]">{t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {t("проекты:")} {(d.projects || []).join(", ")}</div>
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <input className={inputCls} inputMode="decimal" value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} aria-label={t("Купленное количество")} />
                     <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед. ₸")} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} aria-label={t("Цена покупки за единицу")} />
@@ -186,23 +231,29 @@ function ShoppingTab() {
 
       <section>
         <h3 className="font-display text-2xl">{t("Вручную")}</h3>
-        <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
+        <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
           e.preventDefault();
+          if (!name.trim()) { setShoppingNameError(t("Укажите название")); return; }
+          setShoppingNameError("");
           await post("/api/v1/shopping", { name, qty: qty || null, unit, estimated_cost: cost || null });
           setName(""); setQty(""); setCost(""); invalidate();
         }}>
-          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Название")} value={name} onChange={(e) => setName(e.target.value)} required aria-label={t("Название покупки")} />
+          <div className="flex flex-wrap gap-2">
+          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Название")} value={name}
+            onChange={(e) => { setName(e.target.value); setShoppingNameError(""); }} aria-label={t("Название покупки")} />
           <input className={`${inputCls} w-28`} inputMode="decimal" placeholder={t("Кол-во")} value={qty} onChange={(e) => setQty(e.target.value)} aria-label={t("Количество покупки")} />
           <Select className={`${inputCls} w-28`} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label={t("Единица покупки")}>
             {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </Select>
           <input className={`${inputCls} w-32`} inputMode="decimal" placeholder={t("Оценка ₸")} value={cost} onChange={(e) => setCost(e.target.value)} aria-label={t("Ориентировочная стоимость")} />
           <PrimaryButton type="submit">{t("В список")}</PrimaryButton>
+          </div>
+          {shoppingNameError && <p className="text-xs text-[var(--color-error)]" role="alert">{shoppingNameError}</p>}
         </form>
         <ul className="mt-3 space-y-2">
           {(q.data?.items || []).map((i: AnyRec) => (
-            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--color-surface)] px-4 py-3">
-              <span><strong>{i.name}</strong> {i.qty ? `· ${num(i.qty)} ${UNITS[i.unit] || i.unit}` : ""} {i.estimated_cost ? `· ~${money(i.estimated_cost)}` : ""} <span className="text-[var(--color-muted)]">· {i.status === "purchased" ? t("куплено") : t("нужно купить")}</span></span>
+            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-surface)] px-4 py-3">
+              <span><strong>{i.name}</strong> {i.qty ? `, ${num(i.qty)} ${UNITS[i.unit] || i.unit}` : ""} {i.estimated_cost ? `, ~${money(i.estimated_cost)}` : ""} <span className="text-[var(--color-muted)]">, {i.status === "purchased" ? t("куплено") : t("нужно купить")}</span></span>
               <span className="flex gap-1">
                 {i.status !== "purchased" && (
                   <GhostButton onClick={async () => {
@@ -210,12 +261,22 @@ function ShoppingTab() {
                     invalidate(); qc.invalidateQueries({ queryKey: ["materials"] });
                   }}>{t("Купил(а)")}</GhostButton>
                 )}
-                <GhostButton onClick={async () => { await del(`/api/v1/shopping/${i.id}`); invalidate(); }}><Trash2 size={16} /></GhostButton>
+                <GhostButton title={t("Удалить покупку {{name}}", { name: i.name })}
+                  onClick={() => setConfirmPurchase({ id: i.id, name: i.name })}><Trash2 size={16} /></GhostButton>
               </span>
             </li>
           ))}
         </ul>
       </section>
+      <ConfirmDialog open={!!confirmPurchase}
+        title={t("Удалить покупку {{name}}", { name: confirmPurchase?.name || "" })}
+        text={t("Позиция будет убрана из списка покупок.")}
+        onCancel={() => setConfirmPurchase(null)}
+        onConfirm={async () => {
+          const id = confirmPurchase?.id; setConfirmPurchase(null);
+          if (!id) return;
+          await del(`/api/v1/shopping/${id}`); invalidate();
+        }} />
     </div>
   );
 }
@@ -230,12 +291,22 @@ function HistoryTab() {
   const items = q.data?.items || [];
   return items.length ? (
     <ul className="space-y-2">
-      {items.map((mv: AnyRec) => (
-        <li key={mv.id} className="flex flex-wrap justify-between gap-2 rounded-2xl bg-[var(--color-surface)] px-4 py-3 text-sm">
-          <span><strong>{labels[mv.type] || mv.type}</strong> · {num(mv.qty)} {UNITS[mv.unit] || mv.unit}{mv.unit_cost_snapshot ? ` · ${money(mv.unit_cost_snapshot)}/${UNITS[mv.unit] || mv.unit}` : ""}</span>
-          <span className="text-[var(--color-muted)]">{dateRu(mv.created_at)}{mv.comment ? ` · ${mv.comment}` : ""}</span>
-        </li>
-      ))}
+      {items.map((mv: AnyRec) => {
+        const content = (
+          <>
+            <span><strong>{labels[mv.type] || mv.type}</strong>, {num(mv.qty)} {UNITS[mv.unit] || mv.unit}{mv.unit_cost_snapshot ? `, ${money(mv.unit_cost_snapshot)}/${UNITS[mv.unit] || mv.unit}` : ""}</span>
+            <span className="text-[var(--color-muted)]">{dateRu(mv.created_at)}{mv.comment ? `, ${mv.comment}` : ""}</span>
+          </>
+        );
+        return (
+          <li key={mv.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-[var(--color-surface)] px-4 py-3 text-sm">
+            {mv.material_id ? (
+              <Link to="/materials/$id" params={{ id: mv.material_id }}
+                className="flex min-w-40 flex-1 flex-wrap justify-between gap-2">{content}</Link>
+            ) : content}
+          </li>
+        );
+      })}
     </ul>
   ) : <p className="text-[var(--color-muted)]">{t("Операций пока нет.")}</p>;
 }
@@ -245,8 +316,11 @@ function PatternsTab() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["patterns"], queryFn: () => get<AnyRec[]>("/api/v1/patterns") });
   const [open, setOpen] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", project_type: "", author: "", sizes: "", purchase_cost: "", recommended_usage: "", recommended_width_mm: "", recommended_materials: "", url: "", notes: "" });
   const [file, setFile] = useState<File | null>(null);
+  const [patternError, setPatternError] = useState("");
+  const [patternSaving, setPatternSaving] = useState(false);
   const invalidate = () => qc.invalidateQueries({ queryKey: ["patterns"] });
 
   return (
@@ -256,39 +330,49 @@ function PatternsTab() {
         <GhostButton onClick={() => setOpen(true)}><Plus size={16} /> {t("Выкройка")}</GhostButton>
       </div>
       {(q.data || []).length === 0 ? <p className="text-[var(--color-muted)]">{t("Выкроек пока нет.")}</p> : (
-        <div className="masonry">
+        <div className="card-grid">
           {(q.data || []).map((p: AnyRec) => (
-            <div key={p.id} className="overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+            <div key={p.id} className="md3-card">
               <ImgWithFallback src={p.primary_media_url} alt={p.name} />
               <div className="p-3 text-sm">
                 <div className="font-semibold text-base">{p.name}</div>
                 <div className="text-[var(--color-muted)]">
-                  {p.project_type} {p.sizes ? `· ${p.sizes}` : ""} {p.author ? `· ${p.author}` : ""}
+                  {p.project_type} {p.sizes ? `, ${p.sizes}` : ""} {p.author ? `, ${p.author}` : ""}
                 </div>
                 {p.recommended_usage && <div>{t("Расход ткани:")} {p.recommended_usage}</div>}
                 {p.purchase_cost && <div>{t("Куплена за")} {money(p.purchase_cost)}</div>}
                 {p.url && <a className="text-[var(--color-success)] underline" href={p.url} target="_blank" rel="noreferrer">{t("Страница выкройки")}</a>}
-                <GhostButton className="mt-2 w-full" onClick={async () => {
-                  if (window.confirm(t("Архивировать выкройку?"))) { await del(`/api/v1/patterns/${p.id}`); invalidate(); }
-                }}><Trash2 size={16} /> {t("Архивировать")}</GhostButton>
+                <GhostButton className="mt-2 w-full" onClick={() => setConfirmId(p.id)}>
+                  <Trash2 size={16} /> {t("Архивировать")}
+                </GhostButton>
               </div>
             </div>
           ))}
         </div>
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая выкройка")}>
-        <form className="space-y-3" onSubmit={async (e) => {
+        <form className="space-y-3" noValidate onSubmit={async (e) => {
           e.preventDefault();
-          const pat = await post<AnyRec>("/api/v1/patterns", {
-            ...form,
-            purchase_cost: form.purchase_cost || null,
-            recommended_width_mm: form.recommended_width_mm ? Number(form.recommended_width_mm) * 10 : null,
-          });
-          if (file) await uploadMedia(file, "pattern", pat.id);
-          setOpen(false); setForm({ name: "", project_type: "", author: "", sizes: "", purchase_cost: "", recommended_usage: "", recommended_width_mm: "", recommended_materials: "", url: "", notes: "" }); setFile(null);
-          invalidate(); toast(t("Выкройка сохранена"));
+          if (patternSaving) return;
+          if (!form.name.trim()) { setPatternError(t("Укажите название")); return; }
+          setPatternError(""); setPatternSaving(true);
+          try {
+            const pat = await post<AnyRec>("/api/v1/patterns", {
+              ...form,
+              purchase_cost: form.purchase_cost || null,
+              recommended_width_mm: form.recommended_width_mm ? Number(form.recommended_width_mm) * 10 : null,
+            });
+            if (file) await uploadMedia(file, "pattern", pat.id);
+            setOpen(false); setForm({ name: "", project_type: "", author: "", sizes: "", purchase_cost: "", recommended_usage: "", recommended_width_mm: "", recommended_materials: "", url: "", notes: "" }); setFile(null);
+            invalidate(); toast(t("Выкройка сохранена"));
+          } finally {
+            setPatternSaving(false);
+          }
         }}>
-          <Field label={t("Название")}><input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
+          <Field label={t("Название")} error={patternError}>
+            <input className={inputCls} value={form.name}
+              onChange={(e) => { setForm({ ...form, name: e.target.value }); setPatternError(""); }} />
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label={t("Тип изделия")}><input className={inputCls} value={form.project_type} onChange={(e) => setForm({ ...form, project_type: e.target.value })} /></Field>
             <Field label={t("Размеры")}><input className={inputCls} value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} placeholder="42–54" /></Field>
@@ -309,9 +393,18 @@ function PatternsTab() {
             <input type="file" accept="image/*,application/pdf" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] || null)} />
           </label>
           {file && <p className="text-sm text-[var(--color-muted)]">{file.name}</p>}
-          <PrimaryButton type="submit" className="w-full">{t("Сохранить выкройку")}</PrimaryButton>
+          <PrimaryButton type="submit" disabled={patternSaving} className="w-full">
+            {patternSaving ? t("Сохранение…") : t("Сохранить выкройку")}
+          </PrimaryButton>
         </form>
       </Sheet>
+      <ConfirmDialog open={!!confirmId} title={t("Архивировать выкройку?")}
+        text={t("Выкройка будет удалена из списка.")} confirmLabel={t("Архивировать")}
+        onCancel={() => setConfirmId(null)}
+        onConfirm={async () => {
+          const id = confirmId; setConfirmId(null);
+          if (id) { await del(`/api/v1/patterns/${id}`); invalidate(); }
+        }} />
     </div>
   );
 }
@@ -325,7 +418,7 @@ function SettingsTab() {
   const storage = useQuery({ queryKey: ["storage"], queryFn: () => get<AnyRec[]>("/api/v1/storage-locations") });
   const s = me.data?.settings || {};
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [currency, setCurrency] = useState<string | null>(null);
+  const [currency, setCurrencyValue] = useState<string | null>(null);
   const [rate, setRate] = useState<string | null>(null);
   const [theme, setTheme] = useState<string | null>(null);
   const [tz, setTz] = useState<string | null>(null);
@@ -335,6 +428,8 @@ function SettingsTab() {
   const [catParent, setCatParent] = useState("");
   const [newStage, setNewStage] = useState("");
   const [newLoc, setNewLoc] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<null | { kind: "category" | "stage"; id: string; name: string }>(null);
+  const [settingsErrors, setSettingsErrors] = useState<Record<string, string>>({});
 
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ["me"] });
@@ -345,7 +440,7 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
-      <form className="space-y-4 rounded-3xl bg-[var(--color-surface)] p-5" onSubmit={async (e) => {
+      <form className="space-y-4 rounded-xl bg-[var(--color-surface)] p-4" onSubmit={async (e) => {
         e.preventDefault();
         await patch("/api/v1/settings", {
           display_name: displayName ?? me.data?.display_name ?? "",
@@ -363,7 +458,7 @@ function SettingsTab() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("Имя")}><input className={inputCls} value={displayName ?? me.data?.display_name ?? ""} onChange={(e) => setDisplayName(e.target.value)} /></Field>
           <Field label={t("Основная валюта")}>
-            <Select className={inputCls} value={currency ?? s.currency ?? "KZT"} onChange={(e) => setCurrency(e.target.value)} aria-label={t("Валюта")}>
+            <Select className={inputCls} value={currency ?? s.currency ?? "KZT"} onChange={(e) => { setCurrency(e.target.value); setCurrencyValue(e.target.value); }} aria-label={t("Валюта")}>
               {["KZT", "RUB", "USD", "EUR", "UZS", "KGS"].map((c) => <option key={c} value={c}>{c}</option>)}
             </Select>
           </Field>
@@ -374,6 +469,11 @@ function SettingsTab() {
             <Select className={inputCls} value={theme ?? s.theme ?? "system"} onChange={(e) => setTheme(e.target.value)} aria-label={t("Тема оформления")}>
               <option value="light">{t("Светлая")}</option><option value="dark">{t("Тёмная")}</option><option value="system">{t("Системная")}</option>
             </Select>
+          </Field>
+          <Field label={t("Основной цвет темы")} hint={t("Цвет задаёт палитру MD3 динамически")}>
+            <input type="color" className={`${inputCls} h-14 cursor-pointer p-1`}
+              defaultValue={getSeedColor()} onChange={(e) => setSeedColor(e.target.value)}
+              aria-label={t("Основной цвет темы")} />
           </Field>
           <Field label={t("settings.language")}>
             <Select className={inputCls} value={i18n.language} onChange={(e) => changeLanguage(e.target.value)} aria-label={t("settings.language")}>
@@ -390,7 +490,7 @@ function SettingsTab() {
           <textarea className={inputCls} rows={5} value={typesText ?? (s.project_types || []).join("\n")} onChange={(e) => setTypesText(e.target.value)} />
         </Field>
         <p className="text-sm text-[var(--color-muted)]">{t("Длина ткани по умолчанию — метры, ширина — сантиметры. Смена валюты не пересчитывает историю.")}</p>
-        <div className="sticky bottom-[calc(9rem+env(safe-area-inset-bottom))] z-10 -mx-5 bg-[var(--color-surface)] px-5 pb-3 pt-3 md:bottom-24">
+        <div className="mt-4">
           <PrimaryButton type="submit" className="w-full">{t("Сохранить настройки")}</PrimaryButton>
         </div>
       </form>
@@ -401,69 +501,99 @@ function SettingsTab() {
         </GhostButton>
       </div>
 
-      <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+      <section className="rounded-xl bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Категории")}</h3>
         <ul className="mt-3 space-y-1 text-sm">
           {(categories.data || []).map((c: AnyRec) => (
             <li key={c.id} className="flex items-center justify-between rounded-xl bg-[var(--color-bg)] px-3 py-2">
               <span>{c.parent_id ? "— " : ""}{c.name}</span>
-              <button aria-label={t("Архивировать категорию {{name}}", { name: c.name })} className="flex h-12 w-12 items-center justify-center text-red-600 dark:text-red-300"
-                onClick={async () => { await del(`/api/v1/categories/${c.id}`); invalidateAll(); }}><Trash2 size={16} /></button>
+              <button aria-label={t("Архивировать категорию {{name}}", { name: c.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
+                onClick={() => setConfirmDelete({ kind: "category", id: c.id, name: c.name })}><Trash2 size={16} /></button>
             </li>
           ))}
         </ul>
-        <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
+        <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
           e.preventDefault();
+          if (!newCat.trim()) { setSettingsErrors((x) => ({ ...x, cat: t("Укажите название") })); return; }
+          setSettingsErrors((x) => ({ ...x, cat: "" }));
           await post("/api/v1/categories", { name: newCat, parent_id: catParent || null });
           setNewCat(""); setCatParent(""); invalidateAll();
         }}>
-          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Новая категория")} value={newCat} onChange={(e) => setNewCat(e.target.value)} required aria-label={t("Новая категория")} />
+          <div className="flex flex-wrap gap-2">
+          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Новая категория")} value={newCat}
+            onChange={(e) => { setNewCat(e.target.value); setSettingsErrors((x) => ({ ...x, cat: "" })); }} aria-label={t("Новая категория")} />
           <Select className={`${inputCls} w-auto`} value={catParent} onChange={(e) => setCatParent(e.target.value)} aria-label={t("Родительская категория")}>
             <option value="">{t("Верхний уровень")}</option>
             {(categories.data || []).filter((c: AnyRec) => !c.parent_id).map((c: AnyRec) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
           <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+          </div>
+          {settingsErrors.cat && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.cat}</p>}
         </form>
       </section>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+        <section className="rounded-xl bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-2xl">{t("Этапы работы")}</h3>
           <ul className="mt-3 space-y-1 text-sm">
             {(stages.data || []).map((st: AnyRec) => (
               <li key={st.id} className="flex items-center justify-between rounded-xl bg-[var(--color-bg)] px-3 py-2">
                 <span>{st.name}</span>
-                <button aria-label={t("Удалить этап {{name}}", { name: st.name })} className="flex h-12 w-12 items-center justify-center text-red-600 dark:text-red-300"
-                  onClick={async () => { await del(`/api/v1/work-stages/${st.id}`); invalidateAll(); }}><Trash2 size={16} /></button>
+                <button aria-label={t("Удалить этап {{name}}", { name: st.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
+                  onClick={() => setConfirmDelete({ kind: "stage", id: st.id, name: st.name })}><Trash2 size={16} /></button>
               </li>
             ))}
           </ul>
-          <form className="mt-3 flex gap-2" onSubmit={async (e) => {
+          <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
             e.preventDefault();
+            if (!newStage.trim()) { setSettingsErrors((x) => ({ ...x, stage: t("Укажите название") })); return; }
+            setSettingsErrors((x) => ({ ...x, stage: "" }));
             await post("/api/v1/work-stages", { name: newStage });
             setNewStage(""); invalidateAll();
           }}>
-            <input className={`${inputCls} flex-1`} placeholder={t("Новый этап")} value={newStage} onChange={(e) => setNewStage(e.target.value)} required aria-label={t("Новый этап работы")} />
-            <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            <div className="flex gap-2">
+              <input className={`${inputCls} flex-1`} placeholder={t("Новый этап")} value={newStage}
+                onChange={(e) => { setNewStage(e.target.value); setSettingsErrors((x) => ({ ...x, stage: "" })); }} aria-label={t("Новый этап работы")} />
+              <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            </div>
+            {settingsErrors.stage && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.stage}</p>}
           </form>
         </section>
-        <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+        <section className="rounded-xl bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-2xl">{t("Места хранения")}</h3>
           <ul className="mt-3 space-y-1 text-sm">
             {(storage.data || []).map((l: AnyRec) => (
               <li key={l.id} className="rounded-xl bg-[var(--color-bg)] px-3 py-2">{l.name}</li>
             ))}
           </ul>
-          <form className="mt-3 flex gap-2" onSubmit={async (e) => {
+          <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
             e.preventDefault();
+            if (!newLoc.trim()) { setSettingsErrors((x) => ({ ...x, loc: t("Укажите название") })); return; }
+            setSettingsErrors((x) => ({ ...x, loc: "" }));
             await post("/api/v1/storage-locations", { name: newLoc });
             setNewLoc(""); invalidateAll();
           }}>
-            <input className={`${inputCls} flex-1`} placeholder={t("Например, комод в спальне")} value={newLoc} onChange={(e) => setNewLoc(e.target.value)} required aria-label={t("Новое место хранения")} />
-            <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            <div className="flex gap-2">
+              <input className={`${inputCls} flex-1`} placeholder={t("Например, комод в спальне")} value={newLoc}
+                onChange={(e) => { setNewLoc(e.target.value); setSettingsErrors((x) => ({ ...x, loc: "" })); }} aria-label={t("Новое место хранения")} />
+              <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
+            </div>
+            {settingsErrors.loc && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.loc}</p>}
           </form>
         </section>
       </div>
+      <ConfirmDialog open={!!confirmDelete}
+        title={confirmDelete?.kind === "category"
+          ? t("Архивировать категорию {{name}}", { name: confirmDelete?.name || "" })
+          : t("Удалить этап {{name}}", { name: confirmDelete?.name || "" })}
+        text={t("Запись будет удалена из настроек.")}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={async () => {
+          const target = confirmDelete; setConfirmDelete(null);
+          if (!target) return;
+          await del(target.kind === "category" ? `/api/v1/categories/${target.id}` : `/api/v1/work-stages/${target.id}`);
+          invalidateAll();
+        }} />
     </div>
   );
 }
@@ -472,7 +602,7 @@ function BackupTab() {
   const { t } = useTranslation();
   const exportBackup = async () => {
     const res = await fetch("/api/v1/backup/export", { credentials: "same-origin" });
-    if (!res.ok) { toast(t("Не удалось создать резервную копию")); return; }
+    if (!res.ok) { toast(t("Не удалось создать резервную копию"), "error"); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -494,12 +624,12 @@ function BackupTab() {
       if (!res.ok) throw new Error(data?.error?.message || t("Ошибка импорта"));
       toast(t("Резервная копия импортирована"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : t("Ошибка импорта"));
+      toast(e instanceof Error ? e.message : t("Ошибка импорта"), "error");
     }
   };
   const downloadCsv = async (path: string, filename: string) => {
     const res = await fetch(path, { credentials: "same-origin" });
-    if (!res.ok) { toast(t("Не удалось сформировать CSV")); return; }
+    if (!res.ok) { toast(t("Не удалось сформировать CSV"), "error"); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -510,7 +640,7 @@ function BackupTab() {
   };
   return (
     <div className="space-y-4">
-      <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+      <section className="rounded-xl bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Экспорт таблиц (CSV)")}</h3>
         <p className="mt-2 text-[var(--color-muted)]">
           {t("Материалы с остатками, журнал складских операций и изделия с фактической себестоимостью.")}
@@ -521,14 +651,14 @@ function BackupTab() {
           <GhostButton onClick={() => downloadCsv("/api/v1/export/projects.csv", "projects.csv")}><Download size={16} /> {t("Изделия")}</GhostButton>
         </div>
       </section>
-      <section className="rounded-3xl bg-[var(--color-surface)] p-5">
+      <section className="rounded-xl bg-[var(--color-surface)] p-4">
         <h3 className="font-display text-2xl">{t("Полная резервная копия")}</h3>
         <p className="mt-2 text-[var(--color-muted)]">
           {t("Архив содержит данные всех таблиц и фотографии, а также заголовок с контрольной суммой SHA-256. Храните копию отдельно от телефона. Восстановление на отдельной базе описано в README.")}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <PrimaryButton onClick={exportBackup}><Download size={18} /> {t("Скачать архив")}</PrimaryButton>
-          <label className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full border border-[var(--color-line)] px-5 font-medium">
+          <label className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full border border-[var(--color-line)] px-4 font-medium">
             <FileUp size={18} /> {t("Импортировать копию")}
             <input type="file" accept=".zip,application/json" className="sr-only"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); }} />
@@ -556,9 +686,9 @@ export function ProfilePage() {
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Профиль")}</h1>
-          <p className="truncate text-[13px] leading-snug text-[var(--color-muted)] md:text-base">
+          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">
             {me.data?.display_name || me.data?.username || t("Владелец мастерской")}
-            {me.data?.settings?.hourly_rate ? t("· ставка {{rate}}/ч", { rate: money(me.data.settings.hourly_rate) }) : ""}
+            {me.data?.settings?.hourly_rate ? t(", ставка {{rate}}/ч", { rate: money(me.data.settings.hourly_rate) }) : ""}
           </p>
         </div>
         <GhostButton className="shrink-0" onClick={() => logout.mutate()}><LogOut size={16} /> {t("Выйти")}</GhostButton>

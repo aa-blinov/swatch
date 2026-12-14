@@ -39,17 +39,17 @@ def _rate_for(db: Session, user_id, project: Project, override: Decimal | None) 
 
 
 def start_session(db: Session, *, user_id, project: Project, stage_id=None,
-                  hourly_rate=None) -> WorkSession:
+                  hourly_rate=None, at: datetime | None = None) -> WorkSession:
     existing = active_session(db, user_id)
     if existing:
         raise err("active_session_exists",
                   "Уже есть активная рабочая сессия. Завершите её перед запуском новой.", 409)
+    now = aware(at) or datetime.now(UTC)
     stage_name = ""
     if stage_id:
         stage = db.get(WorkStage, stage_id)
         if stage and stage.user_id == user_id:
             stage_name = stage.name
-    now = datetime.now(UTC)
     session = WorkSession(
         user_id=user_id, project_id=project.id, stage_id=stage_id, stage_name=stage_name,
         status="running", started_at=now, hourly_rate=_rate_for(db, user_id, project, hourly_rate),
@@ -61,10 +61,10 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
     return session
 
 
-def pause_session(db: Session, session: WorkSession) -> WorkSession:
+def pause_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "running":
         raise err("invalid_session_state", "Сессию можно приостановить только из состояния running", 409)
-    now = datetime.now(UTC)
+    now = aware(at) or datetime.now(UTC)
     session.accumulated_seconds = elapsed_seconds(session, now)
     session.started_at = None
     session.status = "paused"
@@ -73,20 +73,20 @@ def pause_session(db: Session, session: WorkSession) -> WorkSession:
     return session
 
 
-def resume_session(db: Session, session: WorkSession) -> WorkSession:
+def resume_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "paused":
         raise err("invalid_session_state", "Продолжить можно только приостановленную сессию", 409)
-    session.started_at = datetime.now(UTC)
+    session.started_at = aware(at) or datetime.now(UTC)
     session.status = "running"
     session.version += 1
     db.flush()
     return session
 
 
-def complete_session(db: Session, session: WorkSession) -> WorkSession:
+def complete_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status == "completed":
         return session
-    now = datetime.now(UTC)
+    now = aware(at) or datetime.now(UTC)
     session.duration_seconds = elapsed_seconds(session, now)
     session.accumulated_seconds = session.duration_seconds
     session.started_at = None

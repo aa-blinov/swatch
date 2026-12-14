@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../features/auth/LoginPage";
-import { get } from "../lib/api";
+import { ApiError, get } from "../lib/api";
 
 // Lazy-маршруты: страницы грузятся отдельными чанками по мере навигации
 const MaterialsPage = lazy(() => import("../features/materials/MaterialsPage").then((m) => ({ default: m.MaterialsPage })));
@@ -35,7 +35,10 @@ function withSuspense(Comp: any) {
 async function requireAuth() {
   try {
     await get("/api/v1/auth/me");
-  } catch {
+  } catch (e) {
+    // Нет сети — показываем кешированную оболочку и таймер; только реальная
+    // ошибка авторизации отправляет на форму входа.
+    if (e instanceof ApiError && e.status === 0) return;
     throw redirect({ to: "/login" });
   }
 }

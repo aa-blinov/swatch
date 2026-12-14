@@ -1,9 +1,54 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, X } from "lucide-react";
 import {
-  Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode,
+  Children, Fragment, cloneElement, isValidElement, useEffect, useId, useMemo, useRef, useState,
+  type ReactElement, type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Модальное поведение MD3: фокус входит в диалог, держится внутри по Tab,
+ * фон недоступен (inert/aria-hidden), после закрытия фокус возвращается.
+ */
+function useModalFocus(open: boolean, panelRef: { current: HTMLElement | null }, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const app = document.getElementById("root");
+    app?.setAttribute("inert", "");
+    app?.setAttribute("aria-hidden", "true");
+    const items = () => Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE))
+      .filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+    const raf = requestAnimationFrame(() => ((items()[0] || panel) as HTMLElement).focus());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRef.current(); return; }
+      if (e.key !== "Tab") return;
+      const list = items();
+      if (!list.length) { e.preventDefault(); panel.focus(); return; }
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      cancelAnimationFrame(raf);
+      app?.removeAttribute("inert");
+      app?.removeAttribute("aria-hidden");
+      if (previous && document.contains(previous)) previous.focus();
+    };
+  }, [open, panelRef]);
+}
 
 /** Полноэкранный просмотр фото (lightbox): стрелки, Esc, счётчик. */
 export function Lightbox({ images, index, onClose, onIndex, children }: {
@@ -14,19 +59,20 @@ export function Lightbox({ images, index, onClose, onIndex, children }: {
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModalFocus(true, panelRef, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
       if (e.key === "ArrowRight") onIndex(Math.min(images.length - 1, index + 1));
       if (e.key === "ArrowLeft") onIndex(Math.max(0, index - 1));
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [index, images.length, onClose, onIndex]);
+  }, [index, images.length, onIndex]);
   if (!images.length) return null;
   const current = images[Math.min(index, images.length - 1)];
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label={t("lightbox.viewPhoto")}>
+    <div ref={panelRef} tabIndex={-1} className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white" role="dialog" aria-modal="true" aria-label={t("lightbox.viewPhoto")}>
       <div className="flex items-center justify-between p-3">
         <span className="text-sm text-white/70">{index + 1} / {images.length}</span>
         <button onClick={onClose} aria-label={t("lightbox.closeView")} className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
@@ -60,26 +106,25 @@ export function Sheet({ open, onClose, title, children }: {
   const { t } = useTranslation();
   const [dragY, setDragY] = useState(0);
   const dragStart = useRef<number | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    setDragY(0);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useModalFocus(open, panelRef, onClose);
+  useEffect(() => { if (open) setDragY(0); }, [open]);
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <button aria-label={t("common.close")} className="absolute inset-0 bg-black/32 animate-fade" onClick={onClose} />
       <div
-        className={`${dragY === 0 ? "animate-sheet" : ""} sheet-max relative w-full overflow-y-auto rounded-t-[28px] bg-[var(--color-surface)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl sm:max-w-lg sm:rounded-[28px]`}
+        ref={panelRef}
+        tabIndex={-1}
+        className={`${dragY === 0 ? "animate-sheet" : ""} sheet-max no-scrollbar relative w-full overflow-y-auto rounded-t-[28px] bg-[var(--color-surface)] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-xl outline-none sm:max-w-lg sm:rounded-[28px]`}
         style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
       >
         {/* MD3 drag handle: полоса 32×4 в 48dp-зоне, тянется вниз и закрывает шит */}
         <button
           type="button"
           aria-label={t("common.dragToClose")}
-          className="flex h-12 w-full cursor-grab touch-none items-start justify-center pt-4 active:cursor-grabbing sm:hidden"
+          className="sheet-handle group flex h-12 w-full cursor-grab touch-none items-start justify-center pt-4 active:cursor-grabbing sm:hidden"
           onPointerDown={(e) => {
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
             dragStart.current = e.clientY;
@@ -93,11 +138,14 @@ export function Sheet({ open, onClose, title, children }: {
             dragStart.current = null;
           }}
           onPointerCancel={() => { setDragY(0); dragStart.current = null; }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClose(); }
+          }}
         >
-          <span className="h-1 w-8 rounded-full bg-[var(--color-muted)]" />
+          <span className="h-1 w-8 rounded-full bg-[var(--color-muted)] group-focus-visible:bg-[var(--color-primary)]" />
         </button>
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-display text-2xl">{title}</h2>
+          <h2 id={titleId} className="font-display text-2xl">{title}</h2>
           <button onClick={onClose} aria-label={t("common.close")} className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-bg)]">
             <X size={20} />
           </button>
@@ -109,18 +157,71 @@ export function Sheet({ open, onClose, title, children }: {
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+/** MD3 alertdialog вместо нативного window.confirm. */
+export function ConfirmDialog({ open, title, text, confirmLabel, cancelLabel, destructive = true, onConfirm, onCancel }: {
+  open: boolean; title: string; text: string; confirmLabel?: string; cancelLabel?: string; destructive?: boolean;
+  onConfirm: () => void; onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const textId = useId();
+  useModalFocus(open, panelRef, onCancel);
+  if (!open) return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
+      <button aria-label={t("common.close")} className="absolute inset-0 animate-fade bg-black/32" onClick={onCancel} />
+      <div ref={panelRef} tabIndex={-1} role="alertdialog" aria-modal="true"
+        aria-labelledby={titleId} aria-describedby={textId}
+        className="animate-sheet relative w-full max-w-sm rounded-[28px] bg-[var(--color-surface)] p-6 shadow-xl outline-none">
+        <h2 id={titleId} className="font-display text-xl">{title}</h2>
+        <p id={textId} className="mt-2 text-sm text-[var(--color-muted)]">{text}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <GhostButton onClick={onCancel}>{cancelLabel || t("common.cancel")}</GhostButton>
+          <button type="button" onClick={onConfirm}
+            className={`flex min-h-12 items-center justify-center rounded-full px-4 text-sm font-semibold ${
+              destructive ? "bg-[var(--color-error)] text-[var(--color-on-error)]"
+                : "bg-[var(--color-primary)] text-[var(--color-on-primary)]"}`}>
+            {confirmLabel || t("common.delete")}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function Field({ label, children, hint, error }: { label: string; children: ReactNode; hint?: string; error?: string }) {
+  const hintId = useId();
+  const errorId = useId();
+  let content = children;
+  // Один дочерний элемент получает aria-label: внутри label не должно быть
+  // других интерактивных элементов (Select — это button + listbox).
+  if (Children.count(children) === 1 && isValidElement(children)) {
+    const child = children as ReactElement<any>;
+    const props: Record<string, unknown> = {};
+    if (!child.props["aria-label"] && !child.props["aria-labelledby"]) props["aria-label"] = label;
+    const describedBy = [
+      child.props["aria-describedby"],
+      hint ? hintId : "",
+      error ? errorId : "",
+    ].filter(Boolean).join(" ");
+    if (describedBy) props["aria-describedby"] = describedBy;
+    if (error) props["aria-invalid"] = true;
+    if (Object.keys(props).length) content = cloneElement(child, props);
+  }
   return (
-    <label className="block">
+    <div>
       <span className="mb-1 block text-sm font-medium text-[var(--color-muted)]">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-xs text-[var(--color-muted)]">{hint}</span>}
-    </label>
+      {content}
+      {hint && <span id={hintId} className="mt-1 block text-xs text-[var(--color-muted)]">{hint}</span>}
+      {error && <span id={errorId} role="alert" className="mt-1 block text-xs font-medium text-[var(--color-error)]">{error}</span>}
+    </div>
   );
 }
 
 export const inputCls =
-  "min-h-14 w-full rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-3 text-[var(--color-ink)] placeholder:text-[var(--color-muted)]";
+  "min-h-14 w-full rounded border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-3 text-[var(--color-ink)] placeholder:text-[var(--color-muted)]";
 
 interface SelectOption { value: string; label: string; disabled?: boolean }
 
@@ -146,7 +247,10 @@ export function Select({ value, onChange, children, className = "", disabled, ..
         const props = (child as any).props;
         if (child.type === Fragment) { walk(props.children); return; }
         if (child.type === "option") {
-          const label = typeof props.children === "string" ? props.children : String(props.children ?? "");
+          const label = Children.toArray(props.children)
+            .map((part) => (typeof part === "string" || typeof part === "number" ? String(part) : ""))
+            .join("")
+            .trim();
           out.push({
             value: String(props.value ?? label),
             label,
@@ -164,9 +268,11 @@ export function Select({ value, onChange, children, className = "", disabled, ..
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const typeahead = useRef({ text: "", at: 0 });
 
-  const selectedIndex = Math.max(0, options.findIndex((o) => o.value === String(value ?? "")));
-  const selectedLabel = options[selectedIndex]?.label ?? "";
+  const selectedIndex = options.findIndex((o) => o.value === String(value ?? ""));
+  const selectedLabel = selectedIndex >= 0 ? options[selectedIndex].label : "";
 
   const reposition = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
@@ -183,9 +289,13 @@ export function Select({ value, onChange, children, className = "", disabled, ..
   useEffect(() => {
     if (!open) return;
     reposition();
-    setHighlight(selectedIndex);
-    panelRef.current?.focus();
+    setHighlight(Math.max(0, selectedIndex));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Портал монтируется только после расчёта позиции — фокусуем после появления.
+  useEffect(() => {
+    if (open && pos) panelRef.current?.focus();
+  }, [open, pos]);
 
   useEffect(() => {
     if (!open) return;
@@ -212,11 +322,34 @@ export function Select({ value, onChange, children, className = "", disabled, ..
     buttonRef.current?.focus();
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") { setOpen(false); buttonRef.current?.focus(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(options.length - 1, h + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(0, h - 1)); }
-    else if ((e.key === "Enter" || e.key === " ") && open) { e.preventDefault(); choose(highlight); }
+  const onButtonKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setOpen(true);
+    }
+  };
+
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); setOpen(false); buttonRef.current?.focus(); return; }
+    if (e.key === "Tab") { setOpen(false); return; }
+    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(options.length - 1, h + 1)); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(0, h - 1)); return; }
+    if (e.key === "Home") { e.preventDefault(); setHighlight(0); return; }
+    if (e.key === "End") { e.preventDefault(); setHighlight(options.length - 1); return; }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(highlight); return; }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const now = Date.now();
+      const state = typeahead.current;
+      state.text = now - state.at > 600 ? e.key : state.text + e.key;
+      state.at = now;
+      const found = options.findIndex((o, i) =>
+        !o.disabled && o.label.toLocaleLowerCase().startsWith(state.text.toLocaleLowerCase()));
+      if (found >= 0) {
+        e.preventDefault();
+        setHighlight(found);
+        document.getElementById(`${listId}-opt-${found}`)?.scrollIntoView({ block: "nearest" });
+      }
+    }
   };
 
   // Если в className есть явная ширина (w-auto/w-28) — убираем w-full из inputCls-стилей
@@ -229,11 +362,14 @@ export function Select({ value, onChange, children, className = "", disabled, ..
       <button
         ref={buttonRef}
         type="button"
+        role="combobox"
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="none"
         onClick={() => setOpen((v) => !v)}
-        onKeyDown={onKeyDown}
+        onKeyDown={onButtonKeyDown}
         className={`relative inline-flex items-center justify-between gap-2 px-4 py-3 text-left text-base text-[var(--color-ink)] disabled:opacity-50 ${buttonCls}`}
         {...rest}
       >
@@ -244,17 +380,21 @@ export function Select({ value, onChange, children, className = "", disabled, ..
         <div
           ref={panelRef}
           tabIndex={-1}
+          id={listId}
           role="listbox"
           aria-label={(rest["aria-label"] as string) || t("common.chooseValue")}
-          onKeyDown={onKeyDown}
-          className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-2xl border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
+          aria-activedescendant={options[highlight] ? `${listId}-opt-${highlight}` : undefined}
+          onKeyDown={onListKeyDown}
+          className="animate-fade fixed z-[80] max-h-80 overflow-y-auto rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] p-1.5 shadow-xl outline-none"
           style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width }}
         >
           {options.map((opt, i) => (
             <button
               key={`${opt.value}-${i}`}
+              id={`${listId}-opt-${i}`}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={i === selectedIndex}
               disabled={opt.disabled}
               onMouseEnter={() => setHighlight(i)}
@@ -286,12 +426,12 @@ export function PrimaryButton({ children, onClick, type, disabled, className = "
   );
 }
 
-export function GhostButton({ children, onClick, className = "", title }: {
-  children: ReactNode; onClick?: () => void; className?: string; title?: string;
+export function GhostButton({ children, onClick, className = "", title, disabled = false }: {
+  children: ReactNode; onClick?: () => void; className?: string; title?: string; disabled?: boolean;
 }) {
   return (
-    <button type="button" onClick={onClick} title={title}
-      className={`flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] ${className}`}>
+    <button type="button" onClick={onClick} title={title} disabled={disabled}
+      className={`flex min-h-12 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}>
       {children}
     </button>
   );
@@ -309,9 +449,28 @@ export function Pill({ active, onClick, children }: { active: boolean; onClick: 
   );
 }
 
+/** Единая кнопка открытия фильтров: на экранах списков экономит место, бейдж показывает число активных. */
+export function FilterButton({ onClick, count, className = "", label }: {
+  onClick: () => void; count: number; className?: string; label?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <button type="button" onClick={onClick} aria-label={t("Фильтры")} title={t("Фильтры")}
+      className={`relative inline-flex h-8 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] px-3 text-sm font-medium transition hover:bg-[var(--color-bg)] active:scale-[0.98] after:absolute after:-inset-2 after:content-[''] ${className}`}>
+      <SlidersHorizontal size={20} aria-hidden="true" />
+      {label && <span>{label}</span>}
+      {count > 0 && (
+        <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-sage)] px-1 text-xs font-bold text-[var(--color-ink)]">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function EmptyState({ title, text, action }: { title: ReactNode; text: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] px-6 py-14 text-center">
+    <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--color-line)] bg-[var(--color-surface)] px-6 py-8 text-center">
       <div className="font-display text-3xl">{title}</div>
       <p className="max-w-sm text-[var(--color-muted)]">{text}</p>
       {action}
@@ -322,9 +481,9 @@ export function EmptyState({ title, text, action }: { title: ReactNode; text: st
 export function SkeletonGrid({ count = 6 }: { count?: number }) {
   const { t } = useTranslation();
   return (
-    <div className="masonry" aria-label={t("common.loading")}>
+    <div className="card-grid" aria-label={t("common.loading")}>
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="overflow-hidden rounded-3xl bg-[var(--color-surface)]">
+        <div key={i} className="md3-card">
           <div className="animate-pulse bg-[var(--color-line)]" style={{ aspectRatio: i % 2 ? "3/4" : "4/5" }} />
           <div className="space-y-2 p-3">
             <div className="h-4 w-2/3 animate-pulse rounded bg-[var(--color-line)]" />
@@ -339,14 +498,14 @@ export function SkeletonGrid({ count = 6 }: { count?: number }) {
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useTranslation();
   return (
-    <div className="rounded-3xl border border-red-200 bg-red-50 px-6 py-10 text-center text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+    <div className="rounded-xl border border-[var(--color-error)] bg-[var(--color-error-container)] px-6 py-8 text-center text-[var(--color-on-error-container)]">
       <p className="mb-3">{message}</p>
       {onRetry && <GhostButton onClick={onRetry}>{t("common.retry")}</GhostButton>}
     </div>
   );
 }
 
-const SWATCH_TINTS = ["#E3E7DA", "#EFE0D2", "#E6E1D5", "#DDE5E1", "#E9DCD6", "#E2E4D8"];
+const SWATCH_TINTS = ["#EADDFF", "#F3EDF7", "#E7E0EC", "#DDE7F5", "#F2E3E8", "#E6E0EC"];
 
 /** Заглушка без фото — плоский «образец ткани»: ровный тон из палитры, без градиентов. */
 export function PhotoFallback({ label, className = "" }: { label: string; className?: string }) {
@@ -355,7 +514,7 @@ export function PhotoFallback({ label, className = "" }: { label: string; classN
   return (
     <div
       className={`flex aspect-[4/5] w-full items-center justify-center p-4 text-center ${className}`}
-      style={{ backgroundColor: tint, color: "#292825" }}
+      style={{ backgroundColor: tint, color: "var(--color-on-surface)" }}
     >
       <span className="font-display text-xl leading-snug opacity-80">{label}</span>
     </div>

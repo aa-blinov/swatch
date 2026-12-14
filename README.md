@@ -7,6 +7,12 @@ work, and calculating the full cost of each garment. The interface supports
 **English and Russian** (switchable in Profile → Settings; browser language
 is auto-detected). Default currency is KZT (₸) and is configurable.
 
+## Release guide
+
+Step-by-step release checklist (pre-flight checks, Docker Compose or
+Cloudflare deployment, PWA update behaviour, backup and rollback) in Russian:
+[`docs/release.md`](docs/release.md).
+
 ## Run with Docker Compose
 
 ```bash

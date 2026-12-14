@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError, get } from "../../lib/api";
 import { loadLocalTimer, queueTimerAction, saveLocalTimer, syncOutbox } from "../../lib/offline";
@@ -29,12 +29,19 @@ export function useActiveSession() {
     loadLocalTimer().then(setLocal).catch(() => setLocal(null));
   }, []);
 
+  const syncing = useRef(false);
   useEffect(() => {
     const onOnline = async () => {
-      const ok = await syncOutbox().catch(() => false);
-      if (ok) {
-        setLocal(null);
-        qc.invalidateQueries({ queryKey: ["active-session"] });
+      if (syncing.current) return;
+      syncing.current = true;
+      try {
+        const ok = await syncOutbox().catch(() => false);
+        if (ok) {
+          setLocal(null);
+          qc.invalidateQueries({ queryKey: ["active-session"] });
+        }
+      } finally {
+        syncing.current = false;
       }
     };
     const onVisible = () => {
@@ -49,21 +56,26 @@ export function useActiveSession() {
     };
   }, [qc]);
 
-  const session: TimerSnapshot | null = server.data ?? (server.isError ? local : local);
+  // Успешный ответ сервера источник истины: null означает, что сессии нет,
+  // даже если в IndexedDB остался устаревший локальный снимок.
+  const session: TimerSnapshot | null = server.isSuccess ? server.data ?? null : local;
 
   const act = useCallback(async (
     type: "start" | "pause" | "resume" | "complete",
     payload: Record<string, unknown>,
     optimistic: TimerSnapshot | null,
   ) => {
+    const stamped = { ...payload, at: String(payload.at || new Date().toISOString()) };
     try {
       let result: TimerSnapshot | null = null;
       if (type === "start") {
         result = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
-          method: "POST", body: JSON.stringify(payload),
+          method: "POST", body: JSON.stringify(stamped),
         });
       } else {
-        result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, { method: "POST" });
+        result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, {
+          method: "POST", body: JSON.stringify({ at: stamped.at }),
+        });
       }
       if (type === "complete") {
         await saveLocalTimer(null);
@@ -78,7 +90,7 @@ export function useActiveSession() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) {
         // Офлайн: действие в outbox (Dexie), UI продолжает работать локально.
-        await queueTimerAction(`timer_${type}` as never, payload);
+        await queueTimerAction(`timer_${type}` as never, stamped);
         if (optimistic) {
           await saveLocalTimer(optimistic);
           setLocal(optimistic);
