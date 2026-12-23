@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  Camera, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, List, MoreHorizontal, Pause, Play, Plus, Square, Star, Trash2, TrendingDown, TrendingUp,
+  Camera, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock3, Copy, List, MoreHorizontal, Pause, Play, Plus, Search, Square, Star, Trash2, TrendingDown, TrendingUp,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -10,7 +10,7 @@ import {
 } from "../../components/ui";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { PROJECT_STATUSES, UNITS, clock, dateRu, durationRu, money, num } from "../../lib/format";
+import { ORDER_STATUSES, PROJECT_STATUSES, UNITS, clock, dateRu, durationRu, money, num } from "../../lib/format";
 import { useStages, toast } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
@@ -177,9 +177,33 @@ function TimerPanel({ project, sessions, confirmDelete }: { project: AnyRec; ses
         )}
       </div>
       {session && session.project_id !== project.id && (
-        <p className="mt-3 rounded-sm bg-[var(--color-tertiary-container)] text-[var(--color-on-tertiary-container)] px-4 py-3 text-sm">
-          {t("Идёт сессия по другому изделию. Завершите её в панели внизу экрана, чтобы начать эту.")}
-        </p>
+        <div className="mt-3 space-y-2 rounded-sm bg-[var(--color-tertiary-container)] px-4 py-3 text-sm text-[var(--color-on-tertiary-container)]">
+          <p>{t("Идёт сессия по другому изделию. Можно завершить её и сразу переключить таймер сюда.")}</p>
+          <PrimaryButton className="w-full" disabled={startPending} onClick={async () => {
+            if (startChanging.current) return;
+            startChanging.current = true;
+            setStartPending(true);
+            try {
+              await act("complete", { session_id: session.id }, null);
+              const localId = crypto.randomUUID();
+              await act("start", { project_id: project.id, stage_id: stageId || null, __local_id: localId }, {
+                id: localId, project_id: project.id, project_name: project.name,
+                status: "running", accumulated_seconds: 0, started_at: new Date().toISOString(),
+                stage_name: (stages.data || []).find((s: AnyRec) => s.id === stageId)?.name || "",
+                hourly_rate: project.hourly_rate ?? null,
+              });
+              invalidate();
+              toast(t("Таймер переключён на это изделие"));
+            } catch (e) {
+              toast(e instanceof Error ? e.message : t("Не удалось переключить таймер"), "error");
+            } finally {
+              startChanging.current = false;
+              setStartPending(false);
+            }
+          }}>
+            <Play size={16} /> {t("Переключить таймер")}
+          </PrimaryButton>
+        </div>
       )}
 
       <div className="mt-4 space-y-2">
@@ -259,31 +283,58 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
   const { t } = useTranslation();
   const qc = useQueryClient();
   const catalog = useQuery({
-    queryKey: ["materials-picker"],
-    queryFn: () => get<AnyRec>("/api/v1/materials?page_size=100&has_stock=true"),
+    queryKey: ["materials-picker-all"],
+    queryFn: () => get<AnyRec>("/api/v1/materials?page_size=200"),
     enabled: open,
   });
   const [mode, setMode] = useState<"catalog" | "temp">("catalog");
   const [selected, setSelected] = useState<AnyRec | null>(null);
+  const [pickerQ, setPickerQ] = useState("");
+  const [onlyStock, setOnlyStock] = useState(false);
   const [qty, setQty] = useState("");
   const [reserve, setReserve] = useState(true);
   const [tempName, setTempName] = useState("");
   const [tempCost, setTempCost] = useState("");
   const [tempUnit, setTempUnit] = useState("m");
 
-  const reset = () => { setSelected(null); setQty(""); setTempName(""); setTempCost(""); };
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["project", projectId] });
+  const reset = () => { setSelected(null); setQty(""); setTempName(""); setTempCost(""); setPickerQ(""); setReserve(true); };
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["project", projectId] });
+    qc.invalidateQueries({ queryKey: ["shopping"] });
+  };
+
+  const filteredItems = useMemo(() => {
+    const list = ((catalog.data?.items || []) as AnyRec[]).slice();
+    const needle = pickerQ.trim().toLocaleLowerCase();
+    const filtered = list.filter((m) => {
+      if (onlyStock && Number(m.free_qty || 0) <= 0) return false;
+      if (!needle) return true;
+      return [m.name, ...(m.colors || []), ...(m.tags || [])].join(" ").toLocaleLowerCase().includes(needle);
+    });
+    return filtered.sort((a, b) => {
+      const aIn = Number(a.free_qty || 0) > 0 ? 0 : 1;
+      const bIn = Number(b.free_qty || 0) > 0 ? 0 : 1;
+      if (aIn !== bIn) return aIn - bIn;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }, [catalog.data, pickerQ, onlyStock]);
+
+  const pickMaterial = (m: AnyRec) => {
+    setSelected(m);
+    setReserve(Number(m.free_qty || 0) > 0);
+  };
 
   const addCatalog = async () => {
-    if (!selected || !qty) return;
+    const normQty = qty.trim().replace(",", ".");
+    if (!selected || !normQty) return;
     try {
       const pm = await post<AnyRec>(`/api/v1/projects/${projectId}/materials`, {
-        material_id: selected.id, planned_qty: qty, unit: selected.base_unit,
+        material_id: selected.id, planned_qty: normQty, unit: selected.base_unit,
         planned_unit_cost: selected.unit_cost || null,
       });
-      if (reserve && Number(qty) > 0) {
+      if (reserve && Number(selected.free_qty || 0) > 0 && Number(normQty) > 0) {
         await post("/api/v1/reservations", {
-          project_id: projectId, material_id: selected.id, qty,
+          project_id: projectId, material_id: selected.id, qty: normQty,
           unit: selected.base_unit, project_material_id: pm.id,
         }).catch((e: Error) => toast(e.message));
       }
@@ -293,6 +344,8 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
     }
   };
 
+  const noFreeStock = !!selected && Number(selected.free_qty || 0) <= 0;
+
   return (
     <Sheet open={open} onClose={() => { onClose(); reset(); }} title={t("Добавить материал")}>
       <div className="mb-4 flex gap-2">
@@ -300,19 +353,37 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
         <Pill active={mode === "temp"} onClick={() => setMode("temp")}>{t("Пока нет в каталоге")}</Pill>
       </div>
       {mode === "catalog" ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {!selected ? (
-            <div className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto pr-1">
-              {(catalog.data?.items || []).map((m: AnyRec) => (
-                <button key={m.id} onClick={() => setSelected(m)} className="overflow-hidden rounded-sm bg-[var(--color-bg)] text-left">
-                  <ImgWithFallback src={m.primary_media_url} alt={m.name} />
-                  <span className="block p-2 text-xs font-medium leading-tight">{m.name}
-                    <span className="block font-normal text-[var(--color-muted)]">{t("своб.")} {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
-                  </span>
-                </button>
-              ))}
-              {(catalog.data?.items || []).length === 0 && <p className="col-span-3 text-[var(--color-muted)]">{t("В каталоге нет материалов с остатком.")}</p>}
-            </div>
+            <>
+              <label className="relative block">
+                <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
+                <input className={`${inputCls} rounded-full! pl-11`} placeholder={t("Поиск материала…")}
+                  value={pickerQ} onChange={(e) => setPickerQ(e.target.value)} aria-label={t("Поиск материала…")} />
+              </label>
+              <div className="flex gap-2">
+                <Pill active={onlyStock} onClick={() => setOnlyStock((v) => !v)}>{t("Только в наличии")}</Pill>
+              </div>
+              <div className="grid max-h-[45dvh] grid-cols-3 gap-2 overflow-y-auto pr-1">
+                {filteredItems.map((m: AnyRec) => {
+                  const empty = Number(m.free_qty || 0) <= 0;
+                  return (
+                    <button key={m.id} onClick={() => pickMaterial(m)} className="relative overflow-hidden rounded-sm bg-[var(--color-bg)] text-left">
+                      <ImgWithFallback src={m.primary_media_url} alt={m.name} />
+                      {empty && (
+                        <span className="absolute left-1 top-1 rounded-full bg-[var(--color-error-container)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-on-error-container)]">
+                          {t("нет в наличии")}
+                        </span>
+                      )}
+                      <span className="block p-2 text-xs font-medium leading-tight">{m.name}
+                        <span className="block font-normal text-[var(--color-muted)]">{t("своб.")} {num(m.free_qty)} {UNITS[m.base_unit] || m.base_unit}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {filteredItems.length === 0 && <p className="col-span-3 py-4 text-center text-sm text-[var(--color-muted)]">{t("Ничего не найдено")}</p>}
+              </div>
+            </>
           ) : (
             <div className="space-y-3">
               <p className="font-semibold">{selected.name}</p>
@@ -326,8 +397,14 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
               <Field label={t("Нужное количество, {{unit}}", { unit: UNITS[selected.base_unit] })}>
                 <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={t("Например, 2,2")} />
               </Field>
-              <label className="flex min-h-11 items-center gap-2">
-                <input type="checkbox" checked={reserve} onChange={(e) => setReserve(e.target.checked)} className="h-5 w-5" />
+              {noFreeStock && (
+                <p className="rounded-sm bg-[var(--color-tertiary-container)] px-3 py-2 text-xs text-[var(--color-on-tertiary-container)]">
+                  {t("Нет свободного остатка — позиция попадёт в список покупок как дефицит")}
+                </p>
+              )}
+              <label className={`flex min-h-11 items-center gap-2 ${noFreeStock ? "opacity-50" : ""}`}>
+                <input type="checkbox" checked={reserve && !noFreeStock} disabled={noFreeStock}
+                  onChange={(e) => setReserve(e.target.checked)} className="h-5 w-5" />
                 {t("Зарезервировать под это изделие")}
               </label>
               <PrimaryButton className="w-full" disabled={!qty} onClick={addCatalog}>{t("Добавить")}</PrimaryButton>
@@ -353,7 +430,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
           </Field>
           <PrimaryButton className="w-full" disabled={!tempName.trim()} onClick={async () => {
             await post(`/api/v1/projects/${projectId}/materials`, {
-              temp_name: tempName.trim(), planned_qty: qty || "0", unit: tempUnit,
+              temp_name: tempName.trim(), planned_qty: qty.trim().replace(",", ".") || "0", unit: tempUnit,
               planned_unit_cost: tempCost || null,
             });
             reset(); invalidate(); toast(t("Временная позиция добавлена и попадёт в список покупок"));
@@ -367,6 +444,7 @@ function AddMaterialSheet({ projectId, open, onClose }: { projectId: string; ope
 /* ---------------- страница изделия ---------------- */
 export function ProjectDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const query = useQuery({ queryKey: ["project", id], queryFn: () => get<AnyRec>(`/api/v1/projects/${id}`) });
   const p = query.data;
@@ -374,6 +452,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [completeOpen, setCompleteOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [switchingTimer, setSwitchingTimer] = useState(false);
   const [confirm, setConfirm] = useState<null | { title: string; text: string; action: () => Promise<void> }>(null);
   const [expenseName, setExpenseName] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
@@ -412,7 +491,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     queryFn: () => get<AnyRec[]>(`/api/v1/media?owner_type=project&owner_id=${id}`),
   });
   const gallery: AnyRec[] = mediaQuery.data || [];
-  const { session: activeSession } = useActiveSession();
+  const { session: activeSession, act: actTimer } = useActiveSession();
   const goToSection = (sectionId: string) => {
     document.getElementById(sectionId)?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
@@ -563,14 +642,47 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </div>
             </div>
           </div>
-          {!finished && (
+          {p.order && (
+            <Link to="/projects" search={{ tab: "orders" } as any}
+              className="mt-4 flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] px-3 py-2.5 text-sm transition hover:bg-[var(--color-surface)]">
+              <ClipboardList size={16} className="shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {t("Заказ")}: {p.order.client_name}
+              </span>
+              <span className="rounded-full bg-[var(--color-surface)] px-2 py-0.5 text-xs font-semibold">
+                {ORDER_STATUSES[p.order.status] || p.order.status}
+              </span>
+              {p.order.deadline && (() => {
+                const d = new Date(p.order.deadline);
+                d.setHours(23, 59, 59, 999);
+                const overdue = !p.order.archived && !["issued", "cancelled"].includes(p.order.status) && d.getTime() < Date.now();
+                return (
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${overdue
+                    ? "bg-[var(--color-error-container)] text-[var(--color-on-error-container)]"
+                    : "bg-[var(--color-surface)] text-[var(--color-muted)]"}`}>
+                    {dateRu(p.order.deadline)}
+                  </span>
+                );
+              })()}
+              <ChevronRight size={16} className="shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
+            </Link>
+          )}
+          {!finished ? (
             <div className="mt-4 flex flex-wrap gap-2">
               {!activeSession && (
                 <PrimaryButton className="w-full sm:w-auto" onClick={async () => {
                   try {
-                    await post("/api/v1/work-sessions/start", { project_id: id });
-                    qc.invalidateQueries({ queryKey: ["active-session"] });
-                    qc.invalidateQueries({ queryKey: ["project", id] });
+                    const localId = crypto.randomUUID();
+                    await actTimer(
+                      "start",
+                      { project_id: id, stage_id: null, __local_id: localId },
+                      {
+                        id: localId, project_id: id, project_name: p.name,
+                        status: "running", accumulated_seconds: 0, started_at: new Date().toISOString(),
+                        stage_name: "", hourly_rate: p.hourly_rate ?? null,
+                      },
+                    );
+                    invalidate();
                     toast(t("Таймер запущен"));
                   } catch (e) {
                     toast(e instanceof Error ? e.message : t("Не удалось запустить таймер"), "error");
@@ -581,9 +693,31 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 <GhostButton onClick={() => goToSection("project-timer")}><Clock3 size={18} /> {t("К таймеру")}</GhostButton>
               )}
               {activeSession && activeSession.project_id !== id && (
-                <GhostButton onClick={() => goToSection("project-timer")} title={t("Сначала завершите активную сессию в панели внизу экрана")}>
-                  <Clock3 size={18} /> {t("Таймер занят")}
-                </GhostButton>
+                <PrimaryButton className="w-full sm:w-auto" disabled={switchingTimer} onClick={async () => {
+                  if (switchingTimer) return;
+                  setSwitchingTimer(true);
+                  try {
+                    await actTimer("complete", { session_id: activeSession.id }, null);
+                    const localId = crypto.randomUUID();
+                    await actTimer(
+                      "start",
+                      { project_id: id, stage_id: null, __local_id: localId },
+                      {
+                        id: localId, project_id: id, project_name: p.name,
+                        status: "running", accumulated_seconds: 0, started_at: new Date().toISOString(),
+                        stage_name: "", hourly_rate: p.hourly_rate ?? null,
+                      },
+                    );
+                    invalidate();
+                    toast(t("Таймер переключён на это изделие"));
+                  } catch (e) {
+                    toast(e instanceof Error ? e.message : t("Не удалось переключить таймер"), "error");
+                  } finally {
+                    setSwitchingTimer(false);
+                  }
+                }}>
+                  <Play size={18} /> {t("Переключить таймер")}
+                </PrimaryButton>
               )}
               <div className="flex flex-1 items-center gap-2 sm:flex-none">
                 <GhostButton className="flex-1 sm:flex-none" onClick={openComplete}>{t("Завершить изделие")}</GhostButton>
@@ -593,6 +727,19 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   <MoreHorizontal size={20} aria-hidden="true" />
                 </button>
               </div>
+            </div>
+          ) : (
+            <div className="mt-4 flex items-center gap-2">
+              <GhostButton className="flex-1 sm:flex-none" onClick={async () => {
+                const copy = await post<AnyRec>(`/api/v1/projects/${id}/duplicate`, {});
+                qc.invalidateQueries({ queryKey: ["projects"] });
+                navigate({ to: "/projects/$id", params: { id: copy.id } });
+              }}><Copy size={16} /> {t("Повторить изделие")}</GhostButton>
+              <button type="button" onClick={() => setActionsOpen(true)}
+                aria-label={t("Действия с изделием")} title={t("Действия с изделием")}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] transition hover:bg-[var(--color-bg)] active:scale-[0.98]">
+                <MoreHorizontal size={20} aria-hidden="true" />
+              </button>
             </div>
           )}
           <div className="mt-3">
@@ -644,10 +791,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
               setActionsOpen(false); invalidate(); toast(t("Изделие восстановлено из архива"));
             }}>{t("Восстановить из архива")}</GhostButton>
           )}
-          <GhostButton className="w-full justify-start" onClick={async () => {
-            await patch(`/api/v1/projects/${id}`, { name: p.name, status: "cancelled" });
-            setActionsOpen(false); invalidate(); toast(t("Изделие отменено, резервы освобождены"));
-          }}>{t("Отменить проект")}</GhostButton>
+          {!finished && (
+            <GhostButton className="w-full justify-start" onClick={async () => {
+              await patch(`/api/v1/projects/${id}`, { name: p.name, status: "cancelled" });
+              setActionsOpen(false); invalidate(); toast(t("Изделие отменено, резервы освобождены"));
+            }}>{t("Отменить проект")}</GhostButton>
+          )}
           <GhostButton className="w-full justify-start" onClick={async () => {
             await patch(`/api/v1/projects/${id}`, { name: p.name, status: "archived" });
             setActionsOpen(false); invalidate(); toast(t("Изделие в архиве"));
@@ -721,6 +870,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
           <h2 className="font-display text-2xl">{t("Материалы изделия")}</h2>
           {!finished && <GhostButton onClick={() => setAddMatOpen(true)}><Plus size={16} /> {t("Добавить материал")}</GhostButton>}
         </div>
+        {!finished && (p.materials || []).some((pm: AnyRec) => Number(pm.planned_qty || 0) <= 0) && (
+          <p className="mt-3 rounded-sm bg-[var(--color-tertiary-container)] px-4 py-2 text-sm text-[var(--color-on-tertiary-container)]">
+            {t("Укажите плановый расход материалов, чтобы рассчитать предварительную себестоимость и список покупок.")}
+          </p>
+        )}
         {(p.materials || []).length === 0 ? (
           <p className="mt-3 text-[var(--color-muted)]">{t("Материалов пока нет. Добавьте ткань из каталога или временную позицию для списка покупок.")}</p>
         ) : (
@@ -751,10 +905,48 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         })}><Trash2 size={18} /></button>
                     )}
                   </div>
-                  {!finished && pm.material_id && (
+                  {!finished && (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <GhostButton onClick={() => { setRowAction(rowAction === `res-${pm.id}` ? null : `res-${pm.id}`); setRowQty(String(Math.max(0, Number(pm.planned_qty) - Number(pm.reserved_qty || 0)) || "")); }}>{t("Зарезервировать")}</GhostButton>
-                      <GhostButton onClick={() => { setRowAction(rowAction === `con-${pm.id}` ? null : `con-${pm.id}`); setRowQty(""); }}>{t("Списать факт")}</GhostButton>
+                      <GhostButton onClick={() => {
+                        setRowAction(rowAction === `plan-${pm.id}` ? null : `plan-${pm.id}`);
+                        setRowQty(pm.planned_qty ? String(pm.planned_qty) : "");
+                      }}>{t("План")}</GhostButton>
+                      {pm.material_id && (
+                        <>
+                          <GhostButton onClick={() => { setRowAction(rowAction === `res-${pm.id}` ? null : `res-${pm.id}`); setRowQty(String(Math.max(0, Number(pm.planned_qty) - Number(pm.reserved_qty || 0)) || "")); }}>{t("Зарезервировать")}</GhostButton>
+                          <GhostButton onClick={() => { setRowAction(rowAction === `con-${pm.id}` ? null : `con-${pm.id}`); setRowQty(""); }}>{t("Списать факт")}</GhostButton>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {rowAction === `plan-${pm.id}` && (
+                    <div className="mt-3 flex gap-2">
+                      <input className={inputCls} inputMode="decimal" value={rowQty}
+                        onChange={(e) => setRowQty(e.target.value)} placeholder="2,2"
+                        aria-label={t("Плановый расход")} />
+                      <PrimaryButton onClick={async () => {
+                        const norm = rowQty.trim().replace(",", ".");
+                        const val = Number(norm);
+                        if (!Number.isFinite(val) || val < 0) {
+                          toast(t("Укажите корректное количество"), "error");
+                          return;
+                        }
+                        try {
+                          await patch(`/api/v1/projects/${id}/materials/${pm.id}`, {
+                            material_id: pm.material_id || null,
+                            temp_name: pm.temp_name || "",
+                            planned_qty: norm || "0",
+                            unit: pm.unit,
+                            planned_unit_cost: pm.planned_unit_cost ?? null,
+                          });
+                          setRowAction(null); setRowQty("");
+                          invalidate();
+                          qc.invalidateQueries({ queryKey: ["shopping"] });
+                          toast(t("План обновлён"));
+                        } catch (e) {
+                          toast(e instanceof Error ? e.message : t("Ошибка"), "error");
+                        }
+                      }}>{t("Сохранить")}</PrimaryButton>
                     </div>
                   )}
                   {rowAction === `res-${pm.id}` && (

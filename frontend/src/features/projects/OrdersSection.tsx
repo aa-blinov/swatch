@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Archive, Calendar, Pencil, Play, Plus, RotateCcw, Scissors, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -20,17 +20,53 @@ function parseMoney(s: string): number | null | undefined {
   return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-export function OrdersSection() {
+function renderContact(raw: string) {
+  const value = raw.trim();
+  if (!value) return null;
+  if (/^[\d+\s()-]{6,}$/.test(value)) {
+    const href = `tel:${value.replace(/[\s()-]/g, "")}`;
+    return <a href={href} className="inline-block text-sm text-[var(--color-primary)] underline">{value}</a>;
+  }
+  if (/^@[a-zA-Z0-9_]{3,}$/.test(value)) {
+    return <a href={`https://t.me/${value.slice(1)}`} target="_blank" rel="noreferrer" className="inline-block text-sm text-[var(--color-primary)] underline">{value}</a>;
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return <a href={value} target="_blank" rel="noreferrer" className="inline-block text-sm text-[var(--color-primary)] underline">{value}</a>;
+  }
+  if (/^t\.me\//i.test(value)) {
+    return <a href={`https://${value}`} target="_blank" rel="noreferrer" className="inline-block text-sm text-[var(--color-primary)] underline">{value}</a>;
+  }
+  return <span className="inline-block text-sm text-[var(--color-muted)]">{value}</span>;
+}
+
+export function OrdersSection({
+  autoOpenAdd = false,
+  onAutoOpenHandled,
+}: {
+  autoOpenAdd?: boolean;
+  onAutoOpenHandled?: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const me = useMe();
   const [status, setStatus] = usePersistentState("swatch.orders.status", "");
   const [draftStatus, setDraftStatus] = useState("");
+  const [sort, setSort] = usePersistentState<"created_desc" | "deadline">("swatch.orders.sort", "created_desc");
+  const [draftSort, setDraftSort] = useState<"created_desc" | "deadline">("created_desc");
   const [filterOpen, setFilterOpen] = useState(false);
   const [q, setQ] = usePersistentState("swatch.orders.q", "");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AnyRec | null>(null);
-  const [creatingFor, setCreatingFor] = useState<string | null>(null);
+  const [partialOrderId, setPartialOrderId] = useState<string | null>(null);
+  const [partialAmount, setPartialAmount] = useState("");
+  const [partialError, setPartialError] = useState("");
+  const [createProjectOrder, setCreateProjectOrder] = useState<AnyRec | null>(null);
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjType, setNewProjType] = useState("");
+  const [newProjSize, setNewProjSize] = useState("");
+  const [newProjError, setNewProjError] = useState("");
+  const [creatingProj, setCreatingProj] = useState(false);
 
   const [client, setClient] = useState("");
   const [contact, setContact] = useState("");
@@ -45,13 +81,13 @@ export function OrdersSection() {
   const [errors, setErrors] = useState<{ client?: string; price?: string; prepay?: string }>({});
 
   const archivedView = status === "archived";
-  const listParams = new URLSearchParams({ page_size: "100" });
+  const listParams = new URLSearchParams({ page_size: "100", sort });
   if (archivedView) listParams.set("archived", "true");
   else if (status) listParams.set("status", status);
   if (q) listParams.set("q", q);
 
   const query = useQuery({
-    queryKey: ["orders", status, q],
+    queryKey: ["orders", status, q, sort],
     queryFn: () => get<AnyRec>(`/api/v1/orders?${listParams}`),
   });
   const items: AnyRec[] = query.data?.items || [];
@@ -61,6 +97,8 @@ export function OrdersSection() {
     queryFn: () => get<AnyRec>("/api/v1/projects?page_size=100"),
   });
   const projects: AnyRec[] = projectsQuery.data?.items || [];
+  const projectTypes: string[] = me.data?.settings?.project_types?.length
+    ? me.data.settings.project_types : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
 
   const linkedElsewhere = new Set(items.flatMap((o: AnyRec) => (o.project_ids || []).map(String)));
 
@@ -77,6 +115,13 @@ export function OrdersSection() {
     setOrderStatus("new"); setDeadline(""); setPrice(""); setPrepayment(""); setNotes(""); setErrors({});
   };
   const openCreate = () => { setEditing(null); resetForm(); setSheetOpen(true); };
+  useEffect(() => {
+    if (autoOpenAdd) {
+      openCreate();
+      onAutoOpenHandled?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenAdd]);
   const openEdit = (o: AnyRec) => {
     setEditing(o);
     setClient(o.client_name || "");
@@ -100,6 +145,7 @@ export function OrdersSection() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["analytics"] });
       setSheetOpen(false);
       toast(t("orders.saved"));
     },
@@ -110,6 +156,21 @@ export function OrdersSection() {
     mutationFn: async (o: AnyRec) => patch<AnyRec>(`/api/v1/orders/${o.id}`, { prepayment: o.total_price }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["analytics"] });
+      toast(t("orders.paidToast"));
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
+  });
+
+  const payPartial = useMutation({
+    mutationFn: async ({ order, amount }: { order: AnyRec; amount: number }) =>
+      patch<AnyRec>(`/api/v1/orders/${order.id}`, { prepayment: Number(order.prepayment || 0) + amount }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["analytics"] });
+      setPartialOrderId(null);
+      setPartialAmount("");
+      setPartialError("");
       toast(t("orders.paidToast"));
     },
     onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
@@ -120,6 +181,7 @@ export function OrdersSection() {
       patch<AnyRec>(`/api/v1/orders/${id}`, { archived }),
     onSuccess: (_res, vars) => {
       qc.invalidateQueries({ queryKey: ["orders"] });
+      qc.invalidateQueries({ queryKey: ["analytics"] });
       setSheetOpen(false);
       toast(vars.archived ? t("orders.archived") : t("orders.restored"));
     },
@@ -161,16 +223,32 @@ export function OrdersSection() {
     onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
   });
 
-  const createProjectForOrder = async (o: AnyRec) => {
-    setCreatingFor(o.id);
+  const openCreateProjectModal = (o: AnyRec) => {
+    const existingIds: string[] = o.project_ids?.length ? o.project_ids.map(String)
+      : (o.project_id ? [String(o.project_id)] : []);
+    const baseTitle = (o.description || "").trim().split("\n")[0].slice(0, 80) || o.client_name;
+    const title = existingIds.length ? `${baseTitle} ${existingIds.length + 1}`.slice(0, 80) : baseTitle;
+    setCreateProjectOrder(o);
+    setNewProjName(title);
+    setNewProjType(projectTypes[0] || "Прочее");
+    setNewProjSize("");
+    setNewProjError("");
+  };
+
+  const submitCreateProjectForOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createProjectOrder || creatingProj) return;
+    if (!newProjName.trim()) { setNewProjError(t("Укажите название")); return; }
+    setNewProjError("");
+    setCreatingProj(true);
     try {
+      const o = createProjectOrder;
       const existingIds: string[] = o.project_ids?.length ? o.project_ids.map(String)
         : (o.project_id ? [String(o.project_id)] : []);
-      const baseTitle = (o.description || "").trim().split("\n")[0].slice(0, 80) || o.client_name;
-      const title = existingIds.length ? `${baseTitle} ${existingIds.length + 1}`.slice(0, 80) : baseTitle;
       const p = await post<AnyRec>("/api/v1/projects", {
-        name: title,
-        project_type: me.data?.settings?.project_types?.[0] || "Прочее",
+        name: newProjName.trim(),
+        project_type: newProjType || projectTypes[0] || "Прочее",
+        size: newProjSize.trim(),
       });
       await patch<AnyRec>(`/api/v1/orders/${o.id}`, {
         project_ids: [...existingIds, p.id], current_project_id: p.id,
@@ -178,11 +256,14 @@ export function OrdersSection() {
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["orders-projects"] });
+      qc.invalidateQueries({ queryKey: ["analytics"] });
+      setCreateProjectOrder(null);
       toast(t("orders.projectLinked"));
+      navigate({ to: "/projects/$id", params: { id: p.id } });
     } catch (err) {
       toast(err instanceof Error ? err.message : t("Ошибка"), "error");
     } finally {
-      setCreatingFor(null);
+      setCreatingProj(false);
     }
   };
 
@@ -202,6 +283,13 @@ export function OrdersSection() {
     d.setHours(23, 59, 59, 999);
     return d.getTime() < Date.now();
   };
+  const isDueSoon = (o: AnyRec) => {
+    if (!o.deadline || !ACTIVE_STATUSES.includes(o.status) || o.archived || isOverdue(o)) return false;
+    const d = new Date(o.deadline);
+    d.setHours(23, 59, 59, 999);
+    const diffMs = d.getTime() - Date.now();
+    return diffMs >= 0 && diffMs <= 3 * 24 * 60 * 60 * 1000;
+  };
 
   return (
     <div>
@@ -219,8 +307,15 @@ export function OrdersSection() {
           <input className={`${inputCls} rounded-full! pl-11`} placeholder={t("orders.search")}
             value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("orders.search")} />
         </label>
-        <FilterButton className="md:hidden" count={status ? 1 : 0}
-          onClick={() => { setDraftStatus(status); setFilterOpen(true); }} />
+        <span className="hidden shrink-0 md:block">
+          <Select className={`${inputCls} w-auto rounded-full!`} value={sort}
+            onChange={(e) => setSort(e.target.value as "created_desc" | "deadline")} aria-label={t("Сортировка")}>
+            <option value="created_desc">{t("Сначала новые")}</option>
+            <option value="deadline">{t("orders.sortDeadline")}</option>
+          </Select>
+        </span>
+        <FilterButton className="md:hidden" count={(status ? 1 : 0) + (sort !== "created_desc" ? 1 : 0)}
+          onClick={() => { setDraftStatus(status); setDraftSort(sort); setFilterOpen(true); }} />
       </div>
 
       <div className="no-scrollbar mb-4 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">
@@ -252,6 +347,7 @@ export function OrdersSection() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate font-display text-xl">{o.client_name}</h3>
+                  {o.contact && renderContact(String(o.contact))}
                   {o.description && <p className="line-clamp-2 text-sm text-[var(--color-muted)]">{o.description}</p>}
                 </div>
                 <GhostButton className="shrink-0" onClick={() => openEdit(o)}>
@@ -266,6 +362,11 @@ export function OrdersSection() {
                 {isOverdue(o) && (
                   <span className="rounded-full bg-[var(--color-error-container)] px-2 py-0.5 text-xs font-semibold text-[var(--color-on-error-container)]">
                     {t("orders.overdue")}
+                  </span>
+                )}
+                {isDueSoon(o) && (
+                  <span className="rounded-full bg-[var(--color-tertiary-container)] px-2 py-0.5 text-xs font-semibold text-[var(--color-on-tertiary-container)]">
+                    {t("orders.dueSoon")}
                   </span>
                 )}
                 {o.deadline && (
@@ -312,9 +413,44 @@ export function OrdersSection() {
                 )}
               </dl>
               {!o.archived && o.status !== "cancelled" && o.total_price != null && Number(o.balance_due) > 0 && (
-                <PrimaryButton className="mt-3 w-full" disabled={markPaid.isPending} onClick={() => markPaid.mutate(o)}>
-                  {t("orders.markPaid", { sum: moneyOf(o, o.balance_due) })}
-                </PrimaryButton>
+                <div className="mt-3 space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <PrimaryButton className="flex-1" disabled={markPaid.isPending} onClick={() => markPaid.mutate(o)}>
+                      {t("orders.markPaid", { sum: moneyOf(o, o.balance_due) })}
+                    </PrimaryButton>
+                    <GhostButton onClick={() => {
+                      setPartialOrderId(partialOrderId === o.id ? null : o.id);
+                      setPartialAmount("");
+                      setPartialError("");
+                    }}>
+                      {t("orders.partialPay")}
+                    </GhostButton>
+                  </div>
+                  {partialOrderId === o.id && (
+                    <form className="space-y-2 rounded-sm bg-[var(--color-bg)] p-3" noValidate onSubmit={(e) => {
+                      e.preventDefault();
+                      const amt = parseMoney(partialAmount);
+                      if (amt === undefined || amt === null || amt <= 0) {
+                        setPartialError(t("orders.badMoney"));
+                        return;
+                      }
+                      if (amt > Number(o.balance_due)) {
+                        setPartialError(t("orders.partialTooBig"));
+                        return;
+                      }
+                      setPartialError("");
+                      payPartial.mutate({ order: o, amount: amt });
+                    }}>
+                      <div className="flex gap-2">
+                        <input className={`${inputCls} flex-1`} inputMode="decimal" value={partialAmount}
+                          onChange={(e) => { setPartialAmount(e.target.value); setPartialError(""); }}
+                          placeholder={t("orders.partialAmount")} aria-label={t("orders.partialAmount")} />
+                        <PrimaryButton type="submit" disabled={payPartial.isPending}>{t("orders.recordPay")}</PrimaryButton>
+                      </div>
+                      {partialError && <p className="text-xs text-[var(--color-error)]" role="alert">{partialError}</p>}
+                    </form>
+                  )}
+                </div>
               )}
               {o.has_unknown_costs && <p className="mt-1 text-xs text-[var(--color-muted)]">{t("orders.unknownCosts")}</p>}
 
@@ -355,11 +491,8 @@ export function OrdersSection() {
                 )}
                 {!o.archived && (
                   <>
-                    <GhostButton className="w-full"
-                      onClick={() => { if (creatingFor !== o.id) void createProjectForOrder(o); }}>
-                      <Scissors size={16} /> {creatingFor === o.id
-                        ? t("orders.createProject") + "…"
-                        : orderProjects.length ? t("orders.createAnotherProject") : t("orders.createProject")}
+                    <GhostButton className="w-full" onClick={() => openCreateProjectModal(o)}>
+                      <Scissors size={16} /> {orderProjects.length ? t("orders.createAnotherProject") : t("orders.createProject")}
                     </GhostButton>
                     {orderProjects.length === 0 && (
                       <p className="text-center text-xs text-[var(--color-muted)]">{t("orders.createProjectHint")}</p>
@@ -374,22 +507,57 @@ export function OrdersSection() {
       )}
 
       <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
-        <div>
-          <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="order-status-filter-label">{t("Статус")}</p>
-          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="order-status-filter-label">
-            <Pill active={!draftStatus} onClick={() => setDraftStatus("")}>{t("Все")}</Pill>
-            {Object.entries(ORDER_STATUSES).map(([k, v]) => (
-              <Pill key={k} active={draftStatus === k} onClick={() => setDraftStatus(k)}>{v}</Pill>
-            ))}
-            <Pill active={draftStatus === "archived"} onClick={() => setDraftStatus("archived")}>
-              <Archive size={16} /> {t("orders.archiveFilter")}
-            </Pill>
+        <div className="space-y-4">
+          <div>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="order-sort-filter-label">{t("Сортировка")}</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="order-sort-filter-label">
+              <Pill active={draftSort === "created_desc"} onClick={() => setDraftSort("created_desc")}>{t("Сначала новые")}</Pill>
+              <Pill active={draftSort === "deadline"} onClick={() => setDraftSort("deadline")}>{t("orders.sortDeadline")}</Pill>
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="order-status-filter-label">{t("Статус")}</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="order-status-filter-label">
+              <Pill active={!draftStatus} onClick={() => setDraftStatus("")}>{t("Все")}</Pill>
+              {Object.entries(ORDER_STATUSES).map(([k, v]) => (
+                <Pill key={k} active={draftStatus === k} onClick={() => setDraftStatus(k)}>{v}</Pill>
+              ))}
+              <Pill active={draftStatus === "archived"} onClick={() => setDraftStatus("archived")}>
+                <Archive size={16} /> {t("orders.archiveFilter")}
+              </Pill>
+            </div>
           </div>
         </div>
         <SheetActions className="flex gap-2">
-          <GhostButton className="flex-1" onClick={() => setDraftStatus("")}>{t("Сбросить")}</GhostButton>
-          <PrimaryButton className="flex-1" onClick={() => { setStatus(draftStatus); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
+          <GhostButton className="flex-1" onClick={() => { setDraftStatus(""); setDraftSort("created_desc"); }}>{t("Сбросить")}</GhostButton>
+          <PrimaryButton className="flex-1" onClick={() => { setStatus(draftStatus); setSort(draftSort); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
         </SheetActions>
+      </Sheet>
+      <Sheet open={!!createProjectOrder} onClose={() => setCreateProjectOrder(null)} title={t("orders.createProjectTitle")}>
+        <form className="space-y-4" noValidate onSubmit={submitCreateProjectForOrder}>
+          <p className="text-sm text-[var(--color-muted)]">
+            {t("orders.createProjectForClient", { name: createProjectOrder?.client_name || "" })}
+          </p>
+          <Field label={t("Название")} error={newProjError}>
+            <input className={inputCls} value={newProjName}
+              onChange={(e) => { setNewProjName(e.target.value); setNewProjError(""); }} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t("Тип изделия")}>
+              <Select className={inputCls} value={newProjType} onChange={(e) => setNewProjType(e.target.value)} aria-label={t("Тип изделия")}>
+                {projectTypes.map((pt) => <option key={pt} value={pt}>{pt}</option>)}
+              </Select>
+            </Field>
+            <Field label={t("Размер")}>
+              <input className={inputCls} value={newProjSize} onChange={(e) => setNewProjSize(e.target.value)} placeholder="44–46" />
+            </Field>
+          </div>
+          <SheetActions>
+            <PrimaryButton type="submit" disabled={creatingProj || !newProjName.trim()} className="w-full">
+              {creatingProj ? t("Сохранение…") : t("orders.createAndOpen")}
+            </PrimaryButton>
+          </SheetActions>
+        </form>
       </Sheet>
       <Sheet open={sheetOpen} onClose={() => setSheetOpen(false)}
         title={editing ? t("orders.editOrder") : t("orders.newOrder")}>

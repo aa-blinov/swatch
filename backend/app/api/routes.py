@@ -690,6 +690,25 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
     patterns = db.execute(select(ProjectPattern).where(ProjectPattern.project_id == p.id)).scalars().all()
     snap = db.execute(select(ProjectCostSnapshot).where(
         ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
+    order_info = None
+    link = db.execute(
+        select(OrderProject).where(OrderProject.project_id == p.id)
+    ).scalar_one_or_none()
+    if link:
+        order = db.get(Order, link.order_id)
+        if order and order.user_id == user.id:
+            order_info = {
+                "id": str(order.id),
+                "client_name": order.client_name,
+                "contact": order.contact,
+                "status": order.status,
+                "deadline": order.deadline.isoformat() if order.deadline else None,
+                "total_price": float(order.total_price) if order.total_price is not None else None,
+                "prepayment": float(order.prepayment) if order.prepayment is not None else None,
+                "currency": order.currency,
+                "archived": bool(order.archived),
+                "is_current": bool(link.is_current),
+            }
     return {
         **ser(p, project_extra(db, p)),
         "materials": materials,
@@ -700,6 +719,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         "pattern_links": [ser(x) for x in patterns],
         "cost_snapshot": ser(snap) if snap else None,
         "cost": project_cost(db, user.id, p),
+        "order": order_info,
     }
 
 
@@ -1046,6 +1066,14 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
     if q:
         rows = [o for o in rows if q in o.client_name.lower()
                 or q in (o.contact or "").lower() or q in (o.description or "").lower()]
+    sort = request.query_params.get("sort") or "created_desc"
+    if sort == "deadline":
+        rows.sort(
+            key=lambda o: (
+                o.deadline is None,
+                inv.aware(o.deadline) if o.deadline is not None else datetime.max.replace(tzinfo=UTC),
+            )
+        )
     out = [ser(o, order_extra(db, user, o)) for o in rows]
     page, size = page_params(request)
     return paginate(request, out[(page - 1) * size: page * size], len(out))
@@ -1495,34 +1523,54 @@ def deficit_items(db: Session, user: User) -> list[dict]:
         Project.user_id == user.id,
         Project.status.notin_(["completed", "cancelled", "archived"]))).scalars().all()
     for p in projects:
+        planned_by_mat: dict[uuid.UUID, tuple[Decimal, str]] = {}
         for pm in db.execute(select(ProjectMaterial).where(
             ProjectMaterial.project_id == p.id)).scalars().all():
             qty = Decimal(pm.planned_qty or 0)
             if qty <= 0:
                 continue
             if pm.material_id:
-                free = inv.free_stock(db, user.id, pm.material_id)
-                entry = by_material.setdefault(str(pm.material_id), {
-                    "auto_key": f"deficit:material:{pm.material_id}", "name": "",
-                    "material_id": str(pm.material_id), "qty": Decimal(0),
-                    "unit": pm.unit, "projects": [], "project_id": str(p.id)})
-                m = db.get(Material, pm.material_id)
-                entry["name"] = m.name if m else "Материал"
-                entry["unit"] = m.base_unit if m else pm.unit
-                entry["qty"] += qty
-                entry["_free"] = Decimal(free)
-                if p.name not in entry["projects"]:
-                    entry["projects"].append(p.name)
+                cur_qty, cur_unit = planned_by_mat.get(pm.material_id, (Decimal(0), pm.unit))
+                planned_by_mat[pm.material_id] = (cur_qty + qty, cur_unit)
             elif pm.temp_name:
                 key = pm.temp_name.strip().lower()
                 entry = by_temp.setdefault(key, {
                     "auto_key": f"deficit:temp:{key}", "name": pm.temp_name,
                     "material_id": None, "qty": Decimal(0), "unit": pm.unit,
-                    "projects": [], "project_id": str(p.id)})
+                    "material_type": "fabric" if pm.unit == "m" else "accessory",
+                    "width_mm": None, "projects": [], "project_id": str(p.id)})
                 entry["qty"] += qty
                 entry["_free"] = Decimal(0)
                 if p.name not in entry["projects"]:
                     entry["projects"].append(p.name)
+        for mat_id, (planned, unit) in planned_by_mat.items():
+            reserved = db.execute(select(func.coalesce(func.sum(StockReservation.qty), 0)).where(
+                StockReservation.project_id == p.id,
+                StockReservation.material_id == mat_id,
+                StockReservation.status == "active")).scalar_one() or 0
+            consumed = db.execute(
+                select(func.coalesce(func.sum(inv.MaterialConsumption.actual_qty), 0)).where(
+                    inv.MaterialConsumption.project_id == p.id,
+                    inv.MaterialConsumption.material_id == mat_id)
+            ).scalar_one() or 0
+            uncovered = planned - Decimal(reserved) - Decimal(consumed)
+            if uncovered <= 0:
+                continue
+            free = inv.free_stock(db, user.id, mat_id)
+            entry = by_material.setdefault(str(mat_id), {
+                "auto_key": f"deficit:material:{mat_id}", "name": "",
+                "material_id": str(mat_id), "qty": Decimal(0),
+                "unit": unit, "material_type": "fabric", "width_mm": None,
+                "projects": [], "project_id": str(p.id)})
+            m = db.get(Material, mat_id)
+            entry["name"] = m.name if m else "Материал"
+            entry["unit"] = m.base_unit if m else unit
+            entry["material_type"] = m.material_type if m else "fabric"
+            entry["width_mm"] = m.width_mm if m else None
+            entry["qty"] += uncovered
+            entry["_free"] = Decimal(free)
+            if p.name not in entry["projects"]:
+                entry["projects"].append(p.name)
     out = []
     for e in list(by_material.values()) + list(by_temp.values()):
         need = e["qty"] - e.pop("_free")
@@ -1589,15 +1637,34 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
                                 width_mm=body.width_mm)
             db.add(material)
             db.flush()
+        target_name = material.name.strip().lower()
+        active_projects = db.execute(select(Project).where(
+            Project.user_id == user.id,
+            Project.status.notin_(["completed", "cancelled", "archived"]))).scalars().all()
+        for p in active_projects:
+            temp_rows = db.execute(select(ProjectMaterial).where(
+                ProjectMaterial.project_id == p.id,
+                ProjectMaterial.material_id.is_(None))).scalars().all()
+            for pm in temp_rows:
+                if (pm.temp_name or "").strip().lower() == target_name:
+                    pm.material_id = material.id
+                    if pm.planned_unit_cost is None and body.unit_cost is not None:
+                        pm.planned_unit_cost = body.unit_cost
+        db.flush()
     cuts = []
-    if body.material_type == "fabric" and body.unit == "m" and body.width_mm:
+    if material.material_type == "fabric" and body.unit == "m" and body.width_mm:
         cuts = [{"length_mm": int(Decimal(body.qty) * 1000), "width_mm": body.width_mm}]
     batch = inv.receive_batch(db, user_id=user.id, material=material, qty=Decimal(body.qty),
                               unit=body.unit, unit_cost=body.unit_cost, cuts=cuts)
     if body.project_id and body.reserve_for_project:
-        inv.create_reservation(db, user_id=user.id, project_id=uq(body.project_id),
+        proj_id = uq(body.project_id)
+        pm = db.execute(select(ProjectMaterial).where(
+            ProjectMaterial.project_id == proj_id,
+            ProjectMaterial.material_id == material.id)).scalars().first()
+        inv.create_reservation(db, user_id=user.id, project_id=proj_id,
                                material=material, qty=Decimal(body.qty), unit=body.unit,
-                               batch_id=batch.id)
+                               batch_id=batch.id,
+                               project_material_id=pm.id if pm else None)
     if shopping_item:
         shopping_item.status = "purchased"
         shopping_item.version += 1
@@ -1699,6 +1766,42 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             consumed_value += Decimal(mv.qty) * Decimal(mv.unit_cost_snapshot)
     labor_value = sum((Decimal(elapsed_seconds(s)) / Decimal(3600) * Decimal(s.hourly_rate)
                        for s in sessions if s.hourly_rate is not None), Decimal(0))
+    active_order_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
+    non_archived_orders = db.execute(
+        select(Order).where(Order.user_id == user.id, ~Order.archived)
+    ).scalars().all()
+    non_cancelled_orders = [o for o in non_archived_orders if o.status != "cancelled"]
+    active_orders = [o for o in non_archived_orders if o.status in active_order_statuses]
+    overdue_orders = [
+        o for o in active_orders
+        if o.deadline is not None
+        and inv.aware(o.deadline).replace(hour=23, minute=59, second=59) < now
+    ]
+    orders_balance_due = sum(
+        (
+            max(Decimal(0), Decimal(o.total_price) - Decimal(o.prepayment or 0))
+            for o in non_cancelled_orders
+            if o.total_price is not None
+        ),
+        Decimal(0),
+    )
+    period_orders = [o for o in non_cancelled_orders if in_period(o.created_at)]
+    orders_issued = sum(1 for o in period_orders if o.status == "issued")
+    orders_revenue = sum(
+        (Decimal(o.total_price) for o in period_orders if o.total_price is not None),
+        Decimal(0),
+    )
+    orders_paid = sum(
+        (Decimal(o.prepayment) for o in period_orders if o.prepayment is not None),
+        Decimal(0),
+    )
+    orders_profit = Decimal(0)
+    orders_has_profit = False
+    for o in period_orders:
+        ex = order_extra(db, user, o)
+        if ex["profit"] is not None:
+            orders_profit += Decimal(str(ex["profit"]))
+            orders_has_profit = True
     return {
         "currency": user.settings.currency if user.settings else "KZT",
         "inventory_value": float(money(inventory_value)),
@@ -1716,6 +1819,16 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         "consumed_material_value": float(money(consumed_value)),
         "labor_value": float(money(labor_value)),
         "stale_materials": stale,
+        "orders": {
+            "total": len(non_cancelled_orders),
+            "active": len(active_orders),
+            "overdue": len(overdue_orders),
+            "issued": orders_issued,
+            "revenue": float(money(orders_revenue)),
+            "paid": float(money(orders_paid)),
+            "balance_due": float(money(orders_balance_due)),
+            "profit": float(money(orders_profit)) if orders_has_profit else None,
+        },
     }
 
 

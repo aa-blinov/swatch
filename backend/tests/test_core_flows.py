@@ -381,3 +381,138 @@ def test_unauthorized_without_session(client):
     assert r.status_code in (200, 401)
     if r.status_code == 401:
         assert "error" in r.json()
+
+
+def test_project_detail_includes_linked_order(auth_client):
+    unlinked = make_project(auth_client, "Проект без заказа")
+    d_unlinked = auth_client.get(f"/api/v1/projects/{unlinked['id']}").json()
+    assert d_unlinked["order"] is None
+
+    linked = make_project(auth_client, "Проект с заказом")
+    deadline = (datetime.now(UTC) + timedelta(days=5)).isoformat()
+    order = auth_client.post("/api/v1/orders", json={
+        "client_name": "Динара",
+        "contact": "+7 701 111-22-33",
+        "status": "in_work",
+        "deadline": deadline,
+        "total_price": "30000",
+        "prepayment": "10000",
+        "project_ids": [linked["id"]],
+        "current_project_id": linked["id"],
+    }).json()
+    d_linked = auth_client.get(f"/api/v1/projects/{linked['id']}").json()
+    assert d_linked["order"] is not None
+    assert d_linked["order"]["id"] == order["id"]
+    assert d_linked["order"]["client_name"] == "Динара"
+    assert d_linked["order"]["status"] == "in_work"
+    assert d_linked["order"]["is_current"] is True
+    assert d_linked["order"]["total_price"] == 30000
+    assert d_linked["order"]["prepayment"] == 10000
+
+
+def test_orders_sort_by_deadline(auth_client):
+    now = datetime.now(UTC)
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "СрокБезДаты", "status": "new"})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "СрокПозже", "status": "new",
+        "deadline": (now + timedelta(days=10)).isoformat()})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "СрокРаньше", "status": "new",
+        "deadline": (now - timedelta(days=1)).isoformat()})
+
+    res = auth_client.get("/api/v1/orders?sort=deadline&q=Срок").json()
+    names = [o["client_name"] for o in res["items"]]
+    assert names == ["СрокРаньше", "СрокПозже", "СрокБезДаты"]
+
+
+def test_deficit_metadata_and_non_fabric_purchase(auth_client):
+    fab = make_material(auth_client, name="Шёлк дефицита", qty="0.5", unit_cost="4000")
+    acc = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Пуговицы дефицита", "material_type": "accessory",
+        "qty": "0", "unit": "pcs", "unit_cost": "100"}).json()
+    p = make_project(auth_client, "Блузка дефицита")
+    auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": fab["id"], "planned_qty": "2", "unit": "m"})
+    auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": acc["id"], "planned_qty": "6", "unit": "pcs"})
+    auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "temp_name": "Молния временная 20 см", "planned_qty": "1", "unit": "pcs"})
+
+    shopping = auth_client.get("/api/v1/shopping").json()
+    by_name = {d["name"]: d for d in shopping["deficit"]}
+    assert by_name["Шёлк дефицита"]["material_type"] == "fabric"
+    assert by_name["Шёлк дефицита"]["width_mm"] == 1500
+    assert by_name["Пуговицы дефицита"]["material_type"] == "accessory"
+    assert by_name["Пуговицы дефицита"]["width_mm"] is None
+    assert by_name["Молния временная 20 см"]["material_type"] == "accessory"
+
+    bought = auth_client.post("/api/v1/shopping/purchase-deficit", json={
+        "material_id": acc["id"], "qty": "6", "unit": "pcs",
+        "unit_cost": "100", "material_type": "accessory", "width_mm": 1500,
+        "project_id": p["id"], "reserve_for_project": True,
+    })
+    assert bought.status_code == 200, bought.text
+    acc_detail = auth_client.get(f"/api/v1/materials/{acc['id']}").json()
+    assert acc_detail["all_cuts"] == []
+
+    proj_detail = auth_client.get(f"/api/v1/projects/{p['id']}").json()
+    acc_pm = next(x for x in proj_detail["materials"] if x["material_id"] == acc["id"])
+    assert acc_pm["reserved_qty"] == 6
+
+    bought_temp = auth_client.post("/api/v1/shopping/purchase-deficit", json={
+        "material_id": None, "name": "Молния временная 20 см", "qty": "1",
+        "unit": "pcs", "unit_cost": "250", "material_type": "accessory",
+        "project_id": p["id"], "reserve_for_project": True,
+    })
+    assert bought_temp.status_code == 200, bought_temp.text
+    temp_mat_id = bought_temp.json()["material"]["id"]
+
+    shopping_after = auth_client.get("/api/v1/shopping").json()
+    after_names = {d["name"] for d in shopping_after["deficit"]}
+    assert "Пуговицы дефицита" not in after_names
+    assert "Молния временная 20 см" not in after_names
+
+    proj_after = auth_client.get(f"/api/v1/projects/{p['id']}").json()
+    linked_pm = next(x for x in proj_after["materials"] if x["material_id"] == temp_mat_id)
+    assert linked_pm["reserved_qty"] == 1
+
+
+def test_analytics_orders_summary(auth_client):
+    m = make_material(auth_client, name="Костюмная для аналитики", qty="5", unit_cost="2000")
+    p = make_project(auth_client, "Костюм для аналитики")
+    auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": m["id"], "planned_qty": "2", "unit": "m",
+        "planned_unit_cost": "2000"})
+    now = datetime.now(UTC)
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "КлиентА", "status": "in_work",
+        "deadline": (now - timedelta(days=2)).isoformat(),
+        "total_price": "25000", "prepayment": "5000",
+        "project_ids": [p["id"]]})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "КлиентБ", "status": "issued",
+        "total_price": "15000", "prepayment": "15000"})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "КлиентОтмена", "status": "cancelled",
+        "total_price": "99000", "prepayment": "0"})
+
+    ana_all = auth_client.get("/api/v1/analytics?period=all").json()["orders"]
+    assert ana_all["total"] >= 2
+    assert ana_all["active"] >= 1
+    assert ana_all["overdue"] >= 1
+    assert ana_all["issued"] >= 1
+    assert ana_all["revenue"] >= 40000
+    assert ana_all["paid"] >= 20000
+    assert ana_all["balance_due"] >= 20000
+    assert ana_all["profit"] is not None
+
+    ana_future = auth_client.get(
+        "/api/v1/analytics?period=custom&from=2999-01-01T00:00:00&to=2999-12-31T23:59:59"
+    ).json()["orders"]
+    assert ana_future["revenue"] == 0
+    assert ana_future["paid"] == 0
+    assert ana_future["issued"] == 0
+    assert ana_future["profit"] is None
+    assert ana_future["balance_due"] >= 20000
+

@@ -957,6 +957,25 @@ app.get("/api/v1/projects/:id", async (c) => {
   }
   const sessions = await all(db, "SELECT * FROM work_sessions WHERE project_id=? ORDER BY created_at DESC", p.id);
   const snap = await one(db, "SELECT * FROM project_cost_snapshots WHERE project_id=?", p.id);
+  let orderInfo: any = null;
+  const link = await one(db, "SELECT * FROM order_projects WHERE project_id=?", p.id);
+  if (link) {
+    const order = await one(db, "SELECT * FROM orders WHERE id=? AND user_id=?", link.order_id, userId);
+    if (order) {
+      orderInfo = {
+        id: order.id,
+        client_name: order.client_name,
+        contact: order.contact,
+        status: order.status,
+        deadline: order.deadline || null,
+        total_price: order.total_price !== null && order.total_price !== undefined ? Number(order.total_price) : null,
+        prepayment: order.prepayment !== null && order.prepayment !== undefined ? Number(order.prepayment) : null,
+        currency: order.currency,
+        archived: !!order.archived,
+        is_current: !!link.is_current,
+      };
+    }
+  }
   return c.json({
     ...p, ...(await projectExtra(db, p)), materials,
     consumptions: await all(db, "SELECT * FROM material_consumptions WHERE project_id=?", p.id),
@@ -965,6 +984,7 @@ app.get("/api/v1/projects/:id", async (c) => {
     journal: await all(db, "SELECT * FROM journal_entries WHERE project_id=? ORDER BY created_at", p.id),
     pattern_links: await all(db, "SELECT * FROM project_patterns WHERE project_id=?", p.id),
     cost_snapshot: snap, cost: await projectCost(db, userId, p),
+    order: orderInfo,
   });
 });
 app.patch("/api/v1/projects/:id", async (c) => {
@@ -1242,6 +1262,15 @@ app.get("/api/v1/orders", async (c) => {
     String(o.client_name || "").toLowerCase().includes(q) ||
     String(o.contact || "").toLowerCase().includes(q) ||
     String(o.description || "").toLowerCase().includes(q));
+  const sort = c.req.query("sort") || "created_desc";
+  if (sort === "deadline") {
+    rows.sort((a: any, b: any) => {
+      const da = a.deadline ? Date.parse(a.deadline) : Number.POSITIVE_INFINITY;
+      const dbTime = b.deadline ? Date.parse(b.deadline) : Number.POSITIVE_INFINITY;
+      if (da !== dbTime) return da - dbTime;
+      return Date.parse(b.created_at || "") - Date.parse(a.created_at || "");
+    });
+  }
   const { page, size } = pageParams(c);
   const slice = rows.slice((page - 1) * size, page * size);
   const items = await Promise.all(slice.map(async (o) => ({ ...o, ...(await orderExtra(db, userId, o)) })));
@@ -1730,31 +1759,50 @@ async function deficitItems(db: D1Database, userId: string): Promise<any[]> {
   const projects = await all(db,
     "SELECT * FROM projects WHERE user_id=? AND status NOT IN ('completed','cancelled','archived')", userId);
   for (const p of projects) {
+    const plannedByMat = new Map<string, { qty: number; unit: string }>();
     for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=?", p.id)) {
       const qty = Number(pm.planned_qty || 0);
       if (qty <= 0) continue;
       if (pm.material_id) {
-        const entry = byMaterial.get(pm.material_id) || {
-          auto_key: `deficit:material:${pm.material_id}`, name: "", material_id: pm.material_id,
-          qty: 0, unit: pm.unit, projects: [] as string[], project_id: p.id, _free: 0,
-        };
-        const mat = await one(db, "SELECT * FROM materials WHERE id=?", pm.material_id);
-        entry.name = mat?.name || "Материал";
-        entry.unit = mat?.base_unit || pm.unit;
-        entry.qty += qty;
-        entry._free = await freeStock(db, userId, pm.material_id);
-        if (!entry.projects.includes(p.name)) entry.projects.push(p.name);
-        byMaterial.set(pm.material_id, entry);
+        const cur = plannedByMat.get(pm.material_id) || { qty: 0, unit: pm.unit };
+        cur.qty += qty;
+        plannedByMat.set(pm.material_id, cur);
       } else if (pm.temp_name) {
         const key = pm.temp_name.trim().toLowerCase();
         const entry = byTemp.get(key) || {
           auto_key: `deficit:temp:${key}`, name: pm.temp_name, material_id: null,
-          qty: 0, unit: pm.unit, projects: [] as string[], project_id: p.id, _free: 0,
+          qty: 0, unit: pm.unit,
+          material_type: pm.unit === "m" ? "fabric" : "accessory", width_mm: null as number | null,
+          projects: [] as string[], project_id: p.id, _free: 0,
         };
         entry.qty += qty;
         if (!entry.projects.includes(p.name)) entry.projects.push(p.name);
         byTemp.set(key, entry);
       }
+    }
+    for (const [matId, info] of plannedByMat.entries()) {
+      const resRow = await one(db,
+        "SELECT COALESCE(SUM(qty),0) AS s FROM stock_reservations WHERE project_id=? AND material_id=? AND status='active'",
+        p.id, matId);
+      const conRow = await one(db,
+        "SELECT COALESCE(SUM(actual_qty),0) AS s FROM material_consumptions WHERE project_id=? AND material_id=?",
+        p.id, matId);
+      const uncovered = info.qty - Number(resRow?.s || 0) - Number(conRow?.s || 0);
+      if (uncovered <= 0) continue;
+      const entry = byMaterial.get(matId) || {
+        auto_key: `deficit:material:${matId}`, name: "", material_id: matId,
+        qty: 0, unit: info.unit, material_type: "fabric", width_mm: null as number | null,
+        projects: [] as string[], project_id: p.id, _free: 0,
+      };
+      const mat = await one(db, "SELECT * FROM materials WHERE id=?", matId);
+      entry.name = mat?.name || "Материал";
+      entry.unit = mat?.base_unit || info.unit;
+      entry.material_type = mat?.material_type || "fabric";
+      entry.width_mm = mat?.width_mm ?? null;
+      entry.qty += uncovered;
+      entry._free = await freeStock(db, userId, matId);
+      if (!entry.projects.includes(p.name)) entry.projects.push(p.name);
+      byMaterial.set(matId, entry);
     }
   }
   const out: any[] = [];
@@ -1780,18 +1828,35 @@ async function doPurchase(db: D1Database, userId: string, body: any, shoppingIte
       });
       material = await one(db, "SELECT * FROM materials WHERE id=?", row.id);
     }
+    const targetName = String(material.name || "").trim().toLowerCase();
+    const activeProjects = await all(db,
+      "SELECT id FROM projects WHERE user_id=? AND status NOT IN ('completed','cancelled','archived')", userId);
+    for (const p of activeProjects) {
+      for (const pm of await all(db, "SELECT * FROM project_materials WHERE project_id=? AND material_id IS NULL", p.id)) {
+        if (String(pm.temp_name || "").trim().toLowerCase() === targetName) {
+          const patchPm: any = { material_id: material.id };
+          if ((pm.planned_unit_cost === null || pm.planned_unit_cost === undefined) && body.unit_cost !== undefined && body.unit_cost !== null) {
+            patchPm.planned_unit_cost = body.unit_cost;
+          }
+          await updateById(db, "project_materials", pm.id, patchPm);
+        }
+      }
+    }
   }
   let cuts: any[] = [];
-  if ((body.material_type || material.material_type) === "fabric" && body.unit === "m" && body.width_mm) {
+  if (material.material_type === "fabric" && body.unit === "m" && body.width_mm) {
     cuts = [{ length_mm: Math.round(Number(body.qty) * 1000), width_mm: body.width_mm }];
   }
   const batch = await receiveBatch(db, userId, material, {
     qty: body.qty, unit: body.unit, unit_cost: body.unit_cost ?? null, cuts,
   });
   if (body.project_id && body.reserve_for_project) {
+    const pm = await one(db,
+      "SELECT id FROM project_materials WHERE project_id=? AND material_id=? LIMIT 1",
+      body.project_id, material.id);
     await createReservation(db, userId, {
       project_id: body.project_id, material_id: material.id, qty: body.qty,
-      unit: body.unit, batch_id: batch.id,
+      unit: body.unit, batch_id: batch.id, project_material_id: pm?.id || null,
     });
   }
   if (shoppingItem) {
@@ -1917,6 +1982,37 @@ app.get("/api/v1/analytics", async (c) => {
   }
   const laborValue = sessions.reduce((sum: number, s: any) =>
     sum + (s.hourly_rate !== null ? (elapsedSeconds(s) / 3600) * Number(s.hourly_rate) : 0), 0);
+  const activeOrderStatuses = new Set(["new", "confirmed", "waiting_materials", "in_work", "ready"]);
+  const nonArchivedOrders = await all(db, "SELECT * FROM orders WHERE user_id=? AND archived=0", userId);
+  const nonCancelledOrders = nonArchivedOrders.filter((o: any) => o.status !== "cancelled");
+  const activeOrders = nonArchivedOrders.filter((o: any) => activeOrderStatuses.has(o.status));
+  const overdueOrders = activeOrders.filter((o: any) => {
+    if (!o.deadline) return false;
+    const d = new Date(o.deadline);
+    d.setUTCHours(23, 59, 59, 999);
+    return d.getTime() < now.getTime();
+  });
+  let ordersBalanceDue = 0;
+  for (const o of nonCancelledOrders) {
+    if (o.total_price !== null && o.total_price !== undefined) {
+      ordersBalanceDue += Math.max(0, Number(o.total_price) - Number(o.prepayment || 0));
+    }
+  }
+  const periodOrders = nonCancelledOrders.filter((o: any) => inPeriod(o.created_at));
+  const ordersIssued = periodOrders.filter((o: any) => o.status === "issued").length;
+  let ordersRevenue = 0;
+  let ordersPaid = 0;
+  let ordersProfitSum = 0;
+  let ordersHasProfit = false;
+  for (const o of periodOrders) {
+    if (o.total_price !== null && o.total_price !== undefined) ordersRevenue += Number(o.total_price);
+    if (o.prepayment !== null && o.prepayment !== undefined) ordersPaid += Number(o.prepayment);
+    const ex = await orderExtra(db, userId, o);
+    if (ex.profit !== null && ex.profit !== undefined) {
+      ordersProfitSum += Number(ex.profit);
+      ordersHasProfit = true;
+    }
+  }
   const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
   return c.json({
     currency: settings?.currency || "KZT",
@@ -1930,6 +2026,16 @@ app.get("/api/v1/analytics", async (c) => {
     by_stage: byStage, purchases_by_month: purchasesByMonth,
     consumed_material_value: round2(consumedValue), labor_value: round2(laborValue),
     stale_materials: stale,
+    orders: {
+      total: nonCancelledOrders.length,
+      active: activeOrders.length,
+      overdue: overdueOrders.length,
+      issued: ordersIssued,
+      revenue: round2(ordersRevenue),
+      paid: round2(ordersPaid),
+      balance_due: round2(ordersBalanceDue),
+      profit: ordersHasProfit ? round2(ordersProfitSum) : null,
+    },
   });
 });
 

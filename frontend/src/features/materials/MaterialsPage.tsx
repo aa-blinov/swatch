@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { Camera, ChevronLeft, ChevronRight, ImagePlus, List, LayoutGrid, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, ExternalLink, FolderPlus, ImagePlus, List, LayoutGrid, Plus, RotateCcw, Scissors, Search, ShoppingBag, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -48,6 +48,13 @@ function CategoryFields({ value, onChange, categories, emptyLabel }: {
   );
 }
 
+const QUICK_TYPES: readonly ["fabric" | "accessory" | "thread" | "other", string, string, string][] = [
+  ["fabric", "m", "Ткани", "Ткань"],
+  ["accessory", "pcs", "Фурнитура", "Фурнитура"],
+  ["thread", "spool", "Нитки", "Нитки"],
+  ["other", "pcs", "", "Прочее"],
+];
+
 export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -58,6 +65,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
   const [type, setType] = useState("fabric");
   const [qty, setQty] = useState("");
   const [unit, setUnit] = useState("m");
+  const unitTouched = useRef(false);
   const [priceMode, setPriceMode] = useState<"unit" | "total">("unit");
   const [price, setPrice] = useState("");
   const [widthCm, setWidthCm] = useState("150");
@@ -74,6 +82,14 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, type, categories.data]);
+  const selectQuickType = (nextType: string, defaultUnit: string, catName: string) => {
+    setType(nextType);
+    if (!unitTouched.current) setUnit(defaultUnit);
+    if (catName) {
+      const match = (categories.data || []).find((c: AnyRec) => !c.parent_id && c.name === catName);
+      if (match) setCategoryId(match.id);
+    }
+  };
   const updateBulkRow = (idx: number, patch: Partial<BulkRow>) =>
     setBulkRows((rows) => rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   const handleBulkPhoto = (idx: number) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -126,6 +142,8 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
       }
       onClose();
       setName(""); setQty(""); setPrice(""); setFile(null); setPreview("");
+      setType("fabric"); setUnit("m"); setCategoryId("");
+      unitTouched.current = false;
     },
     onError: (e) => toast(e instanceof Error ? e.message : t("Не удалось сохранить"), "error"),
   });
@@ -140,6 +158,13 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
         <div className="flex gap-2" role="group" aria-label={t("Режим добавления")}>
           <Pill active={!bulkMode} onClick={() => setBulkMode(false)}>{t("Одна ткань")}</Pill>
           <Pill active={bulkMode} onClick={() => setBulkMode(true)}>{t("Несколько тканей")}</Pill>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("Тип материала")}>
+          {QUICK_TYPES.map(([k, defaultUnit, catName, label]) => (
+            <Pill key={k} active={type === k} onClick={() => selectQuickType(k, defaultUnit, catName)}>
+              {t(label)}
+            </Pill>
+          ))}
         </div>
         {!bulkMode && (<>
         <div className="rounded-md border border-dashed border-[var(--color-line)] p-3">
@@ -241,7 +266,7 @@ export function QuickMaterialSheet({ open, onClose }: { open: boolean; onClose: 
             <input className={inputCls} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="2,5" />
           </Field>
           <Field label={t("Единица")}>
-            <Select className={inputCls} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label={t("Единица измерения")}>
+            <Select className={inputCls} value={unit} onChange={(e) => { unitTouched.current = true; setUnit(e.target.value); }} aria-label={t("Единица измерения")}>
               {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
           </Field>
@@ -348,6 +373,13 @@ export function MaterialsPage() {
   });
   const items = query.data?.items || [];
   const topCats = useMemo(() => (categories.data || []).filter((c: AnyRec) => !c.parent_id), [categories.data]);
+  const shoppingQuery = useQuery({
+    queryKey: ["shopping"],
+    queryFn: () => get<AnyRec>("/api/v1/shopping"),
+  });
+  const shoppingCount =
+    ((shoppingQuery.data?.deficit || []) as AnyRec[]).length +
+    ((shoppingQuery.data?.items || []) as AnyRec[]).filter((i) => i.status !== "purchased").length;
 
   return (
     <div>
@@ -356,7 +388,19 @@ export function MaterialsPage() {
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Материалы")}</h1>
           <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Ваша коллекция тканей и фурнитуры")}</p>
         </div>
-        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Добавить")}</GhostButton>
+        <div className="flex shrink-0 items-center gap-2">
+          <Link to="/profile" search={{ tab: "shopping" } as any}
+            aria-label={t("Список покупок")} title={t("Список покупок")}
+            className="relative flex h-12 w-12 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] transition hover:bg-[var(--color-bg)]">
+            <ShoppingBag size={20} aria-hidden="true" />
+            {shoppingCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[11px] font-bold leading-none text-[var(--color-on-primary)]">
+                {shoppingCount}
+              </span>
+            )}
+          </Link>
+          <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Добавить")}</GhostButton>
+        </div>
       </div>
 
       <div className="mb-4 flex items-center gap-2">
@@ -492,7 +536,9 @@ export function MaterialsPage() {
 export function MaterialDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const categories = useCategories();
+  const storage = useQuery({ queryKey: ["storage"], queryFn: () => get<AnyRec[]>("/api/v1/storage-locations") });
   const query = useQuery({ queryKey: ["material", id], queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`) });
   const m = query.data;
   const [edit, setEdit] = useState<AnyRec | null>(null);
@@ -501,13 +547,21 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const [batchCost, setBatchCost] = useState("");
   const [cutLengthM, setCutLengthM] = useState("");
   const [splitFor, setSplitFor] = useState<string | null>(null);
-  const [splitMm, setSplitMm] = useState("");
+  const [splitCm, setSplitCm] = useState("");
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [nameError, setNameError] = useState("");
   const [batchError, setBatchError] = useState("");
   const [splitError, setSplitError] = useState("");
   const [splitSaving, setSplitSaving] = useState(false);
+  const [ideaOpen, setIdeaOpen] = useState(false);
+  const [newIdeaName, setNewIdeaName] = useState("");
+  const [newIdeaSaving, setNewIdeaSaving] = useState(false);
+  const collections = useQuery({
+    queryKey: ["collections"],
+    queryFn: () => get<AnyRec[]>("/api/v1/collections"),
+    enabled: ideaOpen,
+  });
 
   useEffect(() => {
     if (m && !edit) { const copy = { ...m }; setEdit(copy); setSavedEdit(copy); }
@@ -647,6 +701,15 @@ export function MaterialDetailPage({ id }: { id: string }) {
         ))}
       </div>
 
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <GhostButton className="w-full" onClick={() => navigate({ to: "/projects", search: { add: "project", materialId: id } as any })}>
+          <Scissors size={16} /> {t("Создать изделие")}
+        </GhostButton>
+        <GhostButton className="w-full" onClick={() => setIdeaOpen(true)}>
+          <FolderPlus size={16} /> {t("В идею")}
+        </GhostButton>
+      </div>
+
       <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
         <h2 className="font-display text-2xl">{t("Партии и отрезы")}</h2>
         <ul className="mt-3 space-y-2">
@@ -687,22 +750,23 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 )}
               </div>
               {splitFor === c.id && (
-                <div className="mt-2 flex gap-2">
-                  <input className={inputCls} inputMode="numeric" placeholder={t("Новая часть, мм")} value={splitMm}
-                    onChange={(e) => { setSplitMm(e.target.value); setSplitError(""); }} aria-label={t("Длина новой части отреза, миллиметры")} />
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <input className={`${inputCls} min-w-36 flex-1`} inputMode="decimal" placeholder={t("Новая часть, см")} value={splitCm}
+                    onChange={(e) => { setSplitCm(e.target.value); setSplitError(""); }} aria-label={t("Длина новой части отреза, сантиметры")} />
                   <PrimaryButton disabled={splitSaving} onClick={async () => {
-                    if (!(Number(splitMm) > 0)) { setSplitError(t("Укажите длину")); return; }
+                    const cmVal = Number(splitCm.replace(",", "."));
+                    if (!(Number.isFinite(cmVal) && cmVal > 0)) { setSplitError(t("Укажите длину")); return; }
                     setSplitError(""); setSplitSaving(true);
                     try {
-                      await post(`/api/v1/fabric-cuts/${c.id}/split`, { new_length_mm: Number(splitMm) });
+                      await post(`/api/v1/fabric-cuts/${c.id}/split`, { new_length_mm: Math.round(cmVal * 10) });
                       qc.invalidateQueries({ queryKey: ["material", id] });
-                      setSplitFor(null); setSplitMm("");
+                      setSplitFor(null); setSplitCm("");
                       toast(t("Отрез разделён"));
                     } finally {
                       setSplitSaving(false);
                     }
                   }}>{t("Готово")}</PrimaryButton>
-                  {splitError && <p className="col-span-2 text-xs text-[var(--color-error)]" role="alert">{splitError}</p>}
+                  {splitError && <p className="w-full text-xs text-[var(--color-error)]" role="alert">{splitError}</p>}
                 </div>
               )}
             </li>
@@ -727,6 +791,13 @@ export function MaterialDetailPage({ id }: { id: string }) {
               onChange={(e) => { setEdit({ ...edit, name: e.target.value }); setNameError(""); }} />
           </Field>
           <CategoryFields value={edit.category_id || ""} onChange={(id) => setEdit({ ...edit, category_id: id || null })} categories={categories.data || []} emptyLabel={t("Не выбрана")} />
+          <Field label={t("Место хранения")}>
+            <Select className={inputCls} value={edit.storage_location_id || ""}
+              onChange={(e) => setEdit({ ...edit, storage_location_id: e.target.value || null })} aria-label={t("Место хранения")}>
+              <option value="">{t("Не указано")}</option>
+              {(storage.data || []).map((loc: AnyRec) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
+            </Select>
+          </Field>
           <Field label={t("Цвета (через запятую)")}>
             <input className={inputCls} value={(edit.colors || []).join(", ")}
               onChange={(e) => setEdit({ ...edit, colors: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) })} />
@@ -737,6 +808,21 @@ export function MaterialDetailPage({ id }: { id: string }) {
           <div className="grid grid-cols-2 gap-3">
             <Field label={t("Производитель")}><input className={inputCls} value={edit.manufacturer || ""} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} /></Field>
             <Field label={t("Артикул")}><input className={inputCls} value={edit.sku || ""} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} /></Field>
+            <Field label={t("Поставщик")}><input className={inputCls} value={edit.supplier || ""} onChange={(e) => setEdit({ ...edit, supplier: e.target.value })} /></Field>
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Field label={t("Ссылка на товар")}>
+                  <input className={inputCls} type="url" placeholder="https://…" value={edit.product_url || ""} onChange={(e) => setEdit({ ...edit, product_url: e.target.value })} />
+                </Field>
+              </div>
+              {/^https?:\/\//i.test(String(edit.product_url || "").trim()) && (
+                <a href={String(edit.product_url).trim()} target="_blank" rel="noreferrer"
+                  aria-label={t("Открыть ссылку на товар")} title={t("Открыть ссылку на товар")}
+                  className="mb-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--color-line)] text-[var(--color-ink)]">
+                  <ExternalLink size={18} />
+                </a>
+              )}
+            </div>
           </div>
           <Field label={t("Теги (через запятую)")}>
             <input className={inputCls} value={(edit.tags || []).join(", ")}
@@ -821,6 +907,54 @@ export function MaterialDetailPage({ id }: { id: string }) {
         confirmLabel={t("Уйти")} cancelLabel={t("Остаться")}
         onCancel={() => blocker.reset?.()}
         onConfirm={() => blocker.proceed?.()} />
+      <Sheet open={ideaOpen} onClose={() => setIdeaOpen(false)} title={t("Добавить в идею")}>
+        <div className="space-y-4">
+          <form className="flex gap-2" onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newIdeaName.trim() || newIdeaSaving) return;
+            setNewIdeaSaving(true);
+            try {
+              const col = await post<AnyRec>("/api/v1/collections", { name: newIdeaName.trim() });
+              await post(`/api/v1/collections/${col.id}/items`, { kind: "material", ref_id: id });
+              qc.invalidateQueries({ queryKey: ["collections"] });
+              setNewIdeaName("");
+              setIdeaOpen(false);
+              toast(t("Материал добавлен в идею"));
+            } finally {
+              setNewIdeaSaving(false);
+            }
+          }}>
+            <input className={`${inputCls} flex-1`} value={newIdeaName}
+              onChange={(e) => setNewIdeaName(e.target.value)}
+              placeholder={t("Новая идея")} aria-label={t("Название новой идеи")} />
+            <PrimaryButton type="submit" disabled={newIdeaSaving || !newIdeaName.trim()}>
+              {t("Создать")}
+            </PrimaryButton>
+          </form>
+          {(collections.data || []).length === 0 ? (
+            <p className="text-sm text-[var(--color-muted)]">{t("Идей пока нет. Создайте первую выше.")}</p>
+          ) : (
+            <ul className="space-y-2">
+              {(collections.data || []).map((col: AnyRec) => (
+                <li key={col.id}>
+                  <button type="button"
+                    className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] px-4 text-left text-sm font-medium transition hover:bg-[var(--color-surface)]"
+                    onClick={async () => {
+                      await post(`/api/v1/collections/${col.id}/items`, { kind: "material", ref_id: id });
+                      qc.invalidateQueries({ queryKey: ["collections"] });
+                      qc.invalidateQueries({ queryKey: ["collection", col.id] });
+                      setIdeaOpen(false);
+                      toast(t("Материал добавлен в идею"));
+                    }}>
+                    <span className="truncate">{col.name}</span>
+                    <span className="shrink-0 text-xs text-[var(--color-muted)]">{col.items_count ?? 0}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Sheet>
     </div>
   );
 }

@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Camera, Copy, Plus, Search } from "lucide-react";
+import { Camera, Copy, Plus, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
   EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton,
   Select, Sheet, SkeletonGrid, inputCls, SheetActions, Segmented } from "../../components/ui";
 import { get, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { PROJECT_STATUSES, durationRu } from "../../lib/format";
+import { PROJECT_STATUSES, UNITS, durationRu } from "../../lib/format";
 import { useMe, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
@@ -15,7 +15,7 @@ import { OrdersSection } from "./OrdersSection";
 
 export function ProjectsPage() {
   const { t } = useTranslation();
-  const search = useSearch({ strict: false }) as { add?: string; tab?: string };
+  const search = useSearch({ strict: false }) as { add?: string; tab?: string; materialId?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
@@ -27,16 +27,46 @@ export function ProjectsPage() {
   const [draftArchived, setDraftArchived] = useState(archived);
   const [tab, setTab] = usePersistentState<"projects" | "orders">(
     "swatch.projects.tab", search.tab === "orders" ? "orders" : "projects");
+  const [openOrderAdd, setOpenOrderAdd] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [preselectMaterialId, setPreselectMaterialId] = useState<string | null>(null);
+  const [preselectQty, setPreselectQty] = useState("");
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState("");
   const [type, setType] = useState("Платье");
   const [size, setSize] = useState("");
   const [file, setFile] = useState<File | null>(null);
 
+  const preselectMaterialQuery = useQuery({
+    queryKey: ["material", preselectMaterialId],
+    queryFn: () => get<AnyRec>(`/api/v1/materials/${preselectMaterialId}`),
+    enabled: !!preselectMaterialId && addOpen,
+  });
+  const preselectMaterial = preselectMaterialId ? preselectMaterialQuery.data : null;
+
   useEffect(() => {
-    if (search.add === "project") { setAddOpen(true); navigate({ to: "/projects", search: {} }); }
-  }, [search.add, navigate]);
+    let consumed = false;
+    if (search.tab === "orders" || search.add === "order") {
+      setTab("orders");
+      consumed = true;
+    } else if (search.tab === "projects") {
+      setTab("projects");
+      consumed = true;
+    }
+    if (search.add === "order") {
+      setOpenOrderAdd(true);
+      consumed = true;
+    } else if (search.add === "project") {
+      setTab("projects");
+      setPreselectMaterialId(search.materialId || null);
+      setPreselectQty("");
+      setAddOpen(true);
+      consumed = true;
+    }
+    if (consumed) {
+      navigate({ to: "/projects", search: {}, replace: true });
+    }
+  }, [search.tab, search.add, search.materialId, navigate, setTab]);
 
   const listParams = new URLSearchParams({ page_size: "100" });
   if (archived) listParams.set("archived", "true");
@@ -54,11 +84,20 @@ export function ProjectsPage() {
     mutationFn: async () => {
       const p = await post<AnyRec>("/api/v1/projects", { name: name.trim(), project_type: type, size });
       if (file) await uploadMedia(file, "project", p.id);
+      if (preselectMaterial) {
+        await post(`/api/v1/projects/${p.id}/materials`, {
+          material_id: preselectMaterial.id,
+          planned_qty: preselectQty.trim() ? preselectQty.trim().replace(",", ".") : "0",
+          unit: preselectMaterial.base_unit,
+          planned_unit_cost: preselectMaterial.unit_cost || null,
+        });
+      }
       return p;
     },
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       setAddOpen(false); setName(""); setNameError(""); setSize(""); setFile(null);
+      setPreselectMaterialId(null); setPreselectQty("");
       toast(t("Изделие создано"));
       navigate({ to: "/projects/$id", params: { id: p.id } });
     },
@@ -71,7 +110,7 @@ export function ProjectsPage() {
         <Segmented label={t("Изделия")} value={tab as "projects" | "orders"} onChange={(v) => setTab(v)}
           options={[{ value: "projects", label: t("Изделия") }, { value: "orders", label: t("orders.title") }]} />
       </div>
-      {tab === "orders" ? <OrdersSection /> : (<>
+      {tab === "orders" ? <OrdersSection autoOpenAdd={openOrderAdd} onAutoOpenHandled={() => setOpenOrderAdd(false)} /> : (<>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Изделия")}</h1>
@@ -171,6 +210,22 @@ export function ProjectsPage() {
             </Field>
             <Field label={t("Размер")}><input className={inputCls} value={size} onChange={(e) => setSize(e.target.value)} placeholder="44–46" /></Field>
           </div>
+          {preselectMaterial && (
+            <div className="space-y-2 rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-sm font-medium">{t("Ткань")}: {preselectMaterial.name}</span>
+                <button type="button" aria-label={t("Убрать материал")}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--color-muted)]"
+                  onClick={() => { setPreselectMaterialId(null); setPreselectQty(""); }}>
+                  <X size={16} />
+                </button>
+              </div>
+              <Field label={t("Плановое количество, {{unit}}", { unit: UNITS[preselectMaterial.base_unit] || preselectMaterial.base_unit })}>
+                <input className={inputCls} inputMode="decimal" value={preselectQty}
+                  onChange={(e) => setPreselectQty(e.target.value)} placeholder="2,2" />
+              </Field>
+            </div>
+          )}
           <p className="text-sm text-[var(--color-muted)]">
             {t("Почасовая ставка скопирована из настроек")}{me.data?.settings?.hourly_rate ? `: ${me.data.settings.hourly_rate} ₸/ч` : t("(не задана, укажите в Профиле)")}.
           </p>

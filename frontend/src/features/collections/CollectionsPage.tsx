@@ -7,8 +7,16 @@ import {
   ConfirmDialog, EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton,
   Sheet, SkeletonGrid, inputCls, SheetActions } from "../../components/ui";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { toast, usePersistentState } from "../../lib/hooks";
+import { toast, useCategories, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
+
+const KIND_LABELS: Record<string, string> = {
+  material: "Материал",
+  media: "Фото",
+  link: "Ссылка",
+  note: "Заметка",
+  project: "Изделие",
+};
 
 function itemLink(it: AnyRec): { to: "/materials/$id" | "/projects/$id"; id: string } | null {
   if (it.kind === "material" && it.ref_id) return { to: "/materials/$id", id: String(it.ref_id) };
@@ -154,8 +162,27 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [touchDragId, setTouchDragId] = useState<string | null>(null);
   const [touchOverId, setTouchOverId] = useState<string | null>(null);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
+  const [pickerQ, setPickerQ] = useState("");
+  const [pickerCat, setPickerCat] = useState("");
+  const categories = useCategories();
 
-  const materials = useQuery({ queryKey: ["materials-picker"], queryFn: () => get<AnyRec>("/api/v1/materials?page_size=100"), enabled: addOpen && tab === "material" });
+  const materials = useQuery({ queryKey: ["materials-picker-all"], queryFn: () => get<AnyRec>("/api/v1/materials?page_size=200"), enabled: addOpen && tab === "material" });
+  const topCats = useMemo(() => (categories.data || []).filter((cat: AnyRec) => !cat.parent_id), [categories.data]);
+  const filteredMaterials = useMemo(() => {
+    const list = (materials.data?.items || []) as AnyRec[];
+    const needle = pickerQ.trim().toLocaleLowerCase();
+    const childIds = new Set(
+      (categories.data || []).filter((cat: AnyRec) => cat.parent_id === pickerCat).map((cat: AnyRec) => String(cat.id)),
+    );
+    return list.filter((m) => {
+      if (pickerCat && String(m.category_id || "") !== pickerCat && !childIds.has(String(m.category_id || ""))) {
+        return false;
+      }
+      if (!needle) return true;
+      const haystack = [m.name, ...(m.colors || []), ...(m.tags || [])].join(" ").toLocaleLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [materials.data, categories.data, pickerQ, pickerCat]);
   const invalidate = () => qc.invalidateQueries({ queryKey: ["collection", id] });
 
   const reorderTo = async (targetIndex: number) => {
@@ -238,7 +265,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   onPointerCancel={() => { setTouchDragId(null); setTouchOverId(null); }}>
                   <GripVertical size={18} aria-hidden="true" />
                 </button>
-                <span className="text-xs">{it.kind}</span>
+                <span className="text-xs">{t(KIND_LABELS[it.kind] || it.kind)}</span>
                 <button aria-label={t("Удалить элемент идеи")} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
                   onClick={() => setConfirmItem(it.id)}>
                   <Trash2 size={16} />
@@ -291,17 +318,35 @@ export function CollectionDetailPage({ id }: { id: string }) {
           <Pill active={tab === "note"} onClick={() => setTab("note")}>{t("Заметка")}</Pill>
         </div>
         {tab === "material" && (
-          <div className="grid max-h-[55dvh] grid-cols-3 gap-2 overflow-y-auto">
-            {(materials.data?.items || []).map((m: AnyRec) => (
-              <button key={m.id} className="overflow-hidden rounded-sm bg-[var(--color-bg)] text-left"
-                onClick={async () => {
-                  await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
-                  setAddOpen(false); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] });
-                }}>
-                <ImgWithFallback src={m.primary_media_url} alt={m.name} />
-                <span className="block p-2 text-xs font-medium">{m.name}</span>
-              </button>
-            ))}
+          <div className="space-y-3">
+            <label className="relative block">
+              <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
+              <input className={`${inputCls} rounded-full! pl-11`} placeholder={t("Поиск материала…")}
+                value={pickerQ} onChange={(e) => setPickerQ(e.target.value)} aria-label={t("Поиск материала…")} />
+            </label>
+            {topCats.length > 0 && (
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                <Pill active={!pickerCat} onClick={() => setPickerCat("")}>{t("Все")}</Pill>
+                {topCats.map((cat: AnyRec) => (
+                  <Pill key={cat.id} active={pickerCat === cat.id} onClick={() => setPickerCat(cat.id)}>{cat.name}</Pill>
+                ))}
+              </div>
+            )}
+            <div className="grid max-h-[50dvh] grid-cols-3 gap-2 overflow-y-auto">
+              {filteredMaterials.map((m: AnyRec) => (
+                <button key={m.id} className="overflow-hidden rounded-sm bg-[var(--color-bg)] text-left"
+                  onClick={async () => {
+                    await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
+                    setAddOpen(false); invalidate(); qc.invalidateQueries({ queryKey: ["collections"] });
+                  }}>
+                  <ImgWithFallback src={m.primary_media_url} alt={m.name} />
+                  <span className="block p-2 text-xs font-medium">{m.name}</span>
+                </button>
+              ))}
+              {filteredMaterials.length === 0 && (
+                <p className="col-span-3 py-4 text-center text-sm text-[var(--color-muted)]">{t("Ничего не найдено")}</p>
+              )}
+            </div>
           </div>
         )}
         {tab === "photo" && (

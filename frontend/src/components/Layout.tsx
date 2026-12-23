@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { AlertCircle, Camera, Check, CheckCircle2, FolderOpen, Info, Layers, ListChecks, Pause, Play, Plus, Scissors, Share, Square, Timer, User, X } from "lucide-react";
+import { AlertCircle, Camera, Check, CheckCircle2, ClipboardList, FolderOpen, Info, Layers, ListChecks, Pause, Play, Plus, Scissors, Share, Square, Timer, User, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-/** Центральная кнопка: повторное нажатие после паузы завершает сессию. */
+/** Центральная кнопка: запуск, пауза и продолжение таймера; завершение — кнопкой «■» на плашке таймера. */
 
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
 import { get, type AnyRec } from "../lib/api";
@@ -192,6 +192,11 @@ export function Layout() {
   const onboardProjects = useQuery({
     queryKey: ["onboarding-projects"],
     queryFn: () => get<AnyRec>("/api/v1/projects?page_size=1"),
+    enabled: !!me.data,
+  });
+  const onboardOrders = useQuery({
+    queryKey: ["onboarding-orders"],
+    queryFn: () => get<AnyRec>("/api/v1/orders?page_size=1"),
     enabled: onboardingOpen,
   });
   const onboardSessions = useQuery({
@@ -199,6 +204,7 @@ export function Layout() {
     queryFn: () => get<AnyRec[]>("/api/v1/work-sessions?page_size=1"),
     enabled: onboardingOpen,
   });
+  const hasAnyItem = Number(onboardMaterials.data?.total || 0) > 0 || Number(onboardProjects.data?.total || 0) > 0;
   const dismissOnboarding = (persist = true) => {
     setOnboardingOpen(false);
     if (persist) {
@@ -237,6 +243,11 @@ export function Layout() {
       done: (onboardSessions.data || []).length > 0,
       action: () => { dismissOnboarding(true); setTimerSheetOpen(true); },
     },
+    {
+      icon: <ClipboardList size={20} />, title: t("onboarding.step6Title"), text: t("onboarding.step6Text"),
+      done: Number(onboardOrders.data?.total || 0) > 0,
+      action: () => { dismissOnboarding(true); navigate({ to: "/projects", search: { tab: "orders" } as any }); },
+    },
   ];
   const onboardingCurrent = onboardingSteps[onboardingStep];
 
@@ -259,13 +270,24 @@ export function Layout() {
             <NavItem to="/collections" icon={<FolderOpen size={20} />} label={t("nav.collections")} active={pathname.startsWith("/collections")} />
             <NavItem to="/projects" icon={<Scissors size={20} />} label={t("nav.projects")} active={pathname.startsWith("/projects")} />
             <NavItem to="/profile" icon={<User size={20} />} label={t("nav.profile")} active={pathname.startsWith("/profile")} />
+            <button type="button" onClick={onCenterTimer}
+              aria-label={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTimer") : t("timer.resumeTimer")}
+              title={!session ? t("timer.startTimer") : session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
+              className={`ml-2 flex min-h-12 items-center gap-2 rounded-full px-4 text-xs font-medium transition-colors ${
+                session
+                  ? "bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)]"
+                  : "border border-[var(--color-line)] text-[var(--color-ink)] hover:bg-[var(--color-surface)]"
+              }`}>
+              {session?.status === "running" ? <Pause size={18} /> : <Play size={18} />}
+              <span className={session ? "font-mono tabular-nums" : ""}>{session ? clock(elapsed).replace(/^00:/, "") : t("nav.timer")}</span>
+            </button>
           </nav>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-7xl px-4 pt-5">
-        {/* Подсказка установки PWA: Android — нативный prompt, iOS — инструкция */}
-        {installVisible && (
+        {/* Подсказка установки PWA: показываем после первого сохранённого элемента */}
+        {installVisible && hasAnyItem && (
           <div className="mb-4 rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] p-4 md:max-w-2xl" role="status">
             <div className="flex items-start gap-3">
               <Logo size={48} className="shrink-0" />
@@ -425,12 +447,20 @@ export function Layout() {
       {!isDetail && <div className="kbd-hide fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-40 md:bottom-6 md:right-6">
         {menu.mounted && (
           <div className={`${menu.closing ? "animate-fade-out" : ""} absolute bottom-full right-0 mb-3 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2`} role="menu">
-            <div className="animate-rise flex items-center gap-2" style={{ "--i": 2 } as React.CSSProperties}>
+            <div className="animate-rise flex items-center gap-2" style={{ "--i": 3 } as React.CSSProperties}>
               <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuMaterial")}</span>
               <button role="menuitem" aria-label={t("timer.menuMaterial")}
                 className="relative flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
                 onClick={() => { setAddOpen(false); navigate({ to: "/", search: { add: "material" } }); }}>
                 <Layers size={18} />
+              </button>
+            </div>
+            <div className="animate-rise flex items-center gap-2" style={{ "--i": 2 } as React.CSSProperties}>
+              <span className="rounded-full border border-[var(--color-line)] bg-[var(--color-surface-container)] px-4 py-2 text-sm font-medium shadow-sm">{t("timer.menuOrder")}</span>
+              <button role="menuitem" aria-label={t("timer.menuOrder")}
+                className="relative flex h-12 w-12 items-center justify-center rounded-md bg-[var(--color-primary-container)] text-[var(--color-on-primary-container)] shadow-md after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                onClick={() => { setAddOpen(false); navigate({ to: "/projects", search: { tab: "orders", add: "order" } as any }); }}>
+                <ClipboardList size={18} />
               </button>
             </div>
             <div className="animate-rise flex items-center gap-2" style={{ "--i": 1 } as React.CSSProperties}>

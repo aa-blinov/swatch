@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Camera, Download, FileUp, LogOut, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Camera, Download, FileUp, LogOut, Plus, Scissors, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
@@ -11,7 +11,7 @@ import {
 import { api, del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { SEED_PRESETS, getSeedColor, setSeedColor } from "../../lib/dynamic-color";
 import i18n, { changeLanguage } from "../../lib/i18n";
-import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
+import { MATERIAL_TYPES, PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
 import { useCategories, useMe, useStages, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 import { queryClient } from "../../lib/query-client";
@@ -88,6 +88,43 @@ function StatsTab() {
         ))}
       </div>
 
+      {a.orders && a.orders.total > 0 && (
+        <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="font-display text-2xl">{t("Заказы клиентов")}</h3>
+            <Link to="/projects" search={{ tab: "orders" } as any}
+              className="text-sm font-medium text-[var(--color-primary)] underline">
+              {t("Открыть заказы")}
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            <div className="rounded-md bg-[var(--color-bg)] p-3">
+              <div className="text-xl font-bold tabular-nums">{num(a.orders.active)}</div>
+              <div className="text-sm text-[var(--color-muted)]">{t("Активных заказов")}</div>
+              {a.orders.overdue > 0 && (
+                <div className="mt-1 text-xs font-semibold text-[var(--color-error)]">
+                  {t("просрочено {{count}}", { count: a.orders.overdue })}
+                </div>
+              )}
+            </div>
+            <div className="rounded-md bg-[var(--color-bg)] p-3">
+              <div className="text-xl font-bold tabular-nums">{money(a.orders.revenue)}</div>
+              <div className="text-sm text-[var(--color-muted)]">{t("Выручка")}</div>
+            </div>
+            <div className="rounded-md bg-[var(--color-bg)] p-3">
+              <div className="text-xl font-bold tabular-nums">{money(a.orders.balance_due)}</div>
+              <div className="text-sm text-[var(--color-muted)]">{t("Ожидают оплаты")}</div>
+            </div>
+            <div className="rounded-md bg-[var(--color-bg)] p-3">
+              <div className="text-xl font-bold tabular-nums">
+                {a.orders.profit !== null && a.orders.profit !== undefined ? money(a.orders.profit) : "—"}
+              </div>
+              <div className="text-sm text-[var(--color-muted)]">{t("Прибыль по заказам")}</div>
+            </div>
+          </div>
+        </section>
+      )}
+
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section className="rounded-md bg-[var(--color-surface)] p-4">
           <h3 className="font-display text-xl">{t("Покупки по месяцам, ₸")}</h3>
@@ -131,10 +168,18 @@ function StatsTab() {
           <h3 className="font-display text-2xl">{t("Давно без использования")}</h3>
           <div className="card-grid mt-3">
             {a.stale_materials.map((m: AnyRec) => (
-              <Link key={m.id} to="/materials/$id" params={{ id: m.id }} className="md3-card block">
-                <ImgWithFallback src={m.primary_media_url} alt={m.name} />
-                <div className="p-3 text-sm">{m.name}, {t("не использовалась")} {num(m.days_unused)} {t("дн.")}</div>
-              </Link>
+              <div key={m.id} className="md3-card flex flex-col">
+                <Link to="/materials/$id" params={{ id: m.id }} className="block flex-1">
+                  <ImgWithFallback src={m.primary_media_url} alt={m.name} />
+                  <div className="p-3 text-sm">{m.name}, {t("не использовалась")} {num(m.days_unused)} {t("дн.")}</div>
+                </Link>
+                <div className="px-3 pb-3">
+                  <Link to="/projects" search={{ add: "project", materialId: m.id } as any}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[var(--color-line)] px-3 text-sm font-medium transition hover:bg-[var(--color-bg)]">
+                    <Scissors size={16} aria-hidden="true" /> {t("Создать изделие")}
+                  </Link>
+                </div>
+              </div>
             ))}
           </div>
         </section>
@@ -168,6 +213,21 @@ function StatsTab() {
   );
 }
 
+type DeficitBuyState = {
+  qty: string;
+  cost: string;
+  reserve: boolean;
+  width: string;
+  materialType: string;
+  file: File | null;
+};
+
+function defaultBuyState(d: AnyRec): DeficitBuyState {
+  const matType = d.material_type || (d.unit === "m" ? "fabric" : "accessory");
+  const width = d.width_mm ? String(Math.round(Number(d.width_mm) / 10)) : (d.unit === "m" && matType === "fabric" ? "150" : "");
+  return { qty: String(d.qty), cost: "", reserve: true, width, materialType: matType, file: null };
+}
+
 function ShoppingTab() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -176,20 +236,25 @@ function ShoppingTab() {
   const [qty, setQty] = useState("");
   const [unit, setUnit] = useState("m");
   const [cost, setCost] = useState("");
-  const [buyState, setBuyState] = useState<Record<string, { qty: string; cost: string; reserve: boolean; width: string }>>({});
+  const [buyState, setBuyState] = useState<Record<string, DeficitBuyState>>({});
   const [confirmPurchase, setConfirmPurchase] = useState<{ id: string; name: string } | null>(null);
   const [shoppingNameError, setShoppingNameError] = useState("");
   const invalidate = () => qc.invalidateQueries({ queryKey: ["shopping"] });
 
   const buyDeficit = async (d: AnyRec) => {
-    const st = buyState[d.auto_key] || { qty: String(d.qty), cost: "", reserve: true, width: "150" };
+    const st = buyState[d.auto_key] || defaultBuyState(d);
+    const isFabricMeters = st.materialType === "fabric" && d.unit === "m";
     try {
-      await post("/api/v1/shopping/purchase-deficit", {
-        material_id: d.material_id || null, name: d.name, qty: st.qty, unit: d.unit || unit,
-        unit_cost: st.cost || null, project_id: d.project_id || null,
-        reserve_for_project: st.reserve, width_mm: st.width ? Math.round(Number(st.width) * 10) : null,
-        material_type: "fabric",
+      const res = await post<AnyRec>("/api/v1/shopping/purchase-deficit", {
+        material_id: d.material_id || null, name: d.name, qty: st.qty.trim().replace(",", "."), unit: d.unit || unit,
+        unit_cost: st.cost.trim() ? st.cost.trim().replace(",", ".") : null, project_id: d.project_id || null,
+        reserve_for_project: st.reserve,
+        width_mm: isFabricMeters && st.width ? Math.round(Number(st.width.replace(",", ".")) * 10) : null,
+        material_type: st.materialType,
       });
+      if (st.file && res?.material?.id) {
+        await uploadMedia(st.file, "material", res.material.id);
+      }
       toast(t("Материал добавлен на склад"));
       invalidate();
       qc.invalidateQueries({ queryKey: ["materials"] });
@@ -206,22 +271,41 @@ function ShoppingTab() {
         ) : (
           <ul className="mt-3 space-y-3">
             {q.data.deficit.map((d: AnyRec) => {
-              const st = buyState[d.auto_key] || { qty: String(d.qty), cost: "", reserve: true, width: "150" };
-              const setSt = (patchState: Partial<typeof st>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...patchState } });
+              const st = buyState[d.auto_key] || defaultBuyState(d);
+              const setSt = (patchState: Partial<DeficitBuyState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...patchState } });
+              const showWidth = st.materialType === "fabric" && d.unit === "m";
               return (
                 <li key={d.auto_key} className="rounded-md bg-[var(--color-surface)] p-4">
                   <div className="font-semibold">{d.name}</div>
                   <div className="text-sm text-[var(--color-muted)]">{t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {t("проекты:")} {(d.projects || []).join(", ")}</div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {!d.material_id && (
+                    <div className="mt-3">
+                      <Select className={inputCls} value={st.materialType}
+                        onChange={(e) => setSt({ materialType: e.target.value })} aria-label={t("Тип материала")}>
+                        {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                      </Select>
+                    </div>
+                  )}
+                  <div className={`mt-3 grid grid-cols-2 gap-2 ${showWidth ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
                     <input className={inputCls} inputMode="decimal" value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} aria-label={t("Купленное количество")} />
                     <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед. ₸")} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} aria-label={t("Цена покупки за единицу")} />
-                    <input className={inputCls} inputMode="numeric" placeholder={t("Ширина см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} aria-label={t("Ширина ткани, сантиметры")} />
+                    {showWidth && (
+                      <input className={inputCls} inputMode="numeric" placeholder={t("Ширина см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} aria-label={t("Ширина ткани, сантиметры")} />
+                    )}
                     <PrimaryButton onClick={() => buyDeficit(d)}>{t("Купил(а)")}</PrimaryButton>
                   </div>
-                  <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
-                    <input type="checkbox" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} className="h-5 w-5" />
-                    {t("Зарезервировать под проект")}
-                  </label>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
+                      <input type="checkbox" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} className="h-5 w-5" />
+                      {t("Зарезервировать под проект")}
+                    </label>
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-[var(--color-line)] px-3 text-sm font-medium">
+                      <Camera size={16} aria-hidden="true" />
+                      <span className="max-w-36 truncate">{st.file ? st.file.name : t("Фото")}</span>
+                      <input type="file" accept="image/*" className="sr-only" aria-label={t("Фото купленного материала")}
+                        onChange={(e) => { setSt({ file: e.target.files?.[0] || null }); e.target.value = ""; }} />
+                    </label>
+                  </div>
                 </li>
               );
             })}
@@ -257,7 +341,11 @@ function ShoppingTab() {
               <span className="flex gap-1">
                 {i.status !== "purchased" && (
                   <GhostButton onClick={async () => {
-                    await post(`/api/v1/shopping/${i.id}/purchase`, { name: i.name, qty: i.qty || "1", unit: i.unit, unit_cost: i.estimated_cost || null, project_id: i.project_id || null });
+                    await post(`/api/v1/shopping/${i.id}/purchase`, {
+                      name: i.name, qty: i.qty || "1", unit: i.unit,
+                      unit_cost: i.estimated_cost || null, project_id: i.project_id || null,
+                      material_type: i.unit === "m" ? "fabric" : "accessory",
+                    });
                     invalidate(); qc.invalidateQueries({ queryKey: ["materials"] });
                   }}>{t("Купил(а)")}</GhostButton>
                 )}
@@ -687,8 +775,15 @@ function BackupTab() {
 export function ProfilePage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { tab?: string };
   const me = useMe();
-  const [tab, setTab] = useState<string>("stats");
+  const validTab = (v?: string) => (TABS.some(([k]) => k === v) ? v! : "stats");
+  const [tab, setTab] = useState<string>(() => validTab(search.tab));
+  useEffect(() => {
+    if (search.tab && TABS.some(([k]) => k === search.tab)) {
+      setTab(search.tab);
+    }
+  }, [search.tab]);
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
     onSuccess: () => { queryClient.clear(); navigate({ to: "/login" }); },
