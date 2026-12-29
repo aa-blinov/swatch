@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -36,8 +36,11 @@ from app.api.schemas import (
     PasswordResetConfirmIn,
     PasswordResetRequestIn,
     PatternIn,
-    PinterestPinImportIn,
-    PinterestPreviewIn,
+    PinterestLinkCreateIn,
+    PinterestLinkPatchIn,
+    PinterestOAuthStartIn,
+    PinterestSyncAllIn,
+    PinterestSyncIn,
     ProjectIn,
     ProjectMaterialIn,
     ProjectPatch,
@@ -72,6 +75,10 @@ from app.database.models import (
     OrderProject,
     PasswordResetToken,
     Pattern,
+    PinterestBoardLink,
+    PinterestConnection,
+    PinterestOAuthState,
+    PinterestSyncedPin,
     Project,
     ProjectCostSnapshot,
     ProjectExpense,
@@ -95,10 +102,18 @@ from app.services.costing import money, project_cost
 from app.services.emailer import send_email
 from app.services.media import media_path, process_upload
 from app.services.pinterest import (
-    download_pinimg_image,
+    append_query,
+    build_authorize_url,
+    exchange_code_for_tokens,
+    fetch_boards,
+    fetch_user_account,
+    get_valid_access_token,
     is_allowed_pinterest_url,
-    preview_pinterest,
+    resolve_redirect_uri,
+    sanitize_return_to,
+    sync_board_link,
 )
+from app.services.pinterest import is_configured as pinterest_is_configured
 from app.services.projects import (
     change_status,
     complete_project,
@@ -1875,14 +1890,23 @@ def collection_extra(db: Session, c: Collection) -> dict:
             url = primary_media_url(db, pat.primary_media_id) if pat else None
         if url:
             thumb_urls.append(url)
-    pinterest_url = None
-    for tag in (c.tags or []):
-        if isinstance(tag, str) and tag.startswith("pinterest:"):
-            pinterest_url = tag[len("pinterest:"):]
-            break
-    return {"items_count": len(items), "thumb_urls": thumb_urls,
-            "pinterest_url": pinterest_url,
-            "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None)}
+    link = db.execute(
+        select(PinterestBoardLink).where(
+            PinterestBoardLink.user_id == c.user_id,
+            PinterestBoardLink.collection_id == c.id,
+        )
+    ).scalars().first()
+    return {
+        "items_count": len(items),
+        "thumb_urls": thumb_urls,
+        "pinterest_link_id": str(link.id) if link else None,
+        "pinterest_board_id": link.board_id if link else None,
+        "pinterest_board_name": link.board_name if link else None,
+        "pinterest_url": (link.board_url or None) if link else None,
+        "pinterest_auto_sync": bool(link.auto_sync) if link else None,
+        "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
+        "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
+    }
 
 
 @router.get("/collections")
@@ -1894,14 +1918,8 @@ def list_collections(db: Session = Depends(get_db), user: User = Depends(get_cur
 
 @router.post("/collections")
 def create_collection(body: CollectionIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    tags = [t for t in (body.tags or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
-    if body.pinterest_url and body.pinterest_url.strip():
-        pu = body.pinterest_url.strip()
-        if not is_allowed_pinterest_url(pu):
-            raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-        tags.append(f"pinterest:{pu}")
     c = Collection(user_id=user.id, name=body.name.strip() or "Идея", description=body.description,
-                   tags=tags, cover_media_id=uq(body.cover_media_id))
+                   tags=list(body.tags or []), cover_media_id=uq(body.cover_media_id))
     db.add(c)
     db.commit()
     return ser(c, collection_extra(db, c))
@@ -1942,19 +1960,7 @@ def patch_collection(item_id: str, body: CollectionIn, db: Session = Depends(get
     if "description" in data:
         c.description = str(data["description"])
     if "tags" in data:
-        prev_pin = next((t for t in (c.tags or []) if isinstance(t, str) and t.startswith("pinterest:")), None)
-        next_tags = [t for t in (data["tags"] or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
-        if prev_pin and "pinterest_url" not in data:
-            next_tags.append(prev_pin)
-        c.tags = next_tags
-    if "pinterest_url" in data:
-        next_tags = [t for t in (c.tags or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
-        pu = (data["pinterest_url"] or "").strip()
-        if pu:
-            if not is_allowed_pinterest_url(pu):
-                raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-            next_tags.append(f"pinterest:{pu}")
-        c.tags = next_tags
+        c.tags = list(data["tags"] or [])
     if "cover_media_id" in data and data["cover_media_id"] is not None:
         c.cover_media_id = uq(data["cover_media_id"])
     if "archived" in data and data["archived"] is not None:
@@ -2019,45 +2025,326 @@ def delete_collection_item(item_id: str, it_id: str, db: Session = Depends(get_d
     return {"ok": True}
 
 
-@router.post("/pinterest/preview")
-def pinterest_preview_ep(body: PinterestPreviewIn, user: User = Depends(get_current_user)):
-    _ = user
-    return preview_pinterest(body.url)
+def _serialize_pinterest_link(db: Session, link: PinterestBoardLink) -> dict:
+    col = db.get(Collection, link.collection_id)
+    return {
+        "id": str(link.id),
+        "board_id": link.board_id,
+        "board_name": link.board_name,
+        "board_privacy": link.board_privacy,
+        "board_url": link.board_url,
+        "collection_id": str(link.collection_id),
+        "collection_name": col.name if col else link.board_name,
+        "collection_archived": bool(col.archived) if col else False,
+        "auto_sync": bool(link.auto_sync),
+        "last_synced_at": link.last_synced_at.isoformat() if link.last_synced_at else None,
+        "last_sync_count": int(link.last_sync_count or 0),
+        "last_error": link.last_error or "",
+    }
 
 
-@router.post("/collections/{item_id}/pinterest-pin")
-def import_pinterest_pin_ep(item_id: str, body: PinterestPinImportIn,
-                            db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    c = own(db, Collection, user.id, item_id, "Подборка")
-    pin_url = (body.pin_url or "").strip()
-    if pin_url and not is_allowed_pinterest_url(pin_url):
-        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-    if pin_url:
-        existing = db.execute(select(CollectionItem).where(
-            CollectionItem.collection_id == c.id,
-            CollectionItem.url == pin_url[:500])).scalars().first()
-        if existing:
-            return {"skipped": True, "item": ser(existing)}
-    raw_bytes, filename = download_pinimg_image(body.image_url, body.thumb_url)
-    asset = process_upload(user.id, raw_bytes, filename, owner_type="collection", owner_id=c.id)
-    db.add(asset)
-    db.flush()
-    max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
-        CollectionItem.collection_id == c.id)).scalar_one()
-    it = CollectionItem(
+@router.get("/pinterest/status")
+def pinterest_status(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    settings = get_settings()
+    redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
+    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+    links = db.execute(
+        select(PinterestBoardLink)
+        .where(PinterestBoardLink.user_id == user.id)
+        .order_by(PinterestBoardLink.created_at.desc())
+    ).scalars().all()
+    return {
+        "configured": pinterest_is_configured(settings),
+        "redirect_uri": redirect_uri,
+        "connected": bool(conn),
+        "username": conn.pinterest_username if conn else "",
+        "account_type": conn.pinterest_account_type if conn else "",
+        "last_error": conn.last_error if conn else "",
+        "links": [_serialize_pinterest_link(db, lk) for lk in links],
+    }
+
+
+@router.post("/pinterest/oauth/start")
+def pinterest_oauth_start(
+    request: Request,
+    body: PinterestOAuthStartIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    if not pinterest_is_configured(settings):
+        raise err(
+            "pinterest_not_configured",
+            "Задайте PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET на сервере.",
+            503,
+        )
+    now = datetime.now(UTC)
+    expired = db.execute(
+        select(PinterestOAuthState).where(PinterestOAuthState.expires_at < now)
+    ).scalars().all()
+    for row in expired:
+        db.delete(row)
+    state = new_token()
+    return_to = sanitize_return_to(body.return_to if body else None)
+    redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
+    db.add(PinterestOAuthState(
+        state=state,
         user_id=user.id,
-        collection_id=c.id,
-        kind="media",
-        media_id=asset.id,
-        url=pin_url[:500],
-        title=(body.title or "")[:200],
-        sort_order=int(max_order) + 1,
-    )
-    db.add(it)
-    if not c.cover_media_id:
-        c.cover_media_id = asset.id
+        return_to=return_to,
+        expires_at=now + timedelta(minutes=15),
+    ))
     db.commit()
-    return {"skipped": False, "item": ser(it, {"thumb_url": primary_media_url(db, asset.id), "ref_name": it.title})}
+    return {"authorize_url": build_authorize_url(settings.pinterest_client_id, redirect_uri, state)}
+
+
+@router.get("/pinterest/oauth/callback")
+def pinterest_oauth_callback(request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    code = (request.query_params.get("code") or "").strip()
+    state = (request.query_params.get("state") or "").strip()
+    oauth_error = (request.query_params.get("error") or "").strip()
+    if not state:
+        return RedirectResponse(append_query("/profile?tab=settings", {"pinterest": "error"}), status_code=302)
+    state_row = db.get(PinterestOAuthState, state)
+    if not state_row or inv.aware(state_row.expires_at) < datetime.now(UTC):
+        if state_row:
+            db.delete(state_row)
+            db.commit()
+        return RedirectResponse(append_query("/profile?tab=settings", {"pinterest": "error"}), status_code=302)
+    return_to = sanitize_return_to(state_row.return_to)
+    target_user_id = state_row.user_id
+    # Одноразовый state удаляем сразу
+    db.delete(state_row)
+    db.commit()
+
+    # Если браузер прислал текущую cookie-сессию — проверяем, что это тот же пользователь
+    sess_cookie = request.cookies.get("swatch_session")
+    if sess_cookie:
+        sess = db.execute(
+            select(UserSession).where(UserSession.token_hash == token_hash(sess_cookie))
+        ).scalar_one_or_none()
+        if not sess or inv.aware(sess.expires_at) < datetime.now(UTC) or sess.user_id != target_user_id:
+            return RedirectResponse(append_query(return_to, {"pinterest": "error"}), status_code=302)
+
+    if oauth_error or not code:
+        status_param = "cancelled" if oauth_error == "access_denied" else "error"
+        return RedirectResponse(append_query(return_to, {"pinterest": status_param}), status_code=302)
+
+    if not pinterest_is_configured(settings):
+        return RedirectResponse(append_query(return_to, {"pinterest": "error"}), status_code=302)
+
+    redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
+    try:
+        tokens = exchange_code_for_tokens(settings, code, redirect_uri)
+        access_token = str(tokens["access_token"])
+        account = fetch_user_account(settings, access_token)
+    except Exception:
+        return RedirectResponse(append_query(return_to, {"pinterest": "error"}), status_code=302)
+
+    now = datetime.now(UTC)
+    expires_in = int(tokens.get("expires_in") or 2592000)
+    refresh_expires_in = tokens.get("refresh_token_expires_in")
+    conn = db.execute(
+        select(PinterestConnection).where(PinterestConnection.user_id == target_user_id)
+    ).scalar_one_or_none()
+    if conn:
+        conn.pinterest_username = str(account.get("username") or "")[:120]
+        conn.pinterest_account_type = str(account.get("account_type") or "")[:40]
+        conn.access_token = access_token
+        if tokens.get("refresh_token"):
+            conn.refresh_token = str(tokens["refresh_token"])
+        conn.token_expires_at = now + timedelta(seconds=expires_in)
+        if refresh_expires_in:
+            conn.refresh_expires_at = now + timedelta(seconds=int(refresh_expires_in))
+        conn.scopes = str(tokens.get("scope") or "")[:300]
+        conn.last_error = ""
+        conn.updated_at = now
+    else:
+        db.add(PinterestConnection(
+            user_id=target_user_id,
+            pinterest_username=str(account.get("username") or "")[:120],
+            pinterest_account_type=str(account.get("account_type") or "")[:40],
+            access_token=access_token,
+            refresh_token=str(tokens.get("refresh_token") or ""),
+            token_expires_at=now + timedelta(seconds=expires_in),
+            refresh_expires_at=(now + timedelta(seconds=int(refresh_expires_in))) if refresh_expires_in else None,
+            scopes=str(tokens.get("scope") or "")[:300],
+            last_error="",
+        ))
+    db.commit()
+    return RedirectResponse(append_query(return_to, {"pinterest": "connected"}), status_code=302)
+
+
+@router.post("/pinterest/disconnect")
+def pinterest_disconnect(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+    if conn:
+        db.delete(conn)
+    states = db.execute(select(PinterestOAuthState).where(PinterestOAuthState.user_id == user.id)).scalars().all()
+    for st in states:
+        db.delete(st)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/pinterest/boards")
+def pinterest_list_boards(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    settings = get_settings()
+    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+    if not conn:
+        raise err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400)
+    token = get_valid_access_token(db, conn, settings)
+    boards = fetch_boards(settings, token)
+    links = db.execute(
+        select(PinterestBoardLink).where(PinterestBoardLink.user_id == user.id)
+    ).scalars().all()
+    link_by_board = {lk.board_id: _serialize_pinterest_link(db, lk) for lk in links}
+    out = []
+    for b in boards:
+        lk = link_by_board.get(b["id"])
+        out.append({
+            **b,
+            "linked_collection_id": lk["collection_id"] if lk else None,
+            "link_id": lk["id"] if lk else None,
+            "auto_sync": lk["auto_sync"] if lk else False,
+            "last_synced_at": lk["last_synced_at"] if lk else None,
+        })
+    return out
+
+
+@router.post("/pinterest/links")
+def pinterest_create_link(
+    body: PinterestLinkCreateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    board_id = body.board_id.strip()[:128]
+    if not board_id:
+        raise err("invalid_board", "Не указана доска Pinterest", 400)
+    board_url = (body.board_url or "").strip()[:500]
+    if board_url and not is_allowed_pinterest_url(board_url):
+        board_url = ""
+    existing = db.execute(
+        select(PinterestBoardLink).where(
+            PinterestBoardLink.user_id == user.id,
+            PinterestBoardLink.board_id == board_id,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        existing.board_name = body.board_name.strip()[:200] or existing.board_name
+        existing.board_privacy = (body.board_privacy or existing.board_privacy).upper()[:32]
+        if board_url:
+            existing.board_url = board_url
+        existing.auto_sync = bool(body.auto_sync)
+        col = db.get(Collection, existing.collection_id)
+        if col and col.archived:
+            col.archived = False
+        existing.updated_at = datetime.now(UTC)
+        db.commit()
+        return _serialize_pinterest_link(db, existing)
+
+    name = (body.collection_name or body.board_name or "Доска Pinterest").strip()[:200]
+    col = Collection(user_id=user.id, name=name, description="", tags=[])
+    db.add(col)
+    db.flush()
+    link = PinterestBoardLink(
+        user_id=user.id,
+        board_id=board_id,
+        board_name=(body.board_name.strip() or name)[:200],
+        board_privacy=(body.board_privacy or "PUBLIC").upper()[:32],
+        board_url=board_url,
+        collection_id=col.id,
+        auto_sync=bool(body.auto_sync),
+    )
+    db.add(link)
+    db.commit()
+    return _serialize_pinterest_link(db, link)
+
+
+@router.patch("/pinterest/links/{link_id}")
+def pinterest_patch_link(
+    link_id: str,
+    body: PinterestLinkPatchIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
+    if body.auto_sync is not None:
+        link.auto_sync = bool(body.auto_sync)
+    link.updated_at = datetime.now(UTC)
+    db.commit()
+    return _serialize_pinterest_link(db, link)
+
+
+@router.delete("/pinterest/links/{link_id}")
+def pinterest_delete_link(
+    link_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
+    synced = db.execute(
+        select(PinterestSyncedPin).where(PinterestSyncedPin.link_id == link.id)
+    ).scalars().all()
+    for row in synced:
+        db.delete(row)
+    db.flush()
+    db.delete(link)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/pinterest/links/{link_id}/sync")
+def pinterest_sync_link(
+    link_id: str,
+    body: PinterestSyncIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+    if not conn:
+        raise err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400)
+    link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
+    limit = max(1, min(50, int(body.limit if body else 20)))
+    return sync_board_link(db, user.id, conn, link, settings, limit=limit)
+
+
+@router.post("/pinterest/sync-all")
+def pinterest_sync_all(
+    body: PinterestSyncAllIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    settings = get_settings()
+    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+    if not conn:
+        return {"synced": 0, "added": 0, "results": []}
+    force = bool(body.force) if body else False
+    now = datetime.now(UTC)
+    links = db.execute(
+        select(PinterestBoardLink)
+        .where(PinterestBoardLink.user_id == user.id, PinterestBoardLink.auto_sync)
+        .order_by(PinterestBoardLink.last_synced_at.asc().nullsfirst())
+    ).scalars().all()
+    results = []
+    total_added = 0
+    for lk in links:
+        col = db.get(Collection, lk.collection_id)
+        if not col or col.archived:
+            continue
+        if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=10):
+            continue
+        try:
+            res = sync_board_link(db, user.id, conn, lk, settings, limit=15)
+            results.append(res)
+            total_added += int(res.get("added") or 0)
+        except Exception as exc:
+            lk.last_error = str(exc)[:240]
+            lk.updated_at = now
+            db.commit()
+            results.append({"link_id": str(lk.id), "error": lk.last_error})
+    return {"synced": len(results), "added": total_added, "results": results}
 
 
 @router.post("/collections/{item_id}/to-project")

@@ -13,6 +13,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import SearchIcon from "@mui/icons-material/Search";
+import SyncIcon from "@mui/icons-material/Sync";
 import TextureOutlinedIcon from "@mui/icons-material/TextureOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -53,7 +54,10 @@ import { pluralItems } from "../../lib/format";
 import { toast, useCategories, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
-import { PinterestImportSheet } from "./PinterestImportSheet";
+import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
+import { syncPinterestLinkLoop, type PinterestStatusResponse } from "./PinterestIntegrationPanel";
+
+let lastPinterestAutoSyncMs = 0;
 
 const KIND_LABELS: Record<string, string> = {
   material: "Материал",
@@ -85,6 +89,54 @@ export function CollectionsPage() {
       void navigate({ to: "/collections", search: {} as never, replace: true });
     }
   }, [search.add, navigate]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pinState = params.get("pinterest");
+    if (!pinState) return;
+    if (pinState === "connected") {
+      toast(t("Аккаунт Pinterest подключён — выберите доску"));
+      setPinterestOpen(true);
+      void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
+      void qc.invalidateQueries({ queryKey: ["pinterest-boards"] });
+    } else if (pinState === "cancelled") {
+      toast(t("Подключение Pinterest отменено"));
+    } else {
+      toast(t("Не удалось подключить Pinterest"), "error");
+    }
+    params.delete("pinterest");
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+  }, [qc, t]);
+
+  const pinStatusQ = useQuery({
+    queryKey: ["pinterest-status"],
+    queryFn: () => get<PinterestStatusResponse>("/api/v1/pinterest/status"),
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    const st = pinStatusQ.data;
+    if (!st?.connected) return;
+    const nowMs = Date.now();
+    if (nowMs - lastPinterestAutoSyncMs < 10 * 60_000) return;
+    const hasStale = (st.links || []).some(
+      (lk) =>
+        lk.auto_sync &&
+        !lk.collection_archived &&
+        (!lk.last_synced_at || nowMs - Date.parse(lk.last_synced_at) > 10 * 60_000),
+    );
+    if (!hasStale) return;
+    lastPinterestAutoSyncMs = nowMs;
+    void post<{ added?: number }>("/api/v1/pinterest/sync-all", { force: false })
+      .then((res) => {
+        if (res?.added && res.added > 0) {
+          void qc.invalidateQueries({ queryKey: ["collections"] });
+          void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
+        }
+      })
+      .catch(() => {});
+  }, [pinStatusQ.data, qc]);
 
   const query = useQuery({
     queryKey: ["collections"],
@@ -131,7 +183,7 @@ export function CollectionsPage() {
             onClick={() => setPinterestOpen(true)}
             sx={{ whiteSpace: "nowrap" }}
           >
-            {isDesktop ? t("Из Pinterest") : t("Pinterest")}
+            {isDesktop ? t("Доски Pinterest") : t("Pinterest")}
           </Button>
           <Button
             variant="contained"
@@ -314,7 +366,7 @@ export function CollectionsPage() {
                         <Typography variant="caption" color="text.secondary">
                           {Number(c.items_count) > 0 ? pluralItems(Number(c.items_count)) : t("Пока пусто")}
                         </Typography>
-                        {c.pinterest_url && (
+                        {c.pinterest_link_id && (
                           <Chip
                             size="small"
                             label="Pinterest"
@@ -384,10 +436,10 @@ export function CollectionsPage() {
         </Stack>
       </ResponsiveSheet>
 
-      <PinterestImportSheet
+      <PinterestBoardsSheet
         open={pinterestOpen}
         onClose={() => setPinterestOpen(false)}
-        onImported={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+        onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
       />
     </Stack>
   );
@@ -411,8 +463,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [pinterestOpen, setPinterestOpen] = useState(false);
-  const [pinterestUrlSeed, setPinterestUrlSeed] = useState("");
-  const [pinterestAutoFetch, setPinterestAutoFetch] = useState(false);
+  const [syncingPinterest, setSyncingPinterest] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [tab, setTab] = useState<"material" | "photo" | "link" | "note">("material");
@@ -496,9 +547,6 @@ export function CollectionDetailPage({ id }: { id: string }) {
   }
 
   const visibleItems: AnyRec[] = (c.items || []).filter((it: AnyRec) => !isItemPending(`item:${it.id}`));
-  const existingPinUrls: string[] = (c.items || [])
-    .filter((it: AnyRec) => it.kind === "media" && it.url)
-    .map((it: AnyRec) => String(it.url));
 
   const moveItem = async (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
@@ -509,10 +557,23 @@ export function CollectionDetailPage({ id }: { id: string }) {
     invalidate();
   };
 
-  const openPinterest = (seedUrl = "", auto = false) => {
-    setPinterestUrlSeed(seedUrl);
-    setPinterestAutoFetch(auto);
-    setPinterestOpen(true);
+  const syncLinkedBoard = async () => {
+    if (!c.pinterest_link_id || syncingPinterest) return;
+    setSyncingPinterest(true);
+    try {
+      const res = await syncPinterestLinkLoop(String(c.pinterest_link_id));
+      invalidate();
+      await qc.invalidateQueries({ queryKey: ["pinterest-status"] });
+      toast(
+        res.added > 0
+          ? t("Загружено новых пинов: {{count}}", { count: res.added })
+          : t("Новых пинов на доске нет"),
+      );
+    } catch {
+      toast(t("Не удалось синхронизировать доску"), "error");
+    } finally {
+      setSyncingPinterest(false);
+    }
   };
 
   const archiveIdeaWithUndo = async () => {
@@ -556,16 +617,30 @@ export function CollectionDetailPage({ id }: { id: string }) {
             </ListItemIcon>
             <ListItemText>{t("Редактировать идею")}</ListItemText>
           </MenuItem>
+          {c.pinterest_link_id && (
+            <MenuItem
+              disabled={syncingPinterest}
+              onClick={() => {
+                setMenuAnchor(null);
+                void syncLinkedBoard();
+              }}
+            >
+              <ListItemIcon>
+                <SyncIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t("Синхронизировать сейчас")}</ListItemText>
+            </MenuItem>
+          )}
           <MenuItem
             onClick={() => {
               setMenuAnchor(null);
-              openPinterest(c.pinterest_url || "", Boolean(c.pinterest_url));
+              setPinterestOpen(true);
             }}
           >
             <ListItemIcon>
               <RefreshIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{c.pinterest_url ? t("Обновить из Pinterest") : t("Импорт из Pinterest")}</ListItemText>
+            <ListItemText>{t("Настройки Pinterest")}</ListItemText>
           </MenuItem>
           {c.pinterest_url && (
             <MenuItem
@@ -608,16 +683,31 @@ export function CollectionDetailPage({ id }: { id: string }) {
               {c.description}
             </Typography>
           )}
+          {c.pinterest_link_id && (
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+              {c.pinterest_last_synced_at
+                ? t("Синхронизируется с доской Pinterest, обновлено {{date}}", {
+                    date: new Date(String(c.pinterest_last_synced_at)).toLocaleString("ru-KZ", {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                  })
+                : t("Связано с доской Pinterest")}
+            </Typography>
+          )}
         </Box>
         <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
-          {c.pinterest_url && (
+          {c.pinterest_link_id && (
             <Button
               variant="outlined"
-              startIcon={<RefreshIcon />}
-              onClick={() => openPinterest(c.pinterest_url, true)}
+              disabled={syncingPinterest}
+              startIcon={<SyncIcon />}
+              onClick={() => void syncLinkedBoard()}
               sx={{ whiteSpace: "nowrap" }}
             >
-              {t("Обновить из Pinterest")}
+              {syncingPinterest ? t("Синхронизация…") : t("Синхронизировать")}
             </Button>
           )}
           <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
@@ -832,7 +922,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </ListItemIcon>
           <ListItemText>{t("Переместить ниже")}</ListItemText>
         </MenuItem>
-        {itemMenu?.kind === "media" && itemMenu.url && (
+        {itemMenu?.kind === "media" && itemMenu.url && /pinterest\./i.test(itemMenu.url) && (
           <MenuItem
             onClick={() => {
               const targetUrl = itemMenu.url;
@@ -1076,27 +1166,6 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 helperText={linkError}
                 fullWidth
               />
-              {/pinterest\.|pin\.it/i.test(linkUrl) && (
-                <Alert
-                  severity="info"
-                  action={
-                    <Button
-                      color="inherit"
-                      size="small"
-                      onClick={() => {
-                        const url = linkUrl.trim();
-                        setAddOpen(false);
-                        setLinkUrl("");
-                        openPinterest(url, true);
-                      }}
-                    >
-                      {t("Импортировать фото из Pinterest")}
-                    </Button>
-                  }
-                >
-                  {t("Обнаружена ссылка Pinterest — можно сразу загрузить изображения.")}
-                </Alert>
-              )}
               <TextField label={t("Подпись")} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} fullWidth />
               <Button
                 variant="contained"
@@ -1196,13 +1265,10 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Stack>
       </ResponsiveSheet>
 
-      <PinterestImportSheet
+      <PinterestBoardsSheet
         open={pinterestOpen}
         onClose={() => setPinterestOpen(false)}
-        collectionId={id}
-        initialUrl={pinterestUrlSeed}
-        autoFetch={pinterestAutoFetch}
-        existingPinUrls={existingPinUrls}
+        onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
       />
     </Stack>
   );

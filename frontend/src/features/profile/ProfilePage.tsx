@@ -68,6 +68,7 @@ import { queryClient } from "../../lib/query-client";
 import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
+import { PinterestIntegrationPanel } from "../collections/PinterestIntegrationPanel";
 
 const TABS = [
   ["stats", "Итоги"],
@@ -1369,6 +1370,7 @@ function HistoryTab() {
 function SettingsTab() {
   const { t } = useTranslation();
   const theme = useTheme();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
   const { setMode, seed, setSeed } = useAppTheme();
@@ -1820,6 +1822,18 @@ function SettingsTab() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardContent sx={{ p: { xs: 2, md: 3 } }}>
+          <Typography variant="h3" sx={{ mb: 2 }}>
+            {t("Интеграция с Pinterest")}
+          </Typography>
+          <PinterestIntegrationPanel
+            returnTo="/profile?tab=settings"
+            onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+          />
+        </CardContent>
+      </Card>
+
       <Accordion>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
           <Stack direction="row" spacing={1} alignItems="center">
@@ -2122,6 +2136,24 @@ export function ProfilePage() {
   useEffect(() => {
     if (search.tab) setTabIdx(validTab(search.tab));
   }, [search.tab]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pinState = params.get("pinterest");
+    if (!pinState) return;
+    if (pinState === "connected") {
+      toast(t("Аккаунт Pinterest подключён"));
+      void queryClient.invalidateQueries({ queryKey: ["pinterest-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["pinterest-boards"] });
+    } else if (pinState === "cancelled") {
+      toast(t("Подключение Pinterest отменено"));
+    } else {
+      toast(t("Не удалось подключить Pinterest"), "error");
+    }
+    params.delete("pinterest");
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+  }, [t]);
 
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),

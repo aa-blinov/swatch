@@ -1,59 +1,42 @@
-"""Безопасный разбор и импорт публичных досок, профилей и пинов Pinterest."""
+"""Официальная интеграция с Pinterest API v5 (OAuth 2.0 + синхронизация выбранных досок)."""
 from __future__ import annotations
 
-import html
+import base64
+import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.core.errors import err
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+from app.core.config import Settings
+from app.core.errors import ApiError, err
+from app.database.models import (
+    Collection,
+    CollectionItem,
+    PinterestBoardLink,
+    PinterestConnection,
+    PinterestSyncedPin,
 )
-RESERVED_USERS = {
-    "pin",
-    "search",
-    "ideas",
-    "today",
-    "business",
-    "settings",
-    "login",
-    "logout",
-    "about",
-    "categories",
-    "explore",
-    "videos",
-    "shop",
-    "_",
-}
+from app.services.inventory import aware
+from app.services.media import process_upload
+
+PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
+PINTEREST_SCOPES = "user_accounts:read,boards:read,boards:read_secret,pins:read,pins:read_secret"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_BOARD_RSS_ITEMS = 40
-MAX_BOARD_HTML_ITEMS = 30
-PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$", re.IGNORECASE)
-PIN_IT_RE = re.compile(r"^pin\.it$", re.IGNORECASE)
+USER_AGENT = "SwatchAtelier/1.0 (+https://pinterest.com)"
+
 PINIMG_HOST_RE = re.compile(r"^[a-z0-9-]+\.pinimg\.com$", re.IGNORECASE)
-PINIMG_URL_RE = re.compile(
-    r"https://i\.pinimg\.com/(?:originals|736x|564x|474x|236x)/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)",
-    re.IGNORECASE,
-)
-TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-IMG_SRC_RE = re.compile(r'<img[^>]+src="([^"]+)"', re.IGNORECASE)
+PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$", re.IGNORECASE)
+IMAGE_KEY_ORDER = ("1200x", "600x", "originals", "400x300")
 
 
-def is_allowed_pinterest_url(url: str) -> bool:
-    try:
-        parsed = urllib.parse.urlparse(url.strip())
-    except Exception:
-        return False
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    host = parsed.hostname.lower()
-    return bool(PINTEREST_HOST_RE.match(host) or PIN_IT_RE.match(host))
+def is_configured(settings: Settings) -> bool:
+    return bool(settings.pinterest_client_id and settings.pinterest_client_secret)
 
 
 def is_allowed_pinimg_url(url: str) -> bool:
@@ -66,12 +49,86 @@ def is_allowed_pinimg_url(url: str) -> bool:
     return bool(PINIMG_HOST_RE.match(parsed.hostname.lower()))
 
 
-def upgrade_pinimg_url(url: str) -> str:
-    return re.sub(r"/(?:236x|474x|564x)/", "/736x/", url, count=1)
+def is_allowed_pinterest_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    return bool(PINTEREST_HOST_RE.match(parsed.hostname.lower()))
 
 
-def _fetch_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: int = 10) -> tuple[bytes, str, str]:
-    """Загружает URL с проверкой Content-Type и лимитом размера (без произвольных редиректов)."""
+def resolve_redirect_uri(settings: Settings, request_base_url: str) -> str:
+    if settings.pinterest_redirect_uri:
+        return settings.pinterest_redirect_uri
+    base = (settings.app_base_url or request_base_url).rstrip("/")
+    return f"{base}/api/v1/pinterest/oauth/callback"
+
+
+def sanitize_return_to(raw: str | None) -> str:
+    if not raw:
+        return "/profile?tab=settings"
+    val = raw.strip()
+    if not val.startswith("/") or val.startswith("//"):
+        return "/profile?tab=settings"
+    return val[:255]
+
+
+def append_query(path: str, params: dict[str, str]) -> str:
+    parsed = urllib.parse.urlsplit(path)
+    existing = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    keys = set(params.keys())
+    merged = [(k, v) for k, v in existing if k not in keys]
+    for k, v in params.items():
+        merged.append((k, v))
+    query = urllib.parse.urlencode(merged)
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, parsed.fragment))
+
+
+def build_authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
+    qs = urllib.parse.urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": PINTEREST_SCOPES,
+        "state": state,
+    })
+    return f"{PINTEREST_AUTH_URL}?{qs}"
+
+
+def _basic_auth_header(settings: Settings) -> str:
+    raw = f"{settings.pinterest_client_id}:{settings.pinterest_client_secret}".encode()
+    return f"Basic {base64.b64encode(raw).decode('ascii')}"
+
+
+def _api_request(
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    timeout: int = 15,
+) -> tuple[int, dict[str, Any]]:
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                data = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                data = {}
+            return resp.status, data if isinstance(data, dict) else {}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"message": raw[:300]}
+        return exc.code, data if isinstance(data, dict) else {}
+
+
+def _fetch_image_bytes(url: str, *, max_bytes: int = MAX_IMAGE_BYTES, timeout: int = 10) -> tuple[bytes, str]:
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
@@ -79,21 +136,15 @@ def _fetch_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: int = 1
     opener = urllib.request.build_opener(_NoRedirect)
     current = url
     for _ in range(5):
-        if not (is_allowed_pinterest_url(current) or is_allowed_pinimg_url(current)):
-            raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
-        req = urllib.request.Request(
-            current,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept-Language": "ru,en;q=0.9",
-            },
-        )
+        if not is_allowed_pinimg_url(current):
+            raise err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400)
+        req = urllib.request.Request(current, headers={"User-Agent": USER_AGENT})
         try:
             with opener.open(req, timeout=timeout) as resp:
                 data = resp.read(max_bytes + 1)
                 if len(data) > max_bytes:
                     raise err("file_too_large", "Файл превышает допустимый размер", 400)
-                return data, resp.headers.get("Content-Type", ""), current
+                return data, resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
             if exc.code in (301, 302, 303, 307, 308):
                 loc = exc.headers.get("Location")
@@ -102,225 +153,340 @@ def _fetch_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: int = 1
                 current = urllib.parse.urljoin(current, loc)
                 continue
             raise
-    raise err("invalid_pinterest_url", "Слишком много перенаправлений", 400)
+    raise err("invalid_image_url", "Слишком много перенаправлений", 400)
 
 
-def resolve_pinterest_url(raw_url: str) -> str:
-    url = raw_url.strip()
-    if not url:
-        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-    if not re.match(r"^https?://", url, re.IGNORECASE):
-        url = "https://" + url
-    if not is_allowed_pinterest_url(url):
-        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-    parsed = urllib.parse.urlparse(url)
-    if parsed.hostname and PIN_IT_RE.match(parsed.hostname.lower()):
-        class _NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                return None
-
-        opener = urllib.request.build_opener(_NoRedirect)
-        current = url
-        for _ in range(4):
-            if not is_allowed_pinterest_url(current):
-                raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-            req = urllib.request.Request(current, headers={"User-Agent": USER_AGENT})
-            try:
-                with opener.open(req, timeout=10) as resp:
-                    return resp.geturl()
-            except urllib.error.HTTPError as exc:
-                if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
-                    current = urllib.parse.urljoin(current, exc.headers["Location"])
-                    continue
-                break
-            except Exception:
-                break
-        if not is_allowed_pinterest_url(current) or PIN_IT_RE.match((urllib.parse.urlparse(current).hostname or "").lower()):
-            raise err("pinterest_empty_or_private", "Не удалось раскрыть короткую ссылку pin.it", 422)
-        return current
-    return url
+def exchange_code_for_tokens(settings: Settings, code: str, redirect_uri: str) -> dict[str, Any]:
+    form = urllib.parse.urlencode({
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "continuous_refresh": "true",
+    }).encode("utf-8")
+    status, data = _api_request(
+        "POST",
+        f"{settings.pinterest_api_base}/oauth/token",
+        headers={
+            "Authorization": _basic_auth_header(settings),
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": USER_AGENT,
+        },
+        body=form,
+    )
+    if status < 200 or status >= 300 or not data.get("access_token"):
+        msg = data.get("message") or data.get("error_description") or "Не удалось получить токен Pinterest"
+        raise err("pinterest_oauth_failed", str(msg)[:240], 502)
+    return data
 
 
-def parse_rss_feed(xml_text: str, *, limit: int = MAX_BOARD_RSS_ITEMS) -> tuple[str, str, list[dict[str, str]]]:
-    root = ET.fromstring(xml_text)
-    channel = root.find("channel")
-    if channel is None:
-        return "", "", []
-    title = html.unescape((channel.findtext("title") or "").strip())
-    desc = html.unescape((channel.findtext("description") or "").strip())
-    seen: set[str] = set()
-    items: list[dict[str, str]] = []
-    for node in channel.findall("item"):
-        link = (node.findtext("link") or "").strip()
-        raw_title = html.unescape((node.findtext("title") or "").strip())
-        raw_desc = html.unescape(node.findtext("description") or "")
-        m = IMG_SRC_RE.search(raw_desc)
-        thumb = m.group(1).strip() if m else ""
-        if not thumb or not is_allowed_pinimg_url(thumb):
-            pm = PINIMG_URL_RE.search(raw_desc)
-            thumb = pm.group(0) if pm else ""
-        if not thumb or not is_allowed_pinimg_url(thumb):
-            continue
-        image_url = upgrade_pinimg_url(thumb)
-        dedupe_key = link or image_url
-        if dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
-        items.append({
-            "pin_url": link if is_allowed_pinterest_url(link) else "",
-            "title": raw_title[:200],
-            "image_url": image_url,
-            "thumb_url": thumb,
-        })
-        if len(items) >= limit:
-            break
-    return title, desc, items
+def refresh_access_token(settings: Settings, refresh_token: str) -> dict[str, Any]:
+    if not refresh_token:
+        raise err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401)
+    form = urllib.parse.urlencode({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+    }).encode("utf-8")
+    status, data = _api_request(
+        "POST",
+        f"{settings.pinterest_api_base}/oauth/token",
+        headers={
+            "Authorization": _basic_auth_header(settings),
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": USER_AGENT,
+        },
+        body=form,
+    )
+    if status < 200 or status >= 300 or not data.get("access_token"):
+        raise err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401)
+    return data
 
 
-def parse_board_html(html_text: str, source_url: str, *, limit: int = MAX_BOARD_HTML_ITEMS) -> tuple[str, list[dict[str, str]]]:
-    tm = TITLE_RE.search(html_text)
-    title = html.unescape(tm.group(1).strip()) if tm else ""
-    if "|" in title:
-        title = title.split("|", 1)[0].strip()
-    seen: set[str] = set()
-    items: list[dict[str, str]] = []
-    for match in PINIMG_URL_RE.findall(html_text):
-        if "/236x/" in match:
-            continue
-        upgraded = upgrade_pinimg_url(match)
-        if upgraded in seen or not is_allowed_pinimg_url(upgraded):
-            continue
-        seen.add(upgraded)
-        items.append({
-            "pin_url": source_url if is_allowed_pinterest_url(source_url) else "",
-            "title": "",
-            "image_url": upgraded,
-            "thumb_url": match,
-        })
-        if len(items) >= limit:
-            break
-    return title, items
-
-
-def preview_pinterest(raw_url: str) -> dict[str, Any]:
-    resolved = resolve_pinterest_url(raw_url)
-    parsed = urllib.parse.urlparse(resolved)
-    # Сохраняем процентную кодировку для кириллических названий досок
-    segs = [s for s in parsed.path.split("/") if s]
-    if not segs:
-        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-
-    if segs[0].lower() == "pin" and len(segs) >= 2:
-        pin_url = f"https://www.pinterest.com/pin/{segs[1]}/"
-        try:
-            body, _, _ = _fetch_bytes(pin_url)
-            html_text = body.decode("utf-8", errors="ignore")
-        except Exception:
-            raise err("pinterest_empty_or_private",
-                      "Не удалось получить пины — проверьте, что ссылка публичная и верная.", 422)
-        tm = TITLE_RE.search(html_text)
-        title = html.unescape(tm.group(1).strip()) if tm else ""
-        candidates = PINIMG_URL_RE.findall(html_text)
-        chosen = next((u for u in candidates if "/originals/" in u), None)
-        if not chosen:
-            chosen = next((u for u in candidates if "/736x/" in u), None)
-        if not chosen:
-            chosen = next((u for u in candidates if "/564x/" in u), None)
-        if not chosen and candidates:
-            chosen = upgrade_pinimg_url(candidates[0])
-        if not chosen or not is_allowed_pinimg_url(chosen):
-            raise err("pinterest_empty_or_private",
-                      "Не удалось получить пины — проверьте, что пин публичный (не секретный).", 422)
-        return {
-            "kind": "pin",
-            "source_url": pin_url,
-            "board_title": title[:160] or "Пин Pinterest",
-            "board_description": "",
-            "items": [{
-                "pin_url": pin_url,
-                "title": title[:200],
-                "image_url": chosen,
-                "thumb_url": chosen,
-            }],
-        }
-
-    user_seg = segs[0]
-    if user_seg.lower() in RESERVED_USERS:
-        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
-
-    if len(segs) >= 2 and not segs[1].lower().endswith(".rss"):
-        board_seg = segs[1]
-        source_url = f"https://www.pinterest.com/{user_seg}/{board_seg}/"
-        rss_url = f"https://www.pinterest.com/{user_seg}/{board_seg}.rss"
-        title = ""
-        desc = ""
-        items: list[dict[str, str]] = []
-        try:
-            body, _, _ = _fetch_bytes(rss_url)
-            title, desc, items = parse_rss_feed(body.decode("utf-8", errors="ignore"))
-        except Exception:
-            items = []
-        if not items:
-            try:
-                body, _, _ = _fetch_bytes(source_url)
-                title, items = parse_board_html(body.decode("utf-8", errors="ignore"), source_url)
-            except Exception:
-                items = []
-        if not items:
-            raise err(
-                "pinterest_empty_or_private",
-                "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная.",
-                422,
-            )
-        return {
-            "kind": "board",
-            "source_url": source_url,
-            "board_title": title[:160] or urllib.parse.unquote(board_seg).replace("-", " ").title(),
-            "board_description": desc[:400],
-            "items": items,
-        }
-
-    # Профиль пользователя: /{user}/feed.rss
-    source_url = f"https://www.pinterest.com/{user_seg}/"
-    rss_url = f"https://www.pinterest.com/{user_seg}/feed.rss"
+def get_valid_access_token(db: Session, conn: PinterestConnection, settings: Settings) -> str:
+    now = datetime.now(UTC)
+    if conn.access_token and aware(conn.token_expires_at) > now + timedelta(minutes=5):
+        return conn.access_token
+    if not is_configured(settings):
+        raise err("pinterest_not_configured", "Pinterest OAuth не настроен на сервере", 503)
     try:
-        body, _, _ = _fetch_bytes(rss_url)
-        title, desc, items = parse_rss_feed(body.decode("utf-8", errors="ignore"))
+        tokens = refresh_access_token(settings, conn.refresh_token or "")
     except Exception:
-        items = []
-        title = ""
-        desc = ""
-    if not items:
-        raise err(
-            "pinterest_empty_or_private",
-            "Не удалось получить пины — проверьте, что профиль публичный и ссылка верная.",
-            422,
+        conn.last_error = "Сессия Pinterest истекла — войдите заново"
+        conn.updated_at = now
+        db.commit()
+        raise err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401)
+    conn.access_token = str(tokens["access_token"])
+    if tokens.get("refresh_token"):
+        conn.refresh_token = str(tokens["refresh_token"])
+    expires_in = int(tokens.get("expires_in") or 2592000)
+    conn.token_expires_at = now + timedelta(seconds=expires_in)
+    if tokens.get("refresh_token_expires_in"):
+        conn.refresh_expires_at = now + timedelta(seconds=int(tokens["refresh_token_expires_in"]))
+    if tokens.get("scope"):
+        conn.scopes = str(tokens["scope"])[:300]
+    conn.last_error = ""
+    conn.updated_at = now
+    db.commit()
+    return conn.access_token
+
+
+def fetch_user_account(settings: Settings, access_token: str) -> dict[str, Any]:
+    status, data = _api_request(
+        "GET",
+        f"{settings.pinterest_api_base}/user_account",
+        headers={"Authorization": f"Bearer {access_token}", "User-Agent": USER_AGENT},
+    )
+    if status == 401:
+        raise err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401)
+    if status < 200 or status >= 300:
+        raise err("pinterest_api_error", "Не удалось загрузить профиль Pinterest", 502)
+    return data
+
+
+def _normalize_board_url(board: dict[str, Any]) -> str:
+    raw = str(board.get("url") or "").strip()
+    if raw:
+        if raw.startswith("/"):
+            return f"https://www.pinterest.com{raw}"
+        if is_allowed_pinterest_url(raw):
+            return raw
+    owner = board.get("owner") or {}
+    username = str(owner.get("username") or "").strip() if isinstance(owner, dict) else ""
+    if username:
+        return f"https://www.pinterest.com/{urllib.parse.quote(username)}/"
+    return ""
+
+
+def fetch_boards(settings: Settings, access_token: str) -> list[dict[str, Any]]:
+    boards: list[dict[str, Any]] = []
+    bookmark: str | None = None
+    for _ in range(5):
+        params: dict[str, str] = {"privacy": "ALL", "page_size": "100"}
+        if bookmark:
+            params["bookmark"] = bookmark
+        url = f"{settings.pinterest_api_base}/boards?{urllib.parse.urlencode(params)}"
+        status, data = _api_request(
+            "GET",
+            url,
+            headers={"Authorization": f"Bearer {access_token}", "User-Agent": USER_AGENT},
         )
-    return {
-        "kind": "profile",
-        "source_url": source_url,
-        "board_title": title[:160] or urllib.parse.unquote(user_seg),
-        "board_description": desc[:400],
-        "items": items,
-    }
+        if status == 401:
+            raise err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401)
+        if status < 200 or status >= 300:
+            msg = data.get("message") or "Не удалось получить список досок Pinterest"
+            raise err("pinterest_api_error", str(msg)[:240], 502)
+        for item in data.get("items") or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            media = item.get("media") if isinstance(item.get("media"), dict) else {}
+            cover = media.get("image_cover_url") or None
+            if not cover:
+                thumbs = media.get("pin_thumbnail_urls") or []
+                if isinstance(thumbs, list) and thumbs:
+                    cover = thumbs[0]
+            if cover and not is_allowed_pinimg_url(str(cover)):
+                cover = None
+            boards.append({
+                "id": str(item["id"]),
+                "name": str(item.get("name") or "Доска Pinterest")[:200],
+                "description": str(item.get("description") or "")[:400],
+                "privacy": str(item.get("privacy") or "PUBLIC").upper(),
+                "pin_count": int(item.get("pin_count") or 0),
+                "cover_url": str(cover) if cover else None,
+                "board_url": _normalize_board_url(item),
+            })
+        bookmark = data.get("bookmark") or None
+        if not bookmark:
+            break
+    return boards
 
 
-def download_pinimg_image(image_url: str, thumb_url: str | None = None) -> tuple[bytes, str]:
-    if not is_allowed_pinimg_url(image_url):
+def _collect_image_dict_urls(images: Any, out: list[str], seen: set[str]) -> None:
+    if not isinstance(images, dict):
+        return
+    ordered_keys = [k for k in IMAGE_KEY_ORDER if k in images]
+    ordered_keys.extend(k for k in images if k not in IMAGE_KEY_ORDER)
+    for k in ordered_keys:
+        entry = images.get(k)
+        url = str(entry.get("url") or "").strip() if isinstance(entry, dict) else ""
+        if url and url not in seen and is_allowed_pinimg_url(url):
+            seen.add(url)
+            out.append(url)
+
+
+def extract_pin_image_urls(pin: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    media = pin.get("media")
+    if isinstance(media, dict):
+        _collect_image_dict_urls(media.get("images"), out, seen)
+        cover_url = str(media.get("cover_image_url") or "").strip()
+        if cover_url and cover_url not in seen and is_allowed_pinimg_url(cover_url):
+            seen.add(cover_url)
+            out.append(cover_url)
+        items = media.get("items")
+        if isinstance(items, list) and items and isinstance(items[0], dict):
+            _collect_image_dict_urls(items[0].get("images"), out, seen)
+    return out
+
+
+def download_pinimg_image(candidates: list[str]) -> tuple[bytes, str]:
+    valid = [u for u in candidates if is_allowed_pinimg_url(u)]
+    if not valid:
         raise err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400)
-    if thumb_url and not is_allowed_pinimg_url(thumb_url):
-        raise err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400)
-    candidates = [image_url]
-    if thumb_url and thumb_url != image_url:
-        candidates.append(thumb_url)
     last_err: Exception | None = None
-    for cand in candidates:
+    for cand in valid:
         try:
-            data, ct, _ = _fetch_bytes(cand, max_bytes=MAX_IMAGE_BYTES, timeout=10)
+            data, ct = _fetch_image_bytes(cand, max_bytes=MAX_IMAGE_BYTES, timeout=10)
             if ct and not ct.lower().startswith("image/"):
                 raise err("invalid_file", "Ответ сервера не является изображением", 400)
             ext = ".png" if "png" in ct.lower() else ".webp" if "webp" in ct.lower() else ".jpg"
             return data, f"pinterest{ext}"
+        except ApiError:
+            raise
         except Exception as exc:
             last_err = exc
     raise err("pinterest_download_failed", f"Не удалось скачать изображение пина ({last_err})", 502)
+
+
+def sync_board_link(
+    db: Session,
+    user_id: Any,
+    conn: PinterestConnection,
+    link: PinterestBoardLink,
+    settings: Settings,
+    *,
+    limit: int = 20,
+) -> dict[str, Any]:
+    col = db.get(Collection, link.collection_id)
+    if not col or col.user_id != user_id:
+        raise err("not_found", "Подборка не найдена", 404)
+    access_token = get_valid_access_token(db, conn, settings)
+
+    synced_ids = set(
+        db.execute(
+            select(PinterestSyncedPin.pin_id).where(PinterestSyncedPin.link_id == link.id)
+        ).scalars().all()
+    )
+    existing_urls = set(
+        db.execute(
+            select(CollectionItem.url).where(
+                CollectionItem.collection_id == col.id,
+                CollectionItem.url != "",
+            )
+        ).scalars().all()
+    )
+    max_order = int(
+        db.execute(
+            select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
+                CollectionItem.collection_id == col.id
+            )
+        ).scalar_one()
+    )
+
+    added = 0
+    skipped = 0
+    has_more = False
+    bookmark: str | None = None
+    max_pages = 10
+
+    for page_idx in range(max_pages):
+        params: dict[str, str] = {"page_size": "50"}
+        if bookmark:
+            params["bookmark"] = bookmark
+        url = f"{settings.pinterest_api_base}/boards/{urllib.parse.quote(link.board_id)}/pins?{urllib.parse.urlencode(params)}"
+        status, data = _api_request(
+            "GET",
+            url,
+            headers={"Authorization": f"Bearer {access_token}", "User-Agent": USER_AGENT},
+        )
+        if status == 401:
+            conn.last_error = "Сессия Pinterest истекла — войдите заново"
+            link.last_error = conn.last_error
+            db.commit()
+            raise err("pinterest_reauth_required", conn.last_error, 401)
+        if status < 200 or status >= 300:
+            msg = str(data.get("message") or "Не удалось получить пины доски")[:240]
+            link.last_error = msg
+            link.updated_at = datetime.now(UTC)
+            db.commit()
+            raise err("pinterest_api_error", msg, 502)
+
+        pins = data.get("items") or []
+        next_bookmark = data.get("bookmark") or None
+        for idx, pin in enumerate(pins):
+            if not isinstance(pin, dict) or not pin.get("id"):
+                continue
+            pin_id = str(pin["id"])
+            pin_url = f"https://www.pinterest.com/pin/{pin_id}/"
+            if pin_id in synced_ids:
+                skipped += 1
+                continue
+            if pin_url in existing_urls:
+                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                synced_ids.add(pin_id)
+                skipped += 1
+                continue
+            if added >= limit:
+                has_more = True
+                break
+            candidates = extract_pin_image_urls(pin)
+            if not candidates:
+                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                synced_ids.add(pin_id)
+                skipped += 1
+                continue
+            try:
+                raw_bytes, filename = download_pinimg_image(candidates)
+            except ApiError as exc:
+                if exc.code == "invalid_image_url":
+                    db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                    synced_ids.add(pin_id)
+                skipped += 1
+                continue
+            asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
+            db.add(asset)
+            db.flush()
+            max_order += 1
+            title = str(pin.get("title") or pin.get("description") or "").strip()[:200]
+            db.add(CollectionItem(
+                user_id=user_id,
+                collection_id=col.id,
+                kind="media",
+                media_id=asset.id,
+                url=pin_url[:500],
+                title=title,
+                sort_order=max_order,
+            ))
+            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+            synced_ids.add(pin_id)
+            existing_urls.add(pin_url)
+            if not col.cover_media_id:
+                col.cover_media_id = asset.id
+            added += 1
+            if added >= limit and (idx < len(pins) - 1 or next_bookmark):
+                has_more = True
+                break
+
+        if has_more:
+            break
+        if not next_bookmark:
+            break
+        if page_idx == max_pages - 1:
+            has_more = True
+            break
+        bookmark = next_bookmark
+
+    now = datetime.now(UTC)
+    link.last_synced_at = now
+    link.last_sync_count = added
+    link.last_error = ""
+    link.updated_at = now
+    db.commit()
+    return {
+        "link_id": str(link.id),
+        "collection_id": str(link.collection_id),
+        "added": added,
+        "skipped": skipped,
+        "has_more": has_more,
+        "last_synced_at": now.isoformat(),
+    }

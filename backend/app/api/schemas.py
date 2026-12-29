@@ -236,19 +236,32 @@ class CollectionIn(BaseModel):
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     cover_media_id: str | None = None
-    pinterest_url: str | None = None
     archived: bool | None = None
 
 
-class PinterestPreviewIn(BaseModel):
-    url: str
+class PinterestOAuthStartIn(BaseModel):
+    return_to: str | None = None
 
 
-class PinterestPinImportIn(BaseModel):
-    pin_url: str = ""
-    image_url: str
-    thumb_url: str | None = None
-    title: str = ""
+class PinterestLinkCreateIn(BaseModel):
+    board_id: str
+    board_name: str
+    board_privacy: str = "PUBLIC"
+    board_url: str = ""
+    collection_name: str | None = None
+    auto_sync: bool = True
+
+
+class PinterestLinkPatchIn(BaseModel):
+    auto_sync: bool | None = None
+
+
+class PinterestSyncIn(BaseModel):
+    limit: int = 20
+
+
+class PinterestSyncAllIn(BaseModel):
+    force: bool = False
 
 
 class CollectionItemIn(BaseModel):

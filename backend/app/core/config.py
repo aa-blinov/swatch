@@ -23,6 +23,11 @@ class Settings:
         self.smtp_user: str = os.getenv("SMTP_USER", "")
         self.smtp_password: str = os.getenv("SMTP_PASSWORD", "")
         self.smtp_from: str = os.getenv("SMTP_FROM", "") or self.smtp_user
+        # Pinterest API v5 OAuth (необязательно): для подключения аккаунта и синхронизации досок
+        self.pinterest_client_id: str = os.getenv("PINTEREST_CLIENT_ID", "").strip()
+        self.pinterest_client_secret: str = os.getenv("PINTEREST_CLIENT_SECRET", "").strip()
+        self.pinterest_redirect_uri: str = os.getenv("PINTEREST_REDIRECT_URI", "").strip()
+        self.pinterest_api_base: str = os.getenv("PINTEREST_API_BASE", "https://api.pinterest.com/v5").rstrip("/")
 
 
 @lru_cache

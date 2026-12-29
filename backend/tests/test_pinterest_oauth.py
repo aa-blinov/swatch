@@ -1,0 +1,338 @@
+"""Тесты официальной интеграции Pinterest API v5 (OAuth 2.0 + синхронизация досок)."""
+from __future__ import annotations
+
+import base64
+import io
+import urllib.parse
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from PIL import Image
+from sqlalchemy import select
+
+from app.core.config import get_settings
+from app.database.models import Collection, PinterestConnection, PinterestOAuthState, User
+from app.database.session import SessionLocal
+from app.services import pinterest as pin_svc
+
+
+def _make_png_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 80), color=(92, 128, 96)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture
+def configured_pinterest(monkeypatch):
+    monkeypatch.setenv("PINTEREST_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("PINTEREST_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("PINTEREST_REDIRECT_URI", "https://swatch.example/api/v1/pinterest/oauth/callback")
+    monkeypatch.setenv("PINTEREST_API_BASE", "https://api.pinterest.com/v5")
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+def unconfigured_pinterest(monkeypatch):
+    monkeypatch.delenv("PINTEREST_CLIENT_ID", raising=False)
+    monkeypatch.delenv("PINTEREST_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("PINTEREST_REDIRECT_URI", raising=False)
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
+
+
+def test_pinterest_status_unconfigured_and_configured(auth_client, unconfigured_pinterest, monkeypatch):
+    auth_client.post("/api/v1/pinterest/disconnect", json={})
+    r = auth_client.get("/api/v1/pinterest/status")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["configured"] is False
+    assert data["connected"] is False
+    assert data["redirect_uri"].endswith("/api/v1/pinterest/oauth/callback")
+
+    monkeypatch.setenv("PINTEREST_CLIENT_ID", "cid-123")
+    monkeypatch.setenv("PINTEREST_CLIENT_SECRET", "sec-456")
+    monkeypatch.setenv("PINTEREST_REDIRECT_URI", "https://atelier.test/api/v1/pinterest/oauth/callback")
+    get_settings.cache_clear()
+    try:
+        r2 = auth_client.get("/api/v1/pinterest/status")
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["configured"] is True
+        assert d2["redirect_uri"] == "https://atelier.test/api/v1/pinterest/oauth/callback"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_pinterest_oauth_flow_replay_cancel_and_session_guard(auth_client, configured_pinterest, monkeypatch):
+    captured_token_calls = []
+
+    def fake_api_request(method, url, *, headers, body=None, timeout=15):
+        if method == "POST" and url.endswith("/oauth/token"):
+            captured_token_calls.append((headers, body.decode("utf-8") if body else ""))
+            return 200, {
+                "access_token": "at_initial_123",
+                "refresh_token": "rt_initial_456",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 5184000,
+                "scope": "user_accounts:read,boards:read,boards:read_secret,pins:read,pins:read_secret",
+            }
+        if method == "GET" and url.endswith("/user_account"):
+            assert headers["Authorization"] == "Bearer at_initial_123"
+            return 200, {"username": "anastasia_atelier", "account_type": "BUSINESS"}
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    monkeypatch.setattr(pin_svc, "_api_request", fake_api_request)
+
+    start = auth_client.post("/api/v1/pinterest/oauth/start", json={"return_to": "/collections"})
+    assert start.status_code == 200, start.text
+    auth_url = start.json()["authorize_url"]
+    parsed = urllib.parse.urlparse(auth_url)
+    qs = urllib.parse.parse_qs(parsed.query)
+    assert parsed.netloc == "www.pinterest.com"
+    assert qs["client_id"] == ["test-client-id"]
+    assert "boards:read_secret" in qs["scope"][0]
+    assert "pins:read_secret" in qs["scope"][0]
+    assert "user_accounts:read" in qs["scope"][0]
+    state = qs["state"][0]
+
+    # Успешный callback с Basic Auth и continuous_refresh=true
+    cb = auth_client.get(
+        f"/api/v1/pinterest/oauth/callback?code=authcode99&state={state}",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "/collections?pinterest=connected"
+    assert len(captured_token_calls) == 1
+    expected_basic = "Basic " + base64.b64encode(b"test-client-id:test-client-secret").decode("ascii")
+    assert captured_token_calls[0][0]["Authorization"] == expected_basic
+    assert "continuous_refresh=true" in captured_token_calls[0][1]
+    assert "grant_type=authorization_code" in captured_token_calls[0][1]
+
+    # Повторное использование state отклоняется
+    replay = auth_client.get(
+        f"/api/v1/pinterest/oauth/callback?code=authcode99&state={state}",
+        follow_redirects=False,
+    )
+    assert replay.status_code == 302
+    assert "pinterest=error" in replay.headers["location"]
+
+    # Отмена пользователем
+    start_cancel = auth_client.post("/api/v1/pinterest/oauth/start", json={"return_to": "/profile?tab=settings"})
+    state_cancel = urllib.parse.parse_qs(urllib.parse.urlparse(start_cancel.json()["authorize_url"]).query)["state"][0]
+    cancelled = auth_client.get(
+        f"/api/v1/pinterest/oauth/callback?error=access_denied&state={state_cancel}",
+        follow_redirects=False,
+    )
+    assert cancelled.status_code == 302
+    assert cancelled.headers["location"] == "/profile?tab=settings&pinterest=cancelled"
+
+    # Защита от чужой cookie-сессии при callback
+    with SessionLocal() as db:
+        other = User(username="other_pin_user", password_hash="x", display_name="Other")
+        db.add(other)
+        db.flush()
+        db.add(PinterestOAuthState(
+            state="foreign-state-token",
+            user_id=other.id,
+            return_to="/profile?tab=settings",
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        ))
+        db.commit()
+    mismatch = auth_client.get(
+        "/api/v1/pinterest/oauth/callback?code=abc&state=foreign-state-token",
+        follow_redirects=False,
+    )
+    assert mismatch.status_code == 302
+    assert "pinterest=error" in mismatch.headers["location"]
+
+    st = auth_client.get("/api/v1/pinterest/status").json()
+    assert st["connected"] is True
+    assert st["username"] == "anastasia_atelier"
+
+
+def test_pinterest_boards_refresh_and_secret_boards(auth_client, configured_pinterest, monkeypatch):
+    # Имитируем просроченный access_token и проверяем ротацию refresh_token
+    with SessionLocal() as db:
+        user = db.execute(select(User)).scalars().first()
+        conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+        if not conn:
+            conn = PinterestConnection(
+                user_id=user.id,
+                pinterest_username="anastasia_atelier",
+                access_token="expired_token",
+                refresh_token="old_refresh_token",
+                token_expires_at=datetime.now(UTC) - timedelta(minutes=10),
+            )
+            db.add(conn)
+        else:
+            conn.access_token = "expired_token"
+            conn.refresh_token = "old_refresh_token"
+            conn.token_expires_at = datetime.now(UTC) - timedelta(minutes=10)
+        db.commit()
+
+    def fake_api_request(method, url, *, headers, body=None, timeout=15):
+        if method == "POST" and url.endswith("/oauth/token"):
+            assert "grant_type=refresh_token" in body.decode("utf-8")
+            assert "refresh_token=old_refresh_token" in body.decode("utf-8")
+            return 200, {
+                "access_token": "at_refreshed_999",
+                "refresh_token": "rt_rotated_888",
+                "expires_in": 2592000,
+                "refresh_token_expires_in": 5184000,
+            }
+        if method == "GET" and "/boards?" in url:
+            assert "privacy=ALL" in url
+            assert headers["Authorization"] == "Bearer at_refreshed_999"
+            return 200, {
+                "items": [
+                    {
+                        "id": "board-pub-1",
+                        "name": "Летние платья",
+                        "description": "Публичная",
+                        "privacy": "PUBLIC",
+                        "pin_count": 3,
+                        "url": "/anastasia/letnie-platya/",
+                        "media": {"image_cover_url": "https://i.pinimg.com/400x300/aa/bb/cc.jpg"},
+                    },
+                    {
+                        "id": "board-sec-2",
+                        "name": "Секретные эскизы",
+                        "description": "Закрытая",
+                        "privacy": "SECRET",
+                        "pin_count": 5,
+                        "media": {"pin_thumbnail_urls": ["https://i.pinimg.com/150x150/dd/ee/ff.jpg"]},
+                        "owner": {"username": "anastasia_atelier"},
+                    },
+                ],
+                "bookmark": None,
+            }
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    monkeypatch.setattr(pin_svc, "_api_request", fake_api_request)
+
+    r = auth_client.get("/api/v1/pinterest/boards")
+    assert r.status_code == 200, r.text
+    boards = r.json()
+    assert len(boards) == 2
+    assert {b["privacy"] for b in boards} == {"PUBLIC", "SECRET"}
+    assert boards[0]["board_url"] == "https://www.pinterest.com/anastasia/letnie-platya/"
+    assert boards[1]["cover_url"] == "https://i.pinimg.com/150x150/dd/ee/ff.jpg"
+
+    with SessionLocal() as db:
+        conn = db.execute(select(PinterestConnection)).scalar_one()
+        assert conn.access_token == "at_refreshed_999"
+        assert conn.refresh_token == "rt_rotated_888"
+
+
+def test_pinterest_sync_batches_ssrf_tombstone_unlink_and_unarchive(auth_client, configured_pinterest, monkeypatch):
+    png = _make_png_bytes()
+    dl_calls = []
+
+    def fake_fetch_image(url, *, max_bytes=10 * 1024 * 1024, timeout=10):
+        dl_calls.append(url)
+        return png, "image/png"
+
+    def fake_api_request(method, url, *, headers, body=None, timeout=15):
+        if method == "GET" and "/boards/board-sec-2/pins?" in url:
+            return 200, {
+                "items": [
+                    {
+                        "id": "pin-1",
+                        "title": "Платье из льна",
+                        "media": {"images": {"1200x": {"url": "https://i.pinimg.com/1200x/11/22/33.jpg"}}},
+                    },
+                    {
+                        "id": "pin-2-video",
+                        "title": "Видео рукава",
+                        "media": {"cover_image_url": "https://i.pinimg.com/736x/44/55/66.jpg"},
+                    },
+                    {
+                        "id": "pin-3-ssrf",
+                        "title": "Плохой URL",
+                        "media": {"images": {"1200x": {"url": "https://127.0.0.1/internal.png"}}},
+                    },
+                ],
+                "bookmark": None,
+            }
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    monkeypatch.setattr(pin_svc, "_api_request", fake_api_request)
+    monkeypatch.setattr(pin_svc, "_fetch_image_bytes", fake_fetch_image)
+
+    lk = auth_client.post("/api/v1/pinterest/links", json={
+        "board_id": "board-sec-2",
+        "board_name": "Секретные эскизы",
+        "board_privacy": "SECRET",
+        "board_url": "https://www.pinterest.com/anastasia_atelier/secret/",
+        "auto_sync": True,
+    })
+    assert lk.status_code == 200, lk.text
+    link_data = lk.json()
+    link_id = link_data["id"]
+    col_id = link_data["collection_id"]
+
+    # Первая пачка (limit=1) должна вернуть has_more=True
+    b1 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 1})
+    assert b1.status_code == 200, b1.text
+    assert b1.json()["added"] == 1
+    assert b1.json()["has_more"] is True
+
+    # Вторая пачка добирает видео-обложку и пропускает SSRF-URL
+    b2 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert b2.status_code == 200, b2.text
+    assert b2.json()["added"] == 1
+    assert b2.json()["has_more"] is False
+    assert all("pinimg.com" in u for u in dl_calls)
+
+    # Повторный синк ничего не дублирует
+    b3 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert b3.status_code == 200
+    assert b3.json()["added"] == 0
+
+    col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert col["pinterest_link_id"] == link_id
+    assert len(col["items"]) == 2
+    assert col["cover_url"] is not None
+
+    # Удаляем один элемент в Swatch — повторный синк НЕ должен вернуть его (tombstone)
+    first_item_id = col["items"][0]["id"]
+    del_it = auth_client.delete(f"/api/v1/collections/{col_id}/items/{first_item_id}")
+    assert del_it.status_code == 200
+    b4 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert b4.status_code == 200
+    assert b4.json()["added"] == 0
+    assert len(auth_client.get(f"/api/v1/collections/{col_id}").json()["items"]) == 1
+
+    # sync-all с force=True не дублирует
+    sa = auth_client.post("/api/v1/pinterest/sync-all", json={"force": True})
+    assert sa.status_code == 200
+    assert sa.json()["added"] == 0
+
+    # Переключение auto_sync
+    patched_link = auth_client.patch(f"/api/v1/pinterest/links/{link_id}", json={"auto_sync": False})
+    assert patched_link.status_code == 200
+    assert patched_link.json()["auto_sync"] is False
+
+    # Архивация и восстановление идеи сохраняют привязку к доске
+    assert auth_client.delete(f"/api/v1/collections/{col_id}").status_code == 200
+    restored = auth_client.patch(f"/api/v1/collections/{col_id}", json={"archived": False})
+    assert restored.status_code == 200
+    assert restored.json()["archived"] is False
+    assert restored.json()["pinterest_link_id"] == link_id
+
+    # Отвязка и отключение сохраняют Идею и её фото
+    assert auth_client.delete(f"/api/v1/pinterest/links/{link_id}").status_code == 200
+    assert auth_client.post("/api/v1/pinterest/disconnect", json={}).status_code == 200
+    final_col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert final_col["pinterest_link_id"] is None
+    assert len(final_col["items"]) == 1
+    with SessionLocal() as db:
+        assert db.get(Collection, uuid.UUID(col_id)) is not None

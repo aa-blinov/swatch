@@ -7,6 +7,10 @@ type Bindings = {
   IMAGES: ImagesBinding;
   ASSETS: Fetcher;
   ALLOW_REGISTRATION?: string;
+  PINTEREST_CLIENT_ID?: string;
+  PINTEREST_CLIENT_SECRET?: string;
+  PINTEREST_REDIRECT_URI?: string;
+  PINTEREST_API_BASE?: string;
 };
 type Ctx = { Bindings: Bindings; Variables: { userId: string; user: any } };
 
@@ -23,7 +27,7 @@ const MONEY_COLS = new Set([
   "purchase_cost", "cost_share", "estimated_cost", "total_cost", "total_price", "prepayment",
 ]);
 const JSON_COLS = new Set(["tags", "colors", "project_types", "media_ids", "breakdown"]);
-const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs", "is_current"]);
+const BOOL_COLS = new Set(["archived", "decatized", "is_irregular", "has_unknown_costs", "is_current", "auto_sync"]);
 
 function mapRow(row: any): any {
   if (!row) return row;
@@ -152,6 +156,7 @@ app.use("/api/*", async (c, next) => {
     "/api/v1/auth/register",
     "/api/v1/auth/password-reset/request",
     "/api/v1/auth/password-reset/confirm",
+    "/api/v1/pinterest/oauth/callback",
   ];
   if (pub.includes(path)) return next();
   const token = getCookie(c, "swatch_session");
@@ -687,9 +692,18 @@ async function collectionExtra(db: D1Database, col: any) {
     }
     if (mid) thumbs.push(mediaUrl(mid)!);
   }
-  const pinterestTag = Array.isArray(col.tags) ? col.tags.find((t: any) => typeof t === "string" && t.startsWith("pinterest:")) : null;
-  const pinterestUrl = pinterestTag ? String(pinterestTag).slice("pinterest:".length) : null;
-  return { items_count: items.length, thumb_urls: thumbs, pinterest_url: pinterestUrl, cover_url: mediaUrl(col.cover_media_id) || thumbs[0] || null };
+  const link = await one(db, "SELECT * FROM pinterest_board_links WHERE user_id=? AND collection_id=? LIMIT 1", col.user_id, col.id);
+  return {
+    items_count: items.length,
+    thumb_urls: thumbs,
+    pinterest_link_id: link ? link.id : null,
+    pinterest_board_id: link ? link.board_id : null,
+    pinterest_board_name: link ? link.board_name : null,
+    pinterest_url: link && link.board_url ? String(link.board_url) : null,
+    pinterest_auto_sync: link ? Boolean(link.auto_sync) : null,
+    pinterest_last_synced_at: link ? (link.last_synced_at || null) : null,
+    cover_url: mediaUrl(col.cover_media_id) || thumbs[0] || null,
+  };
 }
 function descendantIds(cats: any[], root: string): Set<string> {
   const ids = new Set([root]);
@@ -1880,12 +1894,7 @@ app.get("/api/v1/collections", async (c) => {
 app.post("/api/v1/collections", async (c) => {
   const db = c.env.DB as D1Database;
   const b = await c.req.json();
-  const baseTags: string[] = Array.isArray(b.tags) ? b.tags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:"))) : [];
-  if (b.pinterest_url && String(b.pinterest_url).trim()) {
-    const pu = String(b.pinterest_url).trim();
-    if (!isAllowedPinterestUrl(pu)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-    baseTags.push(`pinterest:${pu}`);
-  }
+  const baseTags: string[] = Array.isArray(b.tags) ? b.tags : [];
   const row = await insert(db, "collections", {
     id: uuid(), user_id: uid(c), name: String(b.name || "").trim() || "Идея", description: b.description || "",
     tags: baseTags, cover_media_id: b.cover_media_id || null, created_at: nowISO(), updated_at: nowISO(),
@@ -1916,22 +1925,7 @@ app.patch("/api/v1/collections/:id", async (c) => {
   const db = c.env.DB as D1Database;
   const col = await own(db, "collections", uid(c), c.req.param("id"), "Подборка");
   const b = await c.req.json();
-  const existingTags: string[] = Array.isArray(col.tags) ? col.tags : [];
-  const prevPinTag = existingTags.find((t: any) => typeof t === "string" && t.startsWith("pinterest:"));
-  let nextTags = b.tags !== undefined
-    ? (Array.isArray(b.tags) ? b.tags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:"))) : [])
-    : existingTags.slice();
-  if (b.tags !== undefined && b.pinterest_url === undefined && prevPinTag) {
-    nextTags.push(prevPinTag);
-  }
-  if (b.pinterest_url !== undefined) {
-    nextTags = nextTags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:")));
-    const pu = String(b.pinterest_url || "").trim();
-    if (pu) {
-      if (!isAllowedPinterestUrl(pu)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-      nextTags.push(`pinterest:${pu}`);
-    }
-  }
+  const nextTags = b.tags !== undefined ? (Array.isArray(b.tags) ? b.tags : []) : (Array.isArray(col.tags) ? col.tags : []);
   const patchData: any = {
     name: b.name !== undefined && String(b.name).trim() ? String(b.name).trim() : col.name,
     description: b.description !== undefined ? b.description : col.description,
@@ -1991,15 +1985,39 @@ app.delete("/api/v1/collections/:id/items/:itemId", async (c) => {
   await run(db, "DELETE FROM collection_items WHERE id=?", it.id);
   return c.json({ ok: true });
 });
-/* ---------------- Pinterest import helpers ---------------- */
-const PIN_RESERVED_USERS = new Set(["pin", "search", "ideas", "today", "business", "settings", "login", "logout", "about", "categories", "explore", "videos", "shop", "_"]);
-const PIN_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/* ---------------- Official Pinterest API v5 OAuth helpers ---------------- */
+const PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/";
+const PINTEREST_SCOPES = "user_accounts:read,boards:read,boards:read_secret,pins:read,pins:read_secret";
+const PIN_UA = "SwatchAtelier/1.0 (+https://pinterest.com)";
+const PIN_IMAGE_KEY_ORDER = ["1200x", "600x", "originals", "400x300"];
+
+function pinConfig(env: Bindings) {
+  const clientId = String(env.PINTEREST_CLIENT_ID || "").trim();
+  const clientSecret = String(env.PINTEREST_CLIENT_SECRET || "").trim();
+  const redirectUri = String(env.PINTEREST_REDIRECT_URI || "").trim();
+  const apiBase = String(env.PINTEREST_API_BASE || "https://api.pinterest.com/v5").trim().replace(/\/+$/, "");
+  return { clientId, clientSecret, redirectUri, apiBase, configured: Boolean(clientId && clientSecret) };
+}
+function pinRedirectUri(env: Bindings, reqUrl: string): string {
+  const cfg = pinConfig(env);
+  if (cfg.redirectUri) return cfg.redirectUri;
+  return `${new URL(reqUrl).origin}/api/v1/pinterest/oauth/callback`;
+}
+function sanitizeReturnTo(raw: string | null | undefined): string {
+  const val = String(raw || "").trim();
+  if (!val.startsWith("/") || val.startsWith("//")) return "/profile?tab=settings";
+  return val.slice(0, 255);
+}
+function appendQuery(path: string, params: Record<string, string>): string {
+  const u = new URL(path, "https://swatch.local");
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return `${u.pathname}${u.search}${u.hash}`;
+}
 function isAllowedPinterestUrl(raw: string): boolean {
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
-    return /^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$/i.test(h) || /^pin\.it$/i.test(h);
+    return /^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$/i.test(u.hostname.toLowerCase());
   } catch { return false; }
 }
 function isAllowedPinimgUrl(raw: string): boolean {
@@ -2008,32 +2026,33 @@ function isAllowedPinimgUrl(raw: string): boolean {
     return u.protocol === "https:" && /^[a-z0-9-]+\.pinimg\.com$/i.test(u.hostname.toLowerCase());
   } catch { return false; }
 }
-function upgradePinimg(url: string): string {
-  return url.replace(/\/(?:236x|474x|564x)\//, "/736x/");
+function pinBasicAuth(cfg: ReturnType<typeof pinConfig>): string {
+  return `Basic ${btoa(`${cfg.clientId}:${cfg.clientSecret}`)}`;
 }
-function decodeEntities(s: string): string {
-  return s
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
+function buildPinAuthUrl(clientId: string, redirectUri: string, state: string): string {
+  const qs = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: PINTEREST_SCOPES,
+    state,
+  });
+  return `${PINTEREST_AUTH_URL}?${qs.toString()}`;
 }
-function extractXmlTag(block: string, tag: string): string {
-  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
-  return m ? decodeEntities(m[1].trim()) : "";
+async function pinApiJson(method: string, url: string, headers: Record<string, string>, body?: string) {
+  const resp = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(15_000) });
+  const text = await resp.text();
+  let data: any = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text.slice(0, 300) }; }
+  return { status: resp.status, data };
 }
-async function fetchSafe(url: string, maxBytes = 4 * 1024 * 1024): Promise<{ buf: Uint8Array; ct: string; finalUrl: string }> {
+async function fetchPinimgSafe(url: string, maxBytes = 10 * 1024 * 1024): Promise<{ buf: Uint8Array; ct: string }> {
   let current = url;
   for (let hop = 0; hop < 5; hop++) {
-    if (!isAllowedPinterestUrl(current) && !isAllowedPinimgUrl(current)) {
-      throw err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400);
-    }
+    if (!isAllowedPinimgUrl(current)) throw err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400);
     const resp = await fetch(current, {
       redirect: "manual",
-      headers: { "User-Agent": PIN_UA, "Accept-Language": "ru,en;q=0.9" },
+      headers: { "User-Agent": PIN_UA },
       signal: AbortSignal.timeout(10_000),
     });
     if (resp.status >= 300 && resp.status < 400) {
@@ -2043,55 +2062,239 @@ async function fetchSafe(url: string, maxBytes = 4 * 1024 * 1024): Promise<{ buf
       continue;
     }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const ct = resp.headers.get("content-type") || "";
+    if (ct && !ct.toLowerCase().startsWith("image/")) throw err("invalid_file", "Ответ сервера не является изображением", 400);
     const arr = new Uint8Array(await resp.arrayBuffer());
     if (arr.length > maxBytes) throw err("file_too_large", "Файл превышает допустимый размер", 400);
-    return { buf: arr, ct: resp.headers.get("content-type") || "", finalUrl: current };
+    return { buf: arr, ct };
   }
-  throw err("invalid_pinterest_url", "Слишком много перенаправлений", 400);
+  throw err("invalid_image_url", "Слишком много перенаправлений", 400);
 }
-function parsePinterestRss(xml: string, limit = 40) {
-  const chMatch = xml.match(/<channel[^>]*>([\s\S]*?)<\/channel>/i);
-  const channel = chMatch ? chMatch[1] : xml;
-  const firstItemIdx = channel.search(/<item[\s>]/i);
-  const header = firstItemIdx >= 0 ? channel.slice(0, firstItemIdx) : channel;
-  const boardTitle = extractXmlTag(header, "title");
-  const boardDescription = extractXmlTag(header, "description");
-  const seen = new Set<string>();
-  const items: any[] = [];
-  const itemMatches = channel.matchAll(/<item[^>]*>([\s\S]*?)<\/item>/gi);
-  for (const m of itemMatches) {
-    const block = m[1];
-    const link = extractXmlTag(block, "link");
-    const title = extractXmlTag(block, "title");
-    const desc = extractXmlTag(block, "description");
-    const imgMatch = desc.match(/<img[^>]+src="([^"]+)"/i) || desc.match(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x|236x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/i);
-    const thumb = imgMatch ? (imgMatch[1] || imgMatch[0]) : "";
-    if (!thumb || !isAllowedPinimgUrl(thumb)) continue;
-    const image_url = upgradePinimg(thumb);
-    const key = link || image_url;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    items.push({ pin_url: isAllowedPinterestUrl(link) ? link : "", title: title.slice(0, 200), image_url, thumb_url: thumb });
-    if (items.length >= limit) break;
+async function exchangePinCode(env: Bindings, code: string, redirectUri: string) {
+  const cfg = pinConfig(env);
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    continuous_refresh: "true",
+  }).toString();
+  const { status, data } = await pinApiJson("POST", `${cfg.apiBase}/oauth/token`, {
+    Authorization: pinBasicAuth(cfg),
+    "Content-Type": "application/x-www-form-urlencoded",
+    "User-Agent": PIN_UA,
+  }, body);
+  if (status < 200 || status >= 300 || !data?.access_token) {
+    throw err("pinterest_oauth_failed", String(data?.message || data?.error_description || "Не удалось получить токен Pinterest").slice(0, 240), 502);
   }
-  return { boardTitle, boardDescription, items };
+  return data;
 }
-function parsePinterestBoardHtml(htmlText: string, sourceUrl: string, limit = 30) {
-  const tm = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  let boardTitle = tm ? decodeEntities(tm[1].trim()) : "";
-  if (boardTitle.includes("|")) boardTitle = boardTitle.split("|")[0].trim();
-  const seen = new Set<string>();
-  const items: any[] = [];
-  const matches = htmlText.matchAll(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/gi);
-  for (const m of matches) {
-    const raw = m[0];
-    const upgraded = upgradePinimg(raw);
-    if (seen.has(upgraded) || !isAllowedPinimgUrl(upgraded)) continue;
-    seen.add(upgraded);
-    items.push({ pin_url: isAllowedPinterestUrl(sourceUrl) ? sourceUrl : "", title: "", image_url: upgraded, thumb_url: raw });
-    if (items.length >= limit) break;
+async function getValidPinAccessToken(env: Bindings, conn: any): Promise<string> {
+  const db = env.DB as D1Database;
+  const now = Date.now();
+  const expMs = conn.token_expires_at ? Date.parse(String(conn.token_expires_at)) : 0;
+  if (conn.access_token && expMs > now + 5 * 60_000) return String(conn.access_token);
+  const cfg = pinConfig(env);
+  if (!cfg.configured) throw err("pinterest_not_configured", "Pinterest OAuth не настроен на сервере", 503);
+  if (!conn.refresh_token) {
+    await updateById(db, "pinterest_connections", conn.id, { last_error: "Сессия Pinterest истекла — войдите заново", updated_at: nowISO() });
+    throw err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401);
   }
-  return { boardTitle, items };
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: String(conn.refresh_token),
+  }).toString();
+  const { status, data } = await pinApiJson("POST", `${cfg.apiBase}/oauth/token`, {
+    Authorization: pinBasicAuth(cfg),
+    "Content-Type": "application/x-www-form-urlencoded",
+    "User-Agent": PIN_UA,
+  }, body);
+  if (status < 200 || status >= 300 || !data?.access_token) {
+    await updateById(db, "pinterest_connections", conn.id, { last_error: "Сессия Pinterest истекла — войдите заново", updated_at: nowISO() });
+    throw err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401);
+  }
+  const expiresIn = Number(data.expires_in || 2592000);
+  const patchConn: Record<string, any> = {
+    access_token: String(data.access_token),
+    token_expires_at: new Date(now + expiresIn * 1000).toISOString(),
+    last_error: "",
+    updated_at: nowISO(),
+  };
+  if (data.refresh_token) patchConn.refresh_token = String(data.refresh_token);
+  if (data.refresh_token_expires_in) patchConn.refresh_expires_at = new Date(now + Number(data.refresh_token_expires_in) * 1000).toISOString();
+  if (data.scope) patchConn.scopes = String(data.scope).slice(0, 300);
+  await updateById(db, "pinterest_connections", conn.id, patchConn);
+  return String(data.access_token);
+}
+function collectPinImageDict(images: any, out: string[], seen: Set<string>) {
+  if (!images || typeof images !== "object") return;
+  const keys = [...PIN_IMAGE_KEY_ORDER.filter((k) => k in images), ...Object.keys(images).filter((k) => !PIN_IMAGE_KEY_ORDER.includes(k))];
+  for (const k of keys) {
+    const url = String(images[k]?.url || "").trim();
+    if (url && !seen.has(url) && isAllowedPinimgUrl(url)) {
+      seen.add(url);
+      out.push(url);
+    }
+  }
+}
+function extractPinImageUrls(pin: any): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const media = pin?.media;
+  if (media && typeof media === "object") {
+    collectPinImageDict(media.images, out, seen);
+    const cover = String(media.cover_image_url || "").trim();
+    if (cover && !seen.has(cover) && isAllowedPinimgUrl(cover)) {
+      seen.add(cover);
+      out.push(cover);
+    }
+    if (Array.isArray(media.items) && media.items[0]?.images) {
+      collectPinImageDict(media.items[0].images, out, seen);
+    }
+  }
+  return out;
+}
+function normalizePinBoardUrl(b: any): string {
+  const raw = String(b?.url || "").trim();
+  if (raw) {
+    if (raw.startsWith("/")) return `https://www.pinterest.com${raw}`;
+    if (isAllowedPinterestUrl(raw)) return raw;
+  }
+  const username = String(b?.owner?.username || "").trim();
+  return username ? `https://www.pinterest.com/${encodeURIComponent(username)}/` : "";
+}
+async function serializePinLink(db: D1Database, link: any) {
+  const col = await one(db, "SELECT name, archived FROM collections WHERE id=?", link.collection_id);
+  return {
+    id: link.id,
+    board_id: link.board_id,
+    board_name: link.board_name,
+    board_privacy: link.board_privacy || "PUBLIC",
+    board_url: link.board_url || "",
+    collection_id: link.collection_id,
+    collection_name: col?.name || link.board_name,
+    collection_archived: Boolean(col?.archived),
+    auto_sync: Boolean(link.auto_sync),
+    last_synced_at: link.last_synced_at || null,
+    last_sync_count: Number(link.last_sync_count || 0),
+    last_error: link.last_error || "",
+  };
+}
+async function syncPinterestBoardLink(env: Bindings, userId: string, conn: any, link: any, limit = 12) {
+  const db = env.DB as D1Database;
+  const col = await one(db, "SELECT * FROM collections WHERE id=? AND user_id=?", link.collection_id, userId);
+  if (!col) throw err("not_found", "Подборка не найдена", 404);
+  const cfg = pinConfig(env);
+  const accessToken = await getValidPinAccessToken(env, conn);
+  const syncedRows = await all(db, "SELECT pin_id FROM pinterest_synced_pins WHERE link_id=?", link.id);
+  const syncedIds = new Set<string>(syncedRows.map((r: any) => String(r.pin_id)));
+  const existingRows = await all(db, "SELECT url FROM collection_items WHERE collection_id=? AND url<>''", col.id);
+  const existingUrls = new Set<string>(existingRows.map((r: any) => String(r.url)));
+  const maxRow = await one(db, "SELECT COALESCE(MAX(sort_order),-1) AS m FROM collection_items WHERE collection_id=?", col.id);
+  let maxOrder = Number(maxRow?.m ?? -1);
+
+  let added = 0;
+  let skipped = 0;
+  let hasMore = false;
+  let bookmark: string | null = null;
+  const maxPages = 6;
+  const safeLimit = Math.max(1, Math.min(15, limit));
+
+  for (let p = 0; p < maxPages; p++) {
+    const qs = new URLSearchParams({ page_size: "50" });
+    if (bookmark) qs.set("bookmark", bookmark);
+    const { status, data } = await pinApiJson(
+      "GET",
+      `${cfg.apiBase}/boards/${encodeURIComponent(String(link.board_id))}/pins?${qs.toString()}`,
+      { Authorization: `Bearer ${accessToken}`, "User-Agent": PIN_UA },
+    );
+    if (status === 401) {
+      await updateById(db, "pinterest_connections", conn.id, { last_error: "Сессия Pinterest истекла — войдите заново", updated_at: nowISO() });
+      await updateById(db, "pinterest_board_links", link.id, { last_error: "Сессия Pinterest истекла — войдите заново", updated_at: nowISO() });
+      throw err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401);
+    }
+    if (status < 200 || status >= 300) {
+      const msg = String(data?.message || "Не удалось получить пины доски").slice(0, 240);
+      await updateById(db, "pinterest_board_links", link.id, { last_error: msg, updated_at: nowISO() });
+      throw err("pinterest_api_error", msg, 502);
+    }
+    const pins: any[] = Array.isArray(data?.items) ? data.items : [];
+    const nextBookmark: string | null = data?.bookmark || null;
+    for (let i = 0; i < pins.length; i++) {
+      const pin = pins[i];
+      if (!pin?.id) continue;
+      const pinId = String(pin.id);
+      const pinUrl = `https://www.pinterest.com/pin/${pinId}/`;
+      if (syncedIds.has(pinId)) { skipped++; continue; }
+      if (existingUrls.has(pinUrl)) {
+        await insert(db, "pinterest_synced_pins", { id: uuid(), user_id: userId, link_id: link.id, pin_id: pinId, created_at: nowISO() });
+        syncedIds.add(pinId);
+        skipped++;
+        continue;
+      }
+      if (added >= safeLimit) { hasMore = true; break; }
+      const candidates = extractPinImageUrls(pin);
+      if (!candidates.length) {
+        await insert(db, "pinterest_synced_pins", { id: uuid(), user_id: userId, link_id: link.id, pin_id: pinId, created_at: nowISO() });
+        syncedIds.add(pinId);
+        skipped++;
+        continue;
+      }
+      let dl: { buf: Uint8Array; ct: string } | null = null;
+      for (const cand of candidates) {
+        try { dl = await fetchPinimgSafe(cand); break; } catch {}
+      }
+      if (!dl) { skipped++; continue; }
+      const ext = dl.ct.toLowerCase().includes("png") ? ".png" : dl.ct.toLowerCase().includes("webp") ? ".webp" : ".jpg";
+      const asset = await saveImageBuffer(env, userId, dl.buf, `pinterest${ext}`, dl.ct, "collection", col.id);
+      maxOrder += 1;
+      const title = String(pin.title || pin.description || "").trim().slice(0, 200);
+      await insert(db, "collection_items", {
+        id: uuid(), user_id: userId, collection_id: col.id, kind: "media",
+        ref_id: null, media_id: asset.id, url: pinUrl.slice(0, 500),
+        title, text: "", sort_order: maxOrder,
+      });
+      await insert(db, "pinterest_synced_pins", { id: uuid(), user_id: userId, link_id: link.id, pin_id: pinId, created_at: nowISO() });
+      syncedIds.add(pinId);
+      existingUrls.add(pinUrl);
+      if (!col.cover_media_id) {
+        await updateById(db, "collections", col.id, { cover_media_id: asset.id });
+        col.cover_media_id = asset.id;
+      }
+      added++;
+      if (added >= safeLimit && (i < pins.length - 1 || nextBookmark)) { hasMore = true; break; }
+    }
+    if (hasMore || !nextBookmark) break;
+    if (p === maxPages - 1) { hasMore = true; break; }
+    bookmark = nextBookmark;
+  }
+  const ts = nowISO();
+  await updateById(db, "pinterest_board_links", link.id, {
+    last_synced_at: ts, last_sync_count: added, last_error: "", updated_at: ts,
+  });
+  return { link_id: link.id, collection_id: link.collection_id, added, skipped, has_more: hasMore, last_synced_at: ts };
+}
+async function runScheduledPinterestSync(env: Bindings) {
+  const cfg = pinConfig(env);
+  if (!cfg.configured) return;
+  const db = env.DB as D1Database;
+  const rows = await all(
+    db,
+    `SELECT l.* FROM pinterest_board_links l
+     JOIN collections c ON c.id = l.collection_id
+     JOIN pinterest_connections pc ON pc.user_id = l.user_id
+     WHERE l.auto_sync = 1 AND c.archived = 0
+     ORDER BY COALESCE(l.last_synced_at, '') ASC
+     LIMIT 3`,
+  );
+  for (const link of rows) {
+    const conn = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", link.user_id);
+    if (!conn) continue;
+    try {
+      await syncPinterestBoardLink(env, link.user_id, conn, link, 10);
+    } catch (e) {
+      await updateById(db, "pinterest_board_links", link.id, { last_error: String(e).slice(0, 240), updated_at: nowISO() });
+    }
+  }
 }
 async function saveImageBuffer(env: any, userId: string, buf: Uint8Array, originalName: string, mimeHint: string, ownerType: string | null, ownerId: string | null) {
   const db = env.DB as D1Database;
@@ -2143,103 +2346,273 @@ async function saveImageBuffer(env: any, userId: string, buf: Uint8Array, origin
   return asset;
 }
 
-app.post("/api/v1/pinterest/preview", async (c) => {
-  const b = await c.req.json();
-  let url = String(b.url || "").trim();
-  if (!url) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-  if (!isAllowedPinterestUrl(url)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-  const parsed0 = new URL(url);
-  if (/^pin\.it$/i.test(parsed0.hostname.toLowerCase())) {
-    const res = await fetchSafe(url).catch(() => null);
-    if (res?.finalUrl && isAllowedPinterestUrl(res.finalUrl)) url = res.finalUrl;
-  }
-  const parsed = new URL(url);
-  const segs = parsed.pathname.split("/").filter(Boolean);
-  if (!segs.length) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-  const decoder = new TextDecoder("utf-8");
-  if (segs[0].toLowerCase() === "pin" && segs.length >= 2) {
-    const pinUrl = `https://www.pinterest.com/pin/${segs[1]}/`;
-    const res = await fetchSafe(pinUrl).catch(() => null);
-    if (!res) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что ссылка публичная и верная.", 422);
-    const htmlText = decoder.decode(res.buf);
-    const tm = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const title = tm ? decodeEntities(tm[1].trim()) : "";
-    const candidates = Array.from(htmlText.matchAll(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/gi)).map((x) => x[0]);
-    const chosen = candidates.find((u) => u.includes("/originals/")) || candidates.find((u) => u.includes("/736x/")) || candidates.find((u) => u.includes("/564x/")) || (candidates[0] ? upgradePinimg(candidates[0]) : "");
-    if (!chosen || !isAllowedPinimgUrl(chosen)) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что пин публичный (не секретный).", 422);
-    return c.json({ kind: "pin", source_url: pinUrl, board_title: title.slice(0, 160) || "Пин Pinterest", board_description: "", items: [{ pin_url: pinUrl, title: title.slice(0, 200), image_url: chosen, thumb_url: chosen }] });
-  }
-  const userSeg = segs[0];
-  if (PIN_RESERVED_USERS.has(userSeg.toLowerCase())) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-  if (segs.length >= 2 && !segs[1].toLowerCase().endsWith(".rss")) {
-    const boardSeg = segs[1];
-    const sourceUrl = `https://www.pinterest.com/${userSeg}/${boardSeg}/`;
-    const rssUrl = `https://www.pinterest.com/${userSeg}/${boardSeg}.rss`;
-    let out = { boardTitle: "", boardDescription: "", items: [] as any[] };
-    try {
-      const r = await fetchSafe(rssUrl);
-      out = parsePinterestRss(decoder.decode(r.buf));
-    } catch { out = { boardTitle: "", boardDescription: "", items: [] }; }
-    if (!out.items.length) {
-      try {
-        const h = await fetchSafe(sourceUrl);
-        const parsedH = parsePinterestBoardHtml(decoder.decode(h.buf), sourceUrl);
-        out = { boardTitle: parsedH.boardTitle, boardDescription: "", items: parsedH.items };
-      } catch {}
-    }
-    if (!out.items.length) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная.", 422);
-    return c.json({ kind: "board", source_url: sourceUrl, board_title: out.boardTitle.slice(0, 160) || decodeURIComponent(boardSeg).replace(/-/g, " "), board_description: out.boardDescription.slice(0, 400), items: out.items });
-  }
-  const sourceUrl = `https://www.pinterest.com/${userSeg}/`;
-  const rssUrl = `https://www.pinterest.com/${userSeg}/feed.rss`;
-  let out = { boardTitle: "", boardDescription: "", items: [] as any[] };
-  try {
-    const r = await fetchSafe(rssUrl);
-    out = parsePinterestRss(decoder.decode(r.buf));
-  } catch {}
-  if (!out.items.length) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что профиль публичный и ссылка верная.", 422);
-  return c.json({ kind: "profile", source_url: sourceUrl, board_title: out.boardTitle.slice(0, 160) || decodeURIComponent(userSeg), board_description: out.boardDescription.slice(0, 400), items: out.items });
+app.get("/api/v1/pinterest/status", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const cfg = pinConfig(c.env);
+  const conn = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", userId);
+  const rows = await all(db, "SELECT * FROM pinterest_board_links WHERE user_id=? ORDER BY created_at DESC", userId);
+  const links = [];
+  for (const lk of rows) links.push(await serializePinLink(db, lk));
+  return c.json({
+    configured: cfg.configured,
+    redirect_uri: pinRedirectUri(c.env, c.req.url),
+    connected: Boolean(conn),
+    username: conn?.pinterest_username || "",
+    account_type: conn?.pinterest_account_type || "",
+    last_error: conn?.last_error || "",
+    links,
+  });
 });
 
-app.post("/api/v1/collections/:id/pinterest-pin", async (c) => {
+app.post("/api/v1/pinterest/oauth/start", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
-  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
-  const b = await c.req.json();
-  const pinUrl = String(b.pin_url || "").trim();
-  const imageUrl = String(b.image_url || "").trim();
-  const thumbUrl = b.thumb_url ? String(b.thumb_url).trim() : "";
-  if (pinUrl && !isAllowedPinterestUrl(pinUrl)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
-  if (!isAllowedPinimgUrl(imageUrl)) throw err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400);
-  if (thumbUrl && !isAllowedPinimgUrl(thumbUrl)) throw err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400);
-  if (pinUrl) {
-    const existing = await one(db, "SELECT * FROM collection_items WHERE collection_id=? AND url=? LIMIT 1", col.id, pinUrl.slice(0, 500));
-    if (existing) return c.json({ skipped: true, item: existing });
+  const cfg = pinConfig(c.env);
+  if (!cfg.configured) {
+    throw err("pinterest_not_configured", "Задайте PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET на сервере.", 503);
   }
-  let dl: { buf: Uint8Array; ct: string } | null = null;
-  for (const cand of [imageUrl, ...(thumbUrl && thumbUrl !== imageUrl ? [thumbUrl] : [])]) {
-    try {
-      const r = await fetchSafe(cand, 10 * 1024 * 1024);
-      if (r.ct && !r.ct.toLowerCase().startsWith("image/")) continue;
-      dl = r;
-      break;
-    } catch {}
-  }
-  if (!dl) throw err("pinterest_download_failed", "Не удалось скачать изображение пина", 502);
-  const ext = dl.ct.toLowerCase().includes("png") ? ".png" : dl.ct.toLowerCase().includes("webp") ? ".webp" : ".jpg";
-  const asset = await saveImageBuffer(c.env, userId, dl.buf, `pinterest${ext}`, dl.ct, "collection", col.id);
-  const maxRow = await one(db, "SELECT COALESCE(MAX(sort_order),-1) AS m FROM collection_items WHERE collection_id=?", col.id);
-  const row = await insert(db, "collection_items", {
-    id: uuid(), user_id: userId, collection_id: col.id, kind: "media",
-    ref_id: null, media_id: asset.id, url: pinUrl.slice(0, 500),
-    title: String(b.title || "").slice(0, 200), text: "",
-    sort_order: Number(maxRow?.m ?? -1) + 1,
+  const b = await c.req.json().catch(() => ({}));
+  await run(db, "DELETE FROM pinterest_oauth_states WHERE expires_at < ?", nowISO());
+  const state = (uuid() + uuid()).replace(/-/g, "");
+  const returnTo = sanitizeReturnTo(b?.return_to);
+  const redirectUri = pinRedirectUri(c.env, c.req.url);
+  await insert(db, "pinterest_oauth_states", {
+    state, user_id: userId, return_to: returnTo,
+    expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    created_at: nowISO(),
   });
-  if (!col.cover_media_id) {
-    await updateById(db, "collections", col.id, { cover_media_id: asset.id });
+  return c.json({ authorize_url: buildPinAuthUrl(cfg.clientId, redirectUri, state) });
+});
+
+app.get("/api/v1/pinterest/oauth/callback", async (c) => {
+  const db = c.env.DB as D1Database;
+  const cfg = pinConfig(c.env);
+  const code = String(c.req.query("code") || "").trim();
+  const state = String(c.req.query("state") || "").trim();
+  const oauthError = String(c.req.query("error") || "").trim();
+  if (!state) return c.redirect(appendQuery("/profile?tab=settings", { pinterest: "error" }), 302);
+  const stateRow = await one(db, "SELECT * FROM pinterest_oauth_states WHERE state=?", state);
+  if (!stateRow || String(stateRow.expires_at) < nowISO()) {
+    if (stateRow) await run(db, "DELETE FROM pinterest_oauth_states WHERE state=?", state);
+    return c.redirect(appendQuery("/profile?tab=settings", { pinterest: "error" }), 302);
   }
-  const saved = await one(db, "SELECT * FROM collection_items WHERE id=?", row.id);
-  return c.json({ skipped: false, item: { ...saved, thumb_url: mediaUrl(asset.id), ref_name: saved.title } });
+  const returnTo = sanitizeReturnTo(stateRow.return_to);
+  const targetUserId = String(stateRow.user_id);
+  await run(db, "DELETE FROM pinterest_oauth_states WHERE state=?", state);
+
+  const sessCookie = getCookie(c, "swatch_session");
+  if (sessCookie) {
+    const sess = await one(db, "SELECT * FROM user_sessions WHERE token_hash=?", await sha256hex(sessCookie));
+    if (!sess || sess.expires_at < nowISO() || String(sess.user_id) !== targetUserId) {
+      return c.redirect(appendQuery(returnTo, { pinterest: "error" }), 302);
+    }
+  }
+  if (oauthError || !code) {
+    return c.redirect(appendQuery(returnTo, { pinterest: oauthError === "access_denied" ? "cancelled" : "error" }), 302);
+  }
+  if (!cfg.configured) return c.redirect(appendQuery(returnTo, { pinterest: "error" }), 302);
+
+  try {
+    const redirectUri = pinRedirectUri(c.env, c.req.url);
+    const tokens = await exchangePinCode(c.env, code, redirectUri);
+    const accessToken = String(tokens.access_token);
+    const accRes = await pinApiJson("GET", `${cfg.apiBase}/user_account`, {
+      Authorization: `Bearer ${accessToken}`,
+      "User-Agent": PIN_UA,
+    });
+    if (accRes.status < 200 || accRes.status >= 300) throw new Error("account fetch failed");
+    const acc = accRes.data || {};
+    const now = Date.now();
+    const ts = nowISO();
+    const expiresAt = new Date(now + Number(tokens.expires_in || 2592000) * 1000).toISOString();
+    const refreshExpiresAt = tokens.refresh_token_expires_in
+      ? new Date(now + Number(tokens.refresh_token_expires_in) * 1000).toISOString()
+      : null;
+    const existing = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", targetUserId);
+    if (existing) {
+      const upd: Record<string, any> = {
+        pinterest_username: String(acc.username || "").slice(0, 120),
+        pinterest_account_type: String(acc.account_type || "").slice(0, 40),
+        access_token: accessToken,
+        token_expires_at: expiresAt,
+        scopes: String(tokens.scope || "").slice(0, 300),
+        last_error: "",
+        updated_at: ts,
+      };
+      if (tokens.refresh_token) upd.refresh_token = String(tokens.refresh_token);
+      if (refreshExpiresAt) upd.refresh_expires_at = refreshExpiresAt;
+      await updateById(db, "pinterest_connections", existing.id, upd);
+    } else {
+      await insert(db, "pinterest_connections", {
+        id: uuid(), user_id: targetUserId,
+        pinterest_username: String(acc.username || "").slice(0, 120),
+        pinterest_account_type: String(acc.account_type || "").slice(0, 40),
+        access_token: accessToken,
+        refresh_token: String(tokens.refresh_token || ""),
+        token_expires_at: expiresAt,
+        refresh_expires_at: refreshExpiresAt,
+        scopes: String(tokens.scope || "").slice(0, 300),
+        last_error: "",
+        created_at: ts,
+        updated_at: ts,
+      });
+    }
+    return c.redirect(appendQuery(returnTo, { pinterest: "connected" }), 302);
+  } catch {
+    return c.redirect(appendQuery(returnTo, { pinterest: "error" }), 302);
+  }
+});
+
+app.post("/api/v1/pinterest/disconnect", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  await run(db, "DELETE FROM pinterest_connections WHERE user_id=?", userId);
+  await run(db, "DELETE FROM pinterest_oauth_states WHERE user_id=?", userId);
+  return c.json({ ok: true });
+});
+
+app.get("/api/v1/pinterest/boards", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const conn = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", userId);
+  if (!conn) throw err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400);
+  const cfg = pinConfig(c.env);
+  const token = await getValidPinAccessToken(c.env, conn);
+  const boards: any[] = [];
+  let bookmark: string | null = null;
+  for (let p = 0; p < 5; p++) {
+    const qs = new URLSearchParams({ privacy: "ALL", page_size: "100" });
+    if (bookmark) qs.set("bookmark", bookmark);
+    const { status, data } = await pinApiJson("GET", `${cfg.apiBase}/boards?${qs.toString()}`, {
+      Authorization: `Bearer ${token}`, "User-Agent": PIN_UA,
+    });
+    if (status === 401) throw err("pinterest_reauth_required", "Сессия Pinterest истекла — войдите заново", 401);
+    if (status < 200 || status >= 300) {
+      throw err("pinterest_api_error", String(data?.message || "Не удалось получить список досок Pinterest").slice(0, 240), 502);
+    }
+    for (const item of data?.items || []) {
+      if (!item?.id) continue;
+      let cover = item.media?.image_cover_url || item.media?.pin_thumbnail_urls?.[0] || null;
+      if (cover && !isAllowedPinimgUrl(String(cover))) cover = null;
+      boards.push({
+        id: String(item.id),
+        name: String(item.name || "Доска Pinterest").slice(0, 200),
+        description: String(item.description || "").slice(0, 400),
+        privacy: String(item.privacy || "PUBLIC").toUpperCase(),
+        pin_count: Number(item.pin_count || 0),
+        cover_url: cover ? String(cover) : null,
+        board_url: normalizePinBoardUrl(item),
+      });
+    }
+    bookmark = data?.bookmark || null;
+    if (!bookmark) break;
+  }
+  const linkRows = await all(db, "SELECT * FROM pinterest_board_links WHERE user_id=?", userId);
+  const byBoard = new Map<string, any>();
+  for (const lk of linkRows) byBoard.set(String(lk.board_id), await serializePinLink(db, lk));
+  return c.json(boards.map((b) => {
+    const lk = byBoard.get(b.id);
+    return {
+      ...b,
+      linked_collection_id: lk ? lk.collection_id : null,
+      link_id: lk ? lk.id : null,
+      auto_sync: lk ? lk.auto_sync : false,
+      last_synced_at: lk ? lk.last_synced_at : null,
+    };
+  }));
+});
+
+app.post("/api/v1/pinterest/links", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const b = await c.req.json();
+  const boardId = String(b.board_id || "").trim().slice(0, 128);
+  if (!boardId) throw err("invalid_board", "Не указана доска Pinterest", 400);
+  let boardUrl = String(b.board_url || "").trim().slice(0, 500);
+  if (boardUrl && !isAllowedPinterestUrl(boardUrl)) boardUrl = "";
+  const existing = await one(db, "SELECT * FROM pinterest_board_links WHERE user_id=? AND board_id=?", userId, boardId);
+  if (existing) {
+    await updateById(db, "pinterest_board_links", existing.id, {
+      board_name: String(b.board_name || "").trim().slice(0, 200) || existing.board_name,
+      board_privacy: String(b.board_privacy || existing.board_privacy).toUpperCase().slice(0, 32),
+      board_url: boardUrl || existing.board_url,
+      auto_sync: b.auto_sync === undefined ? existing.auto_sync : Boolean(b.auto_sync),
+      updated_at: nowISO(),
+    });
+    const col = await one(db, "SELECT * FROM collections WHERE id=?", existing.collection_id);
+    if (col && col.archived) await updateById(db, "collections", col.id, { archived: 0 });
+    const fresh = await one(db, "SELECT * FROM pinterest_board_links WHERE id=?", existing.id);
+    return c.json(await serializePinLink(db, fresh));
+  }
+  const colName = String(b.collection_name || b.board_name || "Доска Pinterest").trim().slice(0, 200);
+  const colRow = await insert(db, "collections", {
+    id: uuid(), user_id: userId, name: colName, description: "",
+    tags: [], cover_media_id: null, created_at: nowISO(), updated_at: nowISO(),
+  });
+  const linkRow = await insert(db, "pinterest_board_links", {
+    id: uuid(), user_id: userId, board_id: boardId,
+    board_name: (String(b.board_name || "").trim() || colName).slice(0, 200),
+    board_privacy: String(b.board_privacy || "PUBLIC").toUpperCase().slice(0, 32),
+    board_url: boardUrl,
+    collection_id: colRow.id,
+    auto_sync: b.auto_sync === undefined ? true : Boolean(b.auto_sync),
+    last_synced_at: null, last_sync_count: 0, last_error: "",
+    created_at: nowISO(), updated_at: nowISO(),
+  });
+  const saved = await one(db, "SELECT * FROM pinterest_board_links WHERE id=?", linkRow.id);
+  return c.json(await serializePinLink(db, saved));
+});
+
+app.patch("/api/v1/pinterest/links/:linkId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const link = await own(db, "pinterest_board_links", userId, c.req.param("linkId"), "Привязка доски");
+  const b = await c.req.json();
+  const patchData: Record<string, any> = { updated_at: nowISO() };
+  if (b.auto_sync !== undefined) patchData.auto_sync = Boolean(b.auto_sync);
+  await updateById(db, "pinterest_board_links", link.id, patchData);
+  const saved = await one(db, "SELECT * FROM pinterest_board_links WHERE id=?", link.id);
+  return c.json(await serializePinLink(db, saved));
+});
+
+app.delete("/api/v1/pinterest/links/:linkId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const link = await own(db, "pinterest_board_links", userId, c.req.param("linkId"), "Привязка доски");
+  await run(db, "DELETE FROM pinterest_synced_pins WHERE link_id=?", link.id);
+  await run(db, "DELETE FROM pinterest_board_links WHERE id=?", link.id);
+  return c.json({ ok: true });
+});
+
+app.post("/api/v1/pinterest/links/:linkId/sync", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const conn = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", userId);
+  if (!conn) throw err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400);
+  const link = await own(db, "pinterest_board_links", userId, c.req.param("linkId"), "Привязка доски");
+  const b = await c.req.json().catch(() => ({}));
+  const limit = Math.max(1, Math.min(15, Number(b?.limit || 12)));
+  return c.json(await syncPinterestBoardLink(c.env, userId, conn, link, limit));
+});
+
+app.post("/api/v1/pinterest/sync-all", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const conn = await one(db, "SELECT * FROM pinterest_connections WHERE user_id=?", userId);
+  if (!conn) return c.json({ synced: 0, added: 0, results: [] });
+  const b = await c.req.json().catch(() => ({}));
+  const force = Boolean(b?.force);
+  const nowMs = Date.now();
+  const links = await all(db, "SELECT * FROM pinterest_board_links WHERE user_id=? AND auto_sync=1 ORDER BY COALESCE(last_synced_at, '') ASC", userId);
+  const results: any[] = [];
+  let totalAdded = 0;
+  for (const lk of links.slice(0, 3)) {
+    const col = await one(db, "SELECT archived FROM collections WHERE id=?", lk.collection_id);
+    if (!col || col.archived) continue;
+    if (!force && lk.last_synced_at && Date.parse(String(lk.last_synced_at)) > nowMs - 10 * 60_000) continue;
+    try {
+      const res = await syncPinterestBoardLink(c.env, userId, conn, lk, 10);
+      results.push(res);
+      totalAdded += Number(res.added || 0);
+    } catch (e) {
+      const msg = String(e).slice(0, 240);
+      await updateById(db, "pinterest_board_links", lk.id, { last_error: msg, updated_at: nowISO() });
+      results.push({ link_id: lk.id, error: msg });
+    }
+  }
+  return c.json({ synced: results.length, added: totalAdded, results });
 });
 
 app.post("/api/v1/collections/:id/to-project", async (c) => {
@@ -2884,4 +3257,9 @@ app.notFound(async (c) => {
   return c.env.ASSETS.fetch(c.req.raw);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Bindings, _ctx: ExecutionContext) {
+    await runScheduledPinterestSync(env);
+  },
+};

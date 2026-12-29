@@ -476,3 +476,56 @@ class OrderProject(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at = ts_col()
+
+
+class PinterestConnection(Base):
+    __tablename__ = "pinterest_connections"
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True, nullable=False)
+    pinterest_username: Mapped[str] = mapped_column(String(120), default="")
+    pinterest_account_type: Mapped[str] = mapped_column(String(40), default="")
+    access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token: Mapped[str] = mapped_column(Text, default="")
+    token_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[str] = mapped_column(String(300), default="")
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at = ts_col()
+    updated_at = ts_col(onupdate=utcnow)
+
+
+class PinterestOAuthState(Base):
+    __tablename__ = "pinterest_oauth_states"
+    state: Mapped[str] = mapped_column(String(128), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    return_to: Mapped[str] = mapped_column(String(255), default="/profile?tab=settings")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at = ts_col()
+
+
+class PinterestBoardLink(Base):
+    __tablename__ = "pinterest_board_links"
+    __table_args__ = (UniqueConstraint("user_id", "board_id", name="uq_pinterest_user_board"),)
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    board_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    board_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    board_privacy: Mapped[str] = mapped_column(String(32), default="PUBLIC")
+    board_url: Mapped[str] = mapped_column(String(500), default="")
+    collection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("collections.id"), index=True, nullable=False)
+    auto_sync: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at = ts_col()
+    updated_at = ts_col(onupdate=utcnow)
+
+
+class PinterestSyncedPin(Base):
+    __tablename__ = "pinterest_synced_pins"
+    __table_args__ = (UniqueConstraint("link_id", "pin_id", name="uq_pinterest_link_pin"),)
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    link_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pinterest_board_links.id"), index=True, nullable=False)
+    pin_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at = ts_col()
