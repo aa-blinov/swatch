@@ -35,6 +35,14 @@ export function useStorageLocations() {
 
 export type ToastKind = "success" | "error" | "info";
 
+export interface ToastOptions {
+  kind?: ToastKind;
+  actionLabel?: string;
+  onAction?: () => void;
+  onDismiss?: () => void;
+  durationMs?: number;
+}
+
 export function usePersistentState<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
     try {
@@ -54,8 +62,12 @@ export function usePersistentState<T>(key: string, initial: T) {
   return [value, setValue] as const;
 }
 
-export function toast(message: string, kind: ToastKind = "success") {
-  window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind } }));
+export function toast(message: string, kindOrOpts: ToastKind | ToastOptions = "success") {
+  const detail =
+    typeof kindOrOpts === "string"
+      ? { message, kind: kindOrOpts }
+      : { message, kind: kindOrOpts.kind ?? "success", ...kindOrOpts };
+  window.dispatchEvent(new CustomEvent("swatch-toast", { detail }));
 }
 
 export function toastError(error: unknown, fallback: string) {

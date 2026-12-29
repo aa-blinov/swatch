@@ -1,29 +1,49 @@
 import Alert from "@mui/material/Alert";
+import Button from "@mui/material/Button";
+import Paper from "@mui/material/Paper";
 import Snackbar from "@mui/material/Snackbar";
+import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useEffect, useRef, useState } from "react";
 
-import type { ToastKind } from "../lib/hooks";
+import type { ToastKind, ToastOptions } from "../lib/hooks";
 
 interface ToastItem {
   id: number;
   text: string;
   kind: ToastKind;
+  actionLabel?: string;
+  onAction?: () => void;
+  onDismiss?: () => void;
+  durationMs?: number;
 }
+
+type ToastDetail = string | ({ message: string; kind?: ToastKind } & Omit<ToastOptions, "kind">);
 
 export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const [queue, setQueue] = useState<ToastItem[]>([]);
   const lastRef = useRef<{ message: string; kind: ToastKind; at: number } | null>(null);
+  const handledRef = useRef<Set<number>>(new Set());
+
+  const settleDismiss = (item: ToastItem) => {
+    if (handledRef.current.has(item.id)) return;
+    handledRef.current.add(item.id);
+    item.onDismiss?.();
+  };
 
   useEffect(() => {
     const onToast = (e: Event) => {
-      const detail = (e as CustomEvent<string | { message: string; kind: ToastKind }>).detail;
-      const value = typeof detail === "string" ? { message: detail, kind: "success" as ToastKind } : detail;
+      const detail = (e as CustomEvent<ToastDetail>).detail;
+      const value =
+        typeof detail === "string"
+          ? { message: detail, kind: "success" as ToastKind }
+          : { ...detail, kind: detail.kind ?? ("success" as ToastKind) };
       const now = Date.now();
       if (
+        !value.actionLabel &&
         lastRef.current &&
         lastRef.current.message === value.message &&
         lastRef.current.kind === value.kind &&
@@ -32,19 +52,48 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
         return;
       }
       lastRef.current = { message: value.message, kind: value.kind, at: now };
-      setQueue((prev) => [...prev, { id: now + Math.random(), text: value.message, kind: value.kind }]);
+      const nextItem: ToastItem = {
+        id: now + Math.random(),
+        text: value.message,
+        kind: value.kind,
+        actionLabel: value.actionLabel,
+        onAction: value.onAction,
+        onDismiss: value.onDismiss,
+        durationMs: value.durationMs,
+      };
+      setQueue((prev) => {
+        if (prev.length > 0 && prev[0].actionLabel) {
+          settleDismiss(prev[0]);
+          return [nextItem, ...prev.slice(1)];
+        }
+        return [...prev, nextItem];
+      });
     };
     window.addEventListener("swatch-toast", onToast);
     return () => window.removeEventListener("swatch-toast", onToast);
   }, []);
 
   const current = queue[0] || null;
-  const closeCurrent = () => setQueue((prev) => prev.slice(1));
+  const closeCurrent = () => {
+    if (current) settleDismiss(current);
+    setQueue((prev) => prev.slice(1));
+  };
+  const handleAction = () => {
+    if (!current || handledRef.current.has(current.id)) return;
+    handledRef.current.add(current.id);
+    current.onAction?.();
+    setQueue((prev) => prev.slice(1));
+  };
+
+  const inverseBg = theme.palette.mode === "light" ? "#2E312E" : "#E2E3DE";
+  const inverseFg = theme.palette.mode === "light" ? "#F0F2EC" : "#1B1E1B";
+  const actionColor = theme.palette.mode === "light" ? theme.md3.primaryContainer : theme.palette.primary.dark;
 
   return (
     <Snackbar
+      key={current?.id ?? "empty"}
       open={!!current}
-      autoHideDuration={3200}
+      autoHideDuration={current?.durationMs ?? (current?.actionLabel ? 5000 : 3200)}
       onClose={(_e, reason) => {
         if (reason === "clickaway") return;
         closeCurrent();
@@ -56,19 +105,62 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
       }
       sx={{
         bottom: isDesktop ? 24 : `calc(${bottomOffset}px + env(safe-area-inset-bottom))`,
+        left: isDesktop ? undefined : 16,
+        right: isDesktop ? 24 : 16,
         zIndex: (t) => t.zIndex.snackbar + 20,
       }}
     >
       {current ? (
-        <Alert
-          onClose={closeCurrent}
-          severity={current.kind === "error" ? "error" : current.kind === "info" ? "info" : "success"}
-          variant="filled"
-          role={current.kind === "error" ? "alert" : "status"}
-          sx={{ width: "100%", borderRadius: 3 }}
-        >
-          {current.text}
-        </Alert>
+        current.actionLabel ? (
+          <Paper
+            elevation={6}
+            role="status"
+            aria-live="polite"
+            sx={{
+              width: "100%",
+              minWidth: isDesktop ? 320 : undefined,
+              maxWidth: isDesktop ? 420 : "100%",
+              px: 2,
+              py: 1,
+              borderRadius: "12px",
+              bgcolor: inverseBg,
+              color: inverseFg,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 1.5,
+            }}
+          >
+            <Typography variant="body2" sx={{ color: "inherit", flex: 1 }}>
+              {current.text}
+            </Typography>
+            <Button
+              size="small"
+              variant="text"
+              onClick={handleAction}
+              sx={{
+                color: actionColor,
+                fontWeight: 600,
+                minWidth: "auto",
+                px: 1,
+                flexShrink: 0,
+                "&:hover": { bgcolor: "rgba(255,255,255,0.08)" },
+              }}
+            >
+              {current.actionLabel}
+            </Button>
+          </Paper>
+        ) : (
+          <Alert
+            onClose={closeCurrent}
+            severity={current.kind === "error" ? "error" : current.kind === "info" ? "info" : "success"}
+            variant="filled"
+            role={current.kind === "error" ? "alert" : "status"}
+            sx={{ width: "100%", borderRadius: 3 }}
+          >
+            {current.text}
+          </Alert>
+        )
       ) : undefined}
     </Snackbar>
   );

@@ -2,7 +2,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { haptic } from "../platform";
 
@@ -31,10 +31,24 @@ export function SwipeToDeleteCard({
   const [offsetX, setOffsetX] = useState(0);
   const offsetXRef = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const applyOffset = (val: number) => {
     offsetXRef.current = val;
     setOffsetX(val);
+  };
+
+  const triggerDismiss = () => {
+    if (dismissing) return;
+    startRef.current = null;
+    setDragging(false);
+    setDismissing(true);
+    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+    dismissTimerRef.current = setTimeout(() => {
+      dismissTimerRef.current = null;
+      onDelete();
+    }, 180);
   };
 
   const startRef = useRef<{
@@ -47,6 +61,10 @@ export function SwipeToDeleteCard({
   } | null>(null);
   const didSwipeRef = useRef(false);
 
+  useEffect(() => () => {
+    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+  }, []);
+
   const radiusCss = typeof borderRadius === "number" ? `${borderRadius}px` : borderRadius;
 
   const isInteractiveTarget = (target: EventTarget | null): boolean => {
@@ -54,14 +72,8 @@ export function SwipeToDeleteCard({
     return Boolean(target.closest("button, a, input, textarea, select, [role='button'], [role='menuitem']"));
   };
 
-  const reset = () => {
-    startRef.current = null;
-    setDragging(false);
-    applyOffset(0);
-  };
-
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (disabled || dismissing || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (offsetXRef.current === 0 && isInteractiveTarget(e.target)) return;
     startRef.current = {
       id: e.pointerId,
@@ -149,8 +161,7 @@ export function SwipeToDeleteCard({
 
     const finalX = offsetXRef.current;
     if (finalX <= -TRIGGER_THRESHOLD) {
-      applyOffset(0);
-      onDelete();
+      triggerDismiss();
     } else if (finalX <= -48) {
       applyOffset(-OPEN_SNAP);
     } else {
@@ -176,8 +187,8 @@ export function SwipeToDeleteCard({
     return <Box>{children}</Box>;
   }
 
-  const revealed = offsetX < -4;
-  const activeDanger = offsetX <= -TRIGGER_THRESHOLD;
+  const revealed = dismissing || offsetX < -4;
+  const activeDanger = dismissing || offsetX <= -TRIGGER_THRESHOLD;
 
   return (
     <Box
@@ -194,10 +205,7 @@ export function SwipeToDeleteCard({
         type="button"
         tabIndex={offsetX < -40 ? 0 : -1}
         aria-label={deleteLabel}
-        onClick={() => {
-          reset();
-          onDelete();
-        }}
+        onClick={() => triggerDismiss()}
         sx={{
           position: "absolute",
           inset: 0,
@@ -246,9 +254,14 @@ export function SwipeToDeleteCard({
           position: "relative",
           zIndex: 1,
           touchAction: "pan-y",
-          transform: `translate3d(${offsetX}px, 0, 0)`,
-          transition: dragging ? "none" : "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
-          willChange: "transform",
+          transform: dismissing ? "translate3d(-105%, 0, 0)" : `translate3d(${offsetX}px, 0, 0)`,
+          opacity: dismissing ? 0 : 1,
+          transition: dragging
+            ? "none"
+            : dismissing
+              ? "transform 180ms ease-out, opacity 160ms ease-out"
+              : "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+          willChange: "transform, opacity",
         }}
       >
         {children}

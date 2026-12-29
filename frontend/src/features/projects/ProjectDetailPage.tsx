@@ -51,7 +51,7 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -520,6 +520,18 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => Promise<void> } | null>(null);
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
+  const pendingDeletesRef = useRef<Map<string, () => Promise<void>>>(new Map());
+
+  const flushPendingDeletes = () => {
+    const entries = Array.from(pendingDeletesRef.current.values());
+    pendingDeletesRef.current.clear();
+    for (const fn of entries) void fn();
+  };
+
+  useEffect(() => () => {
+    flushPendingDeletes();
+  }, []);
 
   // Загружаем детали выбранного материала при резерве и списании, чтобы дать выбор партии/отреза
   const consumeMatQuery = useQuery({
@@ -572,6 +584,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const openComplete = () => {
     if (!p) return;
+    flushPendingDeletes();
     const init: Record<string, string> = {};
     const cutsInit: Record<string, string> = {};
     for (const pm of p.materials || []) {
@@ -644,32 +657,56 @@ export function ProjectDetailPage({ id }: { id: string }) {
     }
   };
 
-  const confirmDeleteMaterial = (pm: AnyRec) => {
-    const done = consumedByPm[pm.id] || 0;
+  const deleteMaterialWithUndo = (pm: AnyRec) => {
+    const pmId = String(pm.id);
+    if (pendingDeletesRef.current.has(pmId)) return;
+    const done = consumedByPm[pmId] || 0;
     const reservedVal = Number(pm.reserved_qty || 0);
-    const isTempPm = !pm.material_id;
     const unitLabel = UNITS[pm.unit] || pm.unit;
-    const title = isTempPm ? t("Удалить временный материал?") : t("Убрать материал из изделия?");
-    const text = done > 0
-      ? t("Списанные {{qty}} {{unit}} вернутся на склад, а себестоимость изделия пересчитается.", {
+    const label = pm.material_name || pm.temp_name || t("Материал");
+
+    setPendingDeleteIds((prev) => (prev.includes(pmId) ? prev : [...prev, pmId]));
+
+    const commitDelete = async () => {
+      pendingDeletesRef.current.delete(pmId);
+      try {
+        await del(`/api/v1/projects/${id}/materials/${pmId}`);
+        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
+        invalidate();
+      } catch (e) {
+        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
+        toastError(e, t("Не удалось удалить материал"));
+      }
+    };
+    pendingDeletesRef.current.set(pmId, commitDelete);
+
+    const msg = done > 0
+      ? t("{{name}} убран — {{qty}} {{unit}} вернутся на склад", {
+          name: label,
           qty: num(done),
           unit: unitLabel,
         })
-      : isTempPm
-        ? t("Позиция будет убрана из изделия.")
-        : reservedVal > 0
-          ? t("Материал останется в каталоге, отложенный остаток вернётся на склад.")
-          : t("Материал останется в каталоге.");
-    setConfirm({
-      title,
-      text,
-      action: async () => {
-        await del(`/api/v1/projects/${id}/materials/${pm.id}`);
-        invalidate();
-        toast(done > 0 ? t("Материал убран, остаток возвращён на склад") : t("Материал удалён из изделия"));
+      : reservedVal > 0
+        ? t("{{name}} убран — отложенное вернётся на склад", { name: label })
+        : t("{{name}} убран из изделия", { name: label });
+
+    toast(msg, {
+      actionLabel: t("Отменить"),
+      durationMs: 5000,
+      onAction: () => {
+        pendingDeletesRef.current.delete(pmId);
+        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
+      },
+      onDismiss: () => {
+        const fn = pendingDeletesRef.current.get(pmId);
+        if (fn) void fn();
       },
     });
   };
+
+  const visibleMaterials: AnyRec[] = (p.materials || []).filter(
+    (pm: AnyRec) => !pendingDeleteIds.includes(String(pm.id)),
+  );
 
   // Живой предварительный итог в окне завершения изделия (с учётом введённых значений!)
   const extraConsumedCost = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
@@ -1229,7 +1266,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <Stack spacing={0.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center">
                 <Typography variant="h3">{t("Материалы изделия")}</Typography>
-                <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={() => setAddMatOpen(true)}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<AddIcon />}
+                  onClick={() => {
+                    flushPendingDeletes();
+                    setAddMatOpen(true);
+                  }}
+                >
                   {t("Добавить")}
                 </Button>
               </Stack>
@@ -1240,12 +1285,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
               )}
             </Stack>
           )}
-          {!finished && (p.materials || []).some((pm: AnyRec) => Number(pm.planned_qty || 0) <= 0) && (
+          {!finished && visibleMaterials.some((pm: AnyRec) => Number(pm.planned_qty || 0) <= 0) && (
             <Alert severity="warning">
               {t("Укажите плановый расход материалов, чтобы рассчитать предварительную себестоимость и список покупок.")}
             </Alert>
           )}
-          {(p.materials || []).length === 0 ? (
+          {visibleMaterials.length === 0 ? (
             <Card>
               <CardContent>
                 <Typography variant="body2" color="text.secondary">
@@ -1254,7 +1299,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </CardContent>
             </Card>
           ) : (
-            (p.materials || []).map((pm: AnyRec) => {
+            visibleMaterials.map((pm: AnyRec) => {
               const done = consumedByPm[pm.id] || 0;
               const unitLabel = UNITS[pm.unit] || pm.unit;
               const isTemp = !pm.material_id;
@@ -1270,7 +1315,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     key={pm.id}
                     disabled={!canEdit}
                     deleteLabel={t("Удалить")}
-                    onDelete={() => confirmDeleteMaterial(pm)}
+                    onDelete={() => deleteMaterialWithUndo(pm)}
                   >
                   <Card>
                     <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
@@ -2859,7 +2904,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             const targetPm = matMenu?.pm;
             setMatMenu(null);
             if (!targetPm) return;
-            confirmDeleteMaterial(targetPm);
+            deleteMaterialWithUndo(targetPm);
           }}
         >
           <ListItemIcon>
@@ -3031,7 +3076,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         open={addMatOpen}
         onClose={() => setAddMatOpen(false)}
         projectCompleted={finished}
-        existingMaterialIds={(p.materials || []).map((x: AnyRec) => x.material_id).filter(Boolean)}
+        existingMaterialIds={visibleMaterials.map((x: AnyRec) => x.material_id).filter(Boolean)}
       />
 
       {galleryIndex !== null && gallery.length > 0 && (
