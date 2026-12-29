@@ -1,0 +1,362 @@
+import { createTheme, type Theme } from "@mui/material/styles";
+
+import type { Md3Palette, Md3Tokens } from "./dynamicPalette";
+import { PRESET_PALETTES } from "./presetPalettes";
+
+export type { Md3Palette, Md3Tokens };
+
+export const DEFAULT_SEED = "#B83B66";
+
+export const SEED_PRESETS: { name: string; hex: string }[] = [
+  { name: "Розовая пудра", hex: "#B83B66" },
+  { name: "Сирень", hex: "#8E4FA3" },
+  { name: "Терракота", hex: "#B85C3A" },
+  { name: "Небо", hex: "#2B7FA8" },
+  { name: "Мята", hex: "#2E857B" },
+  { name: "Шалфей", hex: "#4F6A52" },
+];
+
+const SEED_STORAGE_KEY = "swatch-theme-seed";
+
+export function getSeedColor(): string {
+  try {
+    return localStorage.getItem(SEED_STORAGE_KEY) || DEFAULT_SEED;
+  } catch {
+    return DEFAULT_SEED;
+  }
+}
+
+export function setSeedColor(hex: string) {
+  try {
+    localStorage.setItem(SEED_STORAGE_KEY, hex);
+  } catch {
+    /* noop */
+  }
+  window.dispatchEvent(new Event("swatch-seed-change"));
+}
+
+declare module "@mui/material/styles" {
+  interface Theme {
+    md3: Md3Tokens;
+  }
+  interface ThemeOptions {
+    md3?: Md3Tokens;
+  }
+}
+
+export function getPresetPalette(seedHex: string, dark: boolean): Md3Palette | null {
+  const entry = PRESET_PALETTES[seedHex.trim().toUpperCase()];
+  if (!entry) return null;
+  return dark ? entry.dark : entry.light;
+}
+
+export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md3Palette | null): Theme {
+  const palette =
+    getPresetPalette(seedHex, dark) ||
+    customPalette ||
+    (dark ? PRESET_PALETTES[DEFAULT_SEED].dark : PRESET_PALETTES[DEFAULT_SEED].light);
+  const { primaryMain, onPrimary, primaryLight, primaryDark, secondaryMain, onSecondary, errorMain, onError, canvasBg, paperBg, md3 } = palette;
+  const light = !dark;
+
+  return createTheme({
+    md3,
+    palette: {
+      mode: dark ? "dark" : "light",
+      primary: { main: primaryMain, contrastText: onPrimary, light: primaryLight, dark: primaryDark },
+      secondary: { main: secondaryMain, contrastText: onSecondary },
+      error: { main: errorMain, contrastText: onError },
+      success: { main: md3.success, contrastText: md3.onSuccess },
+      background: { default: canvasBg, paper: paperBg },
+      text: { primary: md3.onSurface, secondary: md3.onSurfaceVariant },
+      divider: md3.outlineVariant,
+    },
+    shape: { borderRadius: 12 },
+    typography: {
+      fontFamily: '"Roboto", "Noto Sans", system-ui, -apple-system, sans-serif',
+      h1: { fontSize: "1.75rem", fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em" },
+      h2: { fontSize: "1.375rem", fontWeight: 600, lineHeight: 1.25, letterSpacing: "-0.01em" },
+      h3: { fontSize: "1.125rem", fontWeight: 600, lineHeight: 1.3 },
+      h4: { fontSize: "1rem", fontWeight: 600, lineHeight: 1.35 },
+      button: { textTransform: "none", fontWeight: 500, letterSpacing: 0 },
+    },
+    components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          html: {
+            colorScheme: dark ? "dark" : "light",
+            "@media (max-width: 899.95px)": {
+              scrollPaddingBottom: "112px",
+            },
+          },
+          body: {
+            backgroundColor: canvasBg,
+            color: md3.onSurface,
+            overscrollBehaviorY: "none",
+            WebkitTapHighlightColor: "transparent",
+          },
+          "input, textarea, select": { fontSize: "16px" },
+        },
+      },
+      MuiPaper: {
+        defaultProps: { elevation: 0 },
+        styleOverrides: {
+          root: { backgroundImage: "none" },
+        },
+      },
+      MuiCard: {
+        defaultProps: { elevation: 0 },
+        styleOverrides: {
+          root: {
+            borderRadius: 16,
+            backgroundColor: paperBg,
+            ...(light
+              ? { border: "none", boxShadow: "0 1px 3px rgba(35, 28, 29, 0.05)" }
+              : { border: `1px solid ${md3.outlineVariant}` }),
+          },
+        },
+      },
+      MuiButton: {
+        defaultProps: { disableElevation: true },
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            minHeight: 44,
+            paddingLeft: 20,
+            paddingRight: 20,
+            fontWeight: 500,
+            "&.Mui-disabled": {
+              color: light ? "rgba(28, 27, 31, 0.38)" : "rgba(230, 225, 229, 0.45)",
+              borderColor: light ? "transparent" : md3.outlineVariant,
+            },
+          },
+          sizeSmall: {
+            minHeight: 36,
+            paddingLeft: 14,
+            paddingRight: 14,
+          },
+          outlined: light
+            ? {
+                borderColor: "transparent",
+                backgroundColor: md3.surfaceContainer,
+                color: md3.onSurface,
+                "&:hover": {
+                  borderColor: "transparent",
+                  backgroundColor: md3.surfaceContainerHigh,
+                },
+                "&.Mui-disabled": {
+                  borderColor: "transparent",
+                  backgroundColor: md3.surfaceContainer,
+                  color: "rgba(35, 28, 29, 0.46)",
+                },
+              }
+            : {
+                borderColor: md3.outlineVariant,
+                "&:hover": {
+                  borderColor: md3.outline,
+                  backgroundColor: md3.surfaceContainerLow,
+                },
+              },
+        },
+      },
+      MuiIconButton: {
+        styleOverrides: {
+          root: {
+            minWidth: 44,
+            minHeight: 44,
+          },
+          sizeSmall: {
+            minWidth: 36,
+            minHeight: 36,
+          },
+        },
+      },
+      MuiChip: {
+        styleOverrides: {
+          root: {
+            borderRadius: 10,
+            fontWeight: 500,
+            height: 36,
+          },
+          outlined: light
+            ? {
+                borderColor: "transparent",
+                backgroundColor: paperBg,
+                "&:hover": {
+                  backgroundColor: md3.surfaceContainer,
+                },
+              }
+            : {
+                borderColor: md3.outlineVariant,
+                backgroundColor: paperBg,
+              },
+          colorPrimary: {
+            backgroundColor: md3.primaryContainer,
+            color: md3.onPrimaryContainer,
+            borderColor: "transparent",
+            "&:hover": {
+              backgroundColor: md3.primaryContainer,
+            },
+            "& .MuiChip-icon": { color: md3.onPrimaryContainer },
+          },
+          sizeSmall: {
+            height: 26,
+            borderRadius: 8,
+            fontSize: "0.75rem",
+          },
+        },
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            borderRadius: 12,
+            backgroundColor: paperBg,
+            "& .MuiOutlinedInput-notchedOutline": {
+              borderColor: light ? "rgba(137, 120, 123, 0.28)" : md3.outlineVariant,
+            },
+            "&:hover .MuiOutlinedInput-notchedOutline": {
+              borderColor: md3.outline,
+            },
+          },
+        },
+      },
+      MuiDialog: {
+        styleOverrides: {
+          paper: {
+            borderRadius: 24,
+            backgroundColor: paperBg,
+          },
+        },
+      },
+      MuiDrawer: {
+        styleOverrides: {
+          paper: {
+            backgroundColor: paperBg,
+          },
+        },
+      },
+      MuiAppBar: {
+        defaultProps: { elevation: 0, color: "default" },
+        styleOverrides: {
+          root: {
+            backgroundColor: canvasBg,
+            color: md3.onSurface,
+            borderBottom: `1px solid ${light ? "rgba(35, 28, 29, 0.06)" : md3.outlineVariant}`,
+          },
+        },
+      },
+      MuiFab: {
+        defaultProps: { color: "primary" },
+        styleOverrides: {
+          root: {
+            borderRadius: 16,
+            boxShadow: dark
+              ? "0 4px 12px rgba(0,0,0,0.45)"
+              : "0 4px 14px rgba(0,0,0,0.16)",
+          },
+        },
+      },
+      MuiTabs: {
+        styleOverrides: {
+          root: {
+            minHeight: 44,
+            borderBottom: `1px solid ${md3.outlineVariant}`,
+          },
+          indicator: {
+            height: 3,
+            borderRadius: "3px 3px 0 0",
+          },
+        },
+      },
+      MuiTab: {
+        styleOverrides: {
+          root: {
+            textTransform: "none",
+            fontWeight: 500,
+            minHeight: 44,
+            minWidth: 0,
+            fontSize: "0.875rem",
+          },
+        },
+      },
+      MuiToggleButtonGroup: {
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            backgroundColor: md3.surfaceContainer,
+            padding: 3,
+            gap: 2,
+          },
+          grouped: {
+            border: "0 !important",
+            borderRadius: "999px !important",
+            margin: "0 !important",
+          },
+        },
+      },
+      MuiToggleButton: {
+        styleOverrides: {
+          root: {
+            textTransform: "none",
+            fontWeight: 500,
+            minHeight: 40,
+            paddingLeft: 16,
+            paddingRight: 16,
+            color: md3.onSurfaceVariant,
+            "&.Mui-selected": {
+              backgroundColor: paperBg,
+              color: md3.onSurface,
+              boxShadow: dark ? "0 1px 4px rgba(0,0,0,0.4)" : "0 1px 3px rgba(0,0,0,0.1)",
+              "&:hover": {
+                backgroundColor: paperBg,
+              },
+            },
+          },
+        },
+      },
+      MuiAccordion: {
+        defaultProps: { elevation: 0, disableGutters: true },
+        styleOverrides: {
+          root: {
+            borderRadius: "16px !important",
+            backgroundColor: paperBg,
+            ...(light
+              ? { border: "none", boxShadow: "0 1px 3px rgba(35, 28, 29, 0.05)" }
+              : { border: `1px solid ${md3.outlineVariant}` }),
+            "&::before": { display: "none" },
+          },
+        },
+      },
+      MuiBottomNavigation: {
+        styleOverrides: {
+          root: {
+            height: 76,
+            backgroundColor: paperBg,
+            borderTop: `1px solid ${light ? "rgba(35, 28, 29, 0.06)" : md3.outlineVariant}`,
+          },
+        },
+      },
+      MuiBottomNavigationAction: {
+        styleOverrides: {
+          root: {
+            minWidth: 0,
+            paddingTop: 8,
+            paddingBottom: 8,
+            color: md3.onSurfaceVariant,
+            "&.Mui-selected": {
+              color: md3.onSurface,
+            },
+          },
+          label: {
+            fontSize: "0.75rem",
+            marginTop: 4,
+            fontWeight: 500,
+            "&.Mui-selected": {
+              fontSize: "0.75rem",
+              fontWeight: 600,
+            },
+          },
+        },
+      },
+    },
+  });
+}

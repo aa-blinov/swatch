@@ -33,7 +33,13 @@ def verify_csrf(request: Request) -> None:
     """Для изменяющих cookie-запросов: заголовок должен совпадать с cookie."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
-    if request.url.path in ("/api/v1/auth/bootstrap", "/api/v1/auth/login"):
+    if request.url.path in (
+        "/api/v1/auth/bootstrap",
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+    ):
         return  # сессии ещё нет — CSRF неприменим
     cookie_token = request.cookies.get("swatch_csrf")
     header_token = request.headers.get("x-csrf-token")

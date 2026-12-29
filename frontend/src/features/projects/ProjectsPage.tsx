@@ -1,32 +1,68 @@
+import AddIcon from "@mui/icons-material/Add";
+import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
+import CloseIcon from "@mui/icons-material/Close";
+import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
+import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import SearchIcon from "@mui/icons-material/Search";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardActionArea from "@mui/material/CardActionArea";
+import CardContent from "@mui/material/CardContent";
+import Chip from "@mui/material/Chip";
+import FormControl from "@mui/material/FormControl";
+import Grid from "@mui/material/Grid";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
+import InputLabel from "@mui/material/InputLabel";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
+import Skeleton from "@mui/material/Skeleton";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Camera, Copy, Plus, Search, X } from "lucide-react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-
-import {
-  EmptyState, ErrorState, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton,
-  Select, Sheet, SkeletonGrid, inputCls, SheetActions, Segmented } from "../../components/ui";
-import { get, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { PROJECT_STATUSES, UNITS, durationRu } from "../../lib/format";
-import { useMe, toast, usePersistentState } from "../../lib/hooks";
 import { useTranslation } from "react-i18next";
 
+import { EmptyState } from "../../components/EmptyState";
+import { ResponsiveSheet } from "../../components/ResponsiveSheet";
+import { SwatchImage } from "../../components/SwatchImage";
+import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { parseDecimal } from "../../lib/decimal";
+import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
+import { toast, useMe, usePersistentState } from "../../lib/hooks";
+import { apiUrl } from "../../platform";
 import { OrdersSection } from "./OrdersSection";
 
 export function ProjectsPage() {
   const { t } = useTranslation();
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const search = useSearch({ strict: false }) as { add?: string; tab?: string; materialId?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
-  const [status, setStatus] = usePersistentState("swatch.projects.status", "");
-  const [draftStatus, setDraftStatus] = useState<string>("");
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [q, setQ] = usePersistentState("swatch.projects.q", "");
-  const [archived, setArchived] = usePersistentState("swatch.projects.archived", false);
-  const [draftArchived, setDraftArchived] = useState(archived);
+
   const [tab, setTab] = usePersistentState<"projects" | "orders">(
-    "swatch.projects.tab", search.tab === "orders" ? "orders" : "projects");
+    "swatch.projects.tab",
+    search.tab === "orders" ? "orders" : "projects",
+  );
+  const [status, setStatus] = usePersistentState("swatch.projects.status", "");
+  const [archived, setArchived] = usePersistentState("swatch.projects.archived", false);
+  const [q, setQ] = usePersistentState("swatch.projects.q", "");
+
   const [openOrderAdd, setOpenOrderAdd] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [preselectMaterialId, setPreselectMaterialId] = useState<string | null>(null);
@@ -36,6 +72,7 @@ export function ProjectsPage() {
   const [type, setType] = useState("Платье");
   const [size, setSize] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [cardMenu, setCardMenu] = useState<{ anchor: HTMLElement; project: AnyRec } | null>(null);
 
   const preselectMaterialQuery = useQuery({
     queryKey: ["material", preselectMaterialId],
@@ -45,49 +82,58 @@ export function ProjectsPage() {
   const preselectMaterial = preselectMaterialId ? preselectMaterialQuery.data : null;
 
   useEffect(() => {
-    let consumed = false;
     if (search.tab === "orders" || search.add === "order") {
       setTab("orders");
-      consumed = true;
-    } else if (search.tab === "projects") {
+    } else {
       setTab("projects");
-      consumed = true;
     }
     if (search.add === "order") {
       setOpenOrderAdd(true);
-      consumed = true;
+      void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
     } else if (search.add === "project") {
-      setTab("projects");
       setPreselectMaterialId(search.materialId || null);
       setPreselectQty("");
       setAddOpen(true);
-      consumed = true;
-    }
-    if (consumed) {
-      navigate({ to: "/projects", search: {}, replace: true });
+      void navigate({ to: "/projects", search: { tab: "projects" } as never, replace: true });
     }
   }, [search.tab, search.add, search.materialId, navigate, setTab]);
 
   const listParams = new URLSearchParams({ page_size: "100" });
   if (archived) listParams.set("archived", "true");
-  if (status) listParams.set("status", status);
-  if (q) listParams.set("q", q);
+  else if (status) listParams.set("status", status);
+  if (q.trim()) listParams.set("q", q.trim());
+
   const query = useQuery({
     queryKey: ["projects", status, q, archived],
     queryFn: () => get<AnyRec>(`/api/v1/projects?${listParams}`),
+    enabled: tab === "projects",
   });
-  const items = query.data?.items || [];
+  const items: AnyRec[] = query.data?.items || [];
+
   const types: string[] = me.data?.settings?.project_types?.length
-    ? me.data.settings.project_types : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+    ? me.data.settings.project_types
+    : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+
+  const closeAddSheet = () => {
+    setAddOpen(false);
+    setPreselectMaterialId(null);
+    setPreselectQty("");
+    setNameError("");
+  };
 
   const create = useMutation({
     mutationFn: async () => {
-      const p = await post<AnyRec>("/api/v1/projects", { name: name.trim(), project_type: type, size });
+      const p = await post<AnyRec>("/api/v1/projects", {
+        name: name.trim(),
+        project_type: type,
+        size: size.trim(),
+      });
       if (file) await uploadMedia(file, "project", p.id);
       if (preselectMaterial) {
+        const pq = parseDecimal(preselectQty);
         await post(`/api/v1/projects/${p.id}/materials`, {
           material_id: preselectMaterial.id,
-          planned_qty: preselectQty.trim() ? preselectQty.trim().replace(",", ".") : "0",
+          planned_qty: pq !== null && pq > 0 ? String(pq) : "0",
           unit: preselectMaterial.base_unit,
           planned_unit_cost: preselectMaterial.unit_cost || null,
         });
@@ -96,145 +142,492 @@ export function ProjectsPage() {
     },
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
-      setAddOpen(false); setName(""); setNameError(""); setSize(""); setFile(null);
-      setPreselectMaterialId(null); setPreselectQty("");
+      qc.invalidateQueries({ queryKey: ["shopping"] });
+      setName("");
+      setSize("");
+      setFile(null);
+      closeAddSheet();
       toast(t("Изделие создано"));
-      navigate({ to: "/projects/$id", params: { id: p.id } });
+      void navigate({ to: "/projects/$id", params: { id: p.id } });
     },
-    onError: (e) => toast(e instanceof Error ? e.message : t("Ошибка"), "error"),
   });
 
   return (
-    <div>
-      <div className="mb-4">
-        <Segmented label={t("Изделия")} value={tab as "projects" | "orders"} onChange={(v) => setTab(v)}
-          options={[{ value: "projects", label: t("Изделия") }, { value: "orders", label: t("orders.title") }]} />
-      </div>
-      {tab === "orders" ? <OrdersSection autoOpenAdd={openOrderAdd} onAutoOpenHandled={() => setOpenOrderAdd(false)} /> : (<>
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Изделия")}</h1>
-          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">{t("Изделия: идеи, в работе и готовые")}</p>
-        </div>
-        <GhostButton className="shrink-0" onClick={() => setAddOpen(true)}><Plus size={18} /> {t("Новое")}</GhostButton>
-      </div>
-      <div className="mb-4 flex items-center gap-2">
-        <label className="relative min-w-0 flex-1">
-          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]" />
-          <input className={`${inputCls} rounded-full! pl-11`} placeholder={t("Поиск изделий…")}
-            value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Поиск изделий")} />
-        </label>
-        <FilterButton className="md:hidden" count={(status ? 1 : 0) + (archived ? 1 : 0)}
-          onClick={() => { setDraftStatus(status); setDraftArchived(archived); setFilterOpen(true); }} />
-      </div>
-      <div className="no-scrollbar mb-4 hidden gap-2 overflow-x-auto pb-1 md:flex md:flex-wrap md:overflow-visible md:pb-0">
-        <Pill active={!status} onClick={() => setStatus("")}>{t("Все")}</Pill>
-        {Object.entries(PROJECT_STATUSES).filter(([k]) => k !== "archived").map(([k, v]) => (
-          <Pill key={k} active={status === k} onClick={() => setStatus(k)}>{v}</Pill>
-        ))}
-      </div>
-      {query.isPending ? <SkeletonGrid /> :
-        query.isError ? <ErrorState message={t("Не удалось загрузить изделия")} onRetry={() => query.refetch()} /> :
-        items.length === 0 ? (
-          <EmptyState title={(status || q) ? t("Ничего не найдено") : t("У каждого изделия есть история")}
-            text={(status || q) ? t("Измените поиск или фильтры.") : t("Начните с первой идеи: добавьте название и фотографию референса.")}
-            action={(status || q)
-              ? <GhostButton onClick={() => { setStatus(""); setQ(""); }}>{t("Сбросить")}</GhostButton>
-              : <PrimaryButton onClick={() => setAddOpen(true)}>{t("Создать изделие")}</PrimaryButton>} />
+    <Stack spacing={2}>
+      {/* На десктопе отдельные разделы в левом Rail; на мобильном компактный переключатель */}
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
+        {isDesktop ? (
+          <Typography variant="h1">{tab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
         ) : (
-          <div className="card-grid">
-            {items.map((p: AnyRec) => (
-              <div key={p.id} className="md3-card">
-                <Link to="/projects/$id" params={{ id: p.id }} className="block flex-1">
-                  <ImgWithFallback src={p.primary_media_url} alt={p.name} />
-                  <div className="p-3">
-                    <span className="rounded-full bg-[var(--color-bg)] px-2 py-0.5 text-xs font-semibold">
-                      {p.archived ? t("В архиве") : PROJECT_STATUSES[p.status] || p.status}
-                    </span>
-                    <h3 className="mt-1 font-semibold">{p.name}</h3>
-                    <p className="text-sm text-[var(--color-muted)]">
-                      {p.project_type}{p.size ? `, ${p.size}` : ""}, {durationRu(p.total_work_seconds || 0)}
-                    </p>
-                  </div>
-                </Link>
-                <div className="px-3 pb-3">
-                  <GhostButton className="w-full" onClick={async () => {
-                    const copy = await post<AnyRec>(`/api/v1/projects/${p.id}/duplicate`, {});
-                    qc.invalidateQueries({ queryKey: ["projects"] });
-                    navigate({ to: "/projects/$id", params: { id: copy.id } });
-                  }}><Copy size={16} /> {t("Повторить")}</GhostButton>
-                </div>
-              </div>
-            ))}
-          </div>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={tab}
+            onChange={(_e, next) => {
+              if (next) {
+                setTab(next);
+                void navigate({ to: "/projects", search: { tab: next } as never, replace: true });
+              }
+            }}
+            aria-label={t("Изделия")}
+          >
+            <ToggleButton value="projects">{t("Изделия")}</ToggleButton>
+            <ToggleButton value="orders">{t("orders.title")}</ToggleButton>
+          </ToggleButtonGroup>
         )}
 
-      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
-        <div>
-          <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="project-status-filter-label">{t("Статус")}</p>
-          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="project-status-filter-label">
-            <Pill active={!draftStatus} onClick={() => setDraftStatus("")}>{t("Все")}</Pill>
-            {Object.entries(PROJECT_STATUSES).filter(([k]) => k !== "archived").map(([k, v]) => (
-              <Pill key={k} active={draftStatus === k} onClick={() => setDraftStatus(k)}>{v}</Pill>
-            ))}
-          </div>
-          <Pill active={draftArchived} onClick={() => setDraftArchived((v) => !v)}>{t("Архив")}</Pill>
-        </div>
-        <SheetActions className="flex gap-2">
-          <GhostButton className="flex-1" onClick={() => { setDraftStatus(""); setDraftArchived(false); }}>{t("Сбросить")}</GhostButton>
-          <PrimaryButton className="flex-1" onClick={() => { setStatus(draftStatus); setArchived(draftArchived); setFilterOpen(false); }}>{t("Показать")}</PrimaryButton>
-        </SheetActions>
-      </Sheet>
-      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Новое изделие")}>
-        <form className="space-y-4" noValidate onSubmit={(e) => {
-          e.preventDefault();
-          if (!name.trim()) { setNameError(t("Укажите название")); return; }
-          setNameError(""); create.mutate();
-        }}>
-          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[var(--color-line)] py-4 text-center">
-            <Camera size={24} className="text-[var(--color-muted)]" />
-            <span className="font-medium">{t("Фото или референс")}</span>
-            <input type="file" accept="image/*" capture="environment" className="sr-only" aria-label={t("Фото изделия")}
-              onChange={(e) => setFile(e.target.files?.[0] || null)} />
-            {file && <span className="text-sm text-[var(--color-muted)]">{file.name}</span>}
-          </label>
-          <Field label={t("Название")} error={nameError}>
-            <input className={inputCls} value={name}
-              onChange={(e) => { setName(e.target.value); setNameError(""); }} placeholder={t("Например, льняное платье")} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Тип изделия")}>
-              <Select className={inputCls} value={type} onChange={(e) => setType(e.target.value)} aria-label={t("Тип изделия")}>
-                {types.map((t) => <option key={t} value={t}>{t}</option>)}
-              </Select>
-            </Field>
-            <Field label={t("Размер")}><input className={inputCls} value={size} onChange={(e) => setSize(e.target.value)} placeholder="44–46" /></Field>
-          </div>
-          {preselectMaterial && (
-            <div className="space-y-2 rounded-md border border-[var(--color-line)] bg-[var(--color-bg)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-medium">{t("Ткань")}: {preselectMaterial.name}</span>
-                <button type="button" aria-label={t("Убрать материал")}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--color-muted)]"
-                  onClick={() => { setPreselectMaterialId(null); setPreselectQty(""); }}>
-                  <X size={16} />
-                </button>
-              </div>
-              <Field label={t("Плановое количество, {{unit}}", { unit: UNITS[preselectMaterial.base_unit] || preselectMaterial.base_unit })}>
-                <input className={inputCls} inputMode="decimal" value={preselectQty}
-                  onChange={(e) => setPreselectQty(e.target.value)} placeholder="2,2" />
-              </Field>
-            </div>
+        <Button
+          variant="contained"
+          size={isDesktop ? "medium" : "small"}
+          startIcon={<AddIcon />}
+          onClick={() => {
+            if (tab === "orders") setOpenOrderAdd(true);
+            else setAddOpen(true);
+          }}
+          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+        >
+          {isDesktop
+            ? tab === "orders"
+              ? t("orders.newOrder")
+              : t("Новое изделие")
+            : tab === "orders"
+              ? t("Заказ")
+              : t("Изделие")}
+        </Button>
+      </Stack>
+
+      {tab === "orders" ? (
+        <OrdersSection
+          autoOpenAdd={openOrderAdd}
+          onAutoOpenHandled={() => setOpenOrderAdd(false)}
+        />
+      ) : (
+        <>
+          <TextField
+            placeholder={t("Поиск изделий…")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            size="small"
+            fullWidth
+            slotProps={{
+              htmlInput: { "aria-label": t("Поиск изделий") },
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon fontSize="small" color="action" />
+                  </InputAdornment>
+                ),
+                endAdornment: q ? (
+                  <InputAdornment position="end">
+                    <IconButton size="small" aria-label={t("Очистить поиск")} onClick={() => setQ("")}>
+                      <CloseIcon fontSize="small" />
+                    </IconButton>
+                  </InputAdornment>
+                ) : null,
+              },
+            }}
+          />
+
+          <Box
+            className="no-scrollbar"
+            sx={{
+              display: "flex",
+              gap: 1,
+              overflowX: { xs: "auto", md: "visible" },
+              flexWrap: { xs: "nowrap", md: "wrap" },
+              pb: 0.25,
+              pr: { xs: 2.5, md: 0 },
+              WebkitMaskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
+              maskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
+            }}
+          >
+            <Chip
+              label={t("Все")}
+              clickable
+              color={!status && !archived ? "primary" : "default"}
+              variant={!status && !archived ? "filled" : "outlined"}
+              onClick={() => {
+                setStatus("");
+                setArchived(false);
+              }}
+              sx={{ flexShrink: 0 }}
+            />
+            {Object.entries(PROJECT_STATUSES)
+              .filter(([k]) => k !== "archived")
+              .map(([k, v]) => (
+                <Chip
+                  key={k}
+                  label={v}
+                  clickable
+                  color={!archived && status === k ? "primary" : "default"}
+                  variant={!archived && status === k ? "filled" : "outlined"}
+                  onClick={() => {
+                    setArchived(false);
+                    setStatus(status === k ? "" : k);
+                  }}
+                  sx={{ flexShrink: 0 }}
+                />
+              ))}
+            <Chip
+              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+              label={t("Архив")}
+              clickable
+              color={archived ? "primary" : "default"}
+              variant={archived ? "filled" : "outlined"}
+              onClick={() => setArchived((v) => !v)}
+              sx={{ flexShrink: 0 }}
+            />
+          </Box>
+
+          {query.isPending ? (
+            <Grid container spacing={1.5}>
+              {[0, 1, 2, 3].map((i) => (
+                <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
+                  <Card>
+                    <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 3", width: "100%", height: "auto" }} />
+                    <CardContent sx={{ p: 1.5 }}>
+                      <Skeleton width="75%" />
+                      <Skeleton width="50%" />
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          ) : query.isError ? (
+            <Alert
+              severity="error"
+              action={
+                <Button color="inherit" size="small" onClick={() => void query.refetch()}>
+                  {t("common.retry")}
+                </Button>
+              }
+            >
+              {t("Не удалось загрузить изделия")}
+            </Alert>
+          ) : items.length === 0 ? (
+            <EmptyState
+              icon={<ContentCutOutlinedIcon />}
+              title={status || q || archived ? t("Ничего не найдено") : t("У каждого изделия есть история")}
+              text={
+                status || q || archived
+                  ? t("Измените поиск или фильтры.")
+                  : t("Начните с первой идеи: добавьте название и фотографию референса.")
+              }
+              action={
+                status || q || archived ? (
+                  <Button
+                    variant="outlined"
+                    onClick={() => {
+                      setStatus("");
+                      setQ("");
+                      setArchived(false);
+                    }}
+                  >
+                    {t("Сбросить")}
+                  </Button>
+                ) : (
+                  <Button variant="contained" onClick={() => setAddOpen(true)}>
+                    {t("Создать изделие")}
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <Grid container spacing={1.5}>
+              {items.map((p) => {
+                const statusChip = (
+                  <Chip
+                    size="small"
+                    label={p.archived ? t("В архиве") : PROJECT_STATUSES[p.status] || p.status}
+                    sx={{
+                      height: 22,
+                      fontSize: "0.7rem",
+                      fontWeight: 600,
+                      flexShrink: 0,
+                      bgcolor:
+                        p.status === "completed"
+                          ? theme.md3.successContainer
+                          : p.status === "in_progress"
+                            ? theme.md3.primaryContainer
+                            : theme.md3.surfaceContainerLow,
+                      color:
+                        p.status === "completed"
+                          ? theme.md3.onSuccessContainer
+                          : p.status === "in_progress"
+                            ? theme.md3.onPrimaryContainer
+                            : theme.md3.onSurface,
+                    }}
+                  />
+                );
+                const metaText = [
+                  p.project_type,
+                  p.size ? t("размер {{size}}", { size: p.size }).replace(" ", "\u00A0") : "",
+                  p.total_work_seconds ? durationRu(p.total_work_seconds) : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ");
+                const orderDeadlineShort = p.order_deadline
+                  ? dateRu(p.order_deadline).replace(/\s*\d{4}\s*г\.?$/, "")
+                  : "";
+                return (
+                  <Grid key={p.id} size={{ xs: 12, md: 6 }}>
+                    <Card sx={{ height: "100%", display: "flex", flexDirection: "row", alignItems: "stretch" }}>
+                      <Box
+                        role="link"
+                        tabIndex={0}
+                        aria-label={p.name}
+                        onClick={() => void navigate({ to: "/projects/$id", params: { id: p.id } })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            void navigate({ to: "/projects/$id", params: { id: p.id } });
+                          }
+                        }}
+                        sx={{ flexShrink: 0, cursor: "pointer", display: "flex" }}
+                      >
+                        {p.primary_media_url ? (
+                          <Box
+                            component="img"
+                            src={apiUrl(p.primary_media_url)}
+                            alt={p.name}
+                            sx={{
+                              width: 88,
+                              height: "100%",
+                              minHeight: 88,
+                              objectFit: "cover",
+                              display: "block",
+                            }}
+                          />
+                        ) : (
+                          <Box
+                            sx={{
+                              width: 64,
+                              minHeight: 88,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              bgcolor: theme.md3.surfaceContainerLow,
+                              color: theme.md3.onSurfaceVariant,
+                            }}
+                          >
+                            <ContentCutOutlinedIcon fontSize="small" />
+                          </Box>
+                        )}
+                      </Box>
+                      <Box
+                        sx={{
+                          p: 1.25,
+                          pr: 0.5,
+                          flex: 1,
+                          minWidth: 0,
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "center",
+                          gap: 0.25,
+                        }}
+                      >
+                        <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
+                          <Typography
+                            variant="subtitle1"
+                            noWrap
+                            onClick={() => void navigate({ to: "/projects/$id", params: { id: p.id } })}
+                            sx={{ fontWeight: 600, flex: 1, minWidth: 0, cursor: "pointer", lineHeight: 1.25 }}
+                          >
+                            {p.name}
+                          </Typography>
+                          {statusChip}
+                          <IconButton
+                            size="small"
+                            aria-label={t("Действия")}
+                            onClick={(e) => {
+                              setCardMenu({ anchor: e.currentTarget, project: p });
+                            }}
+                          >
+                            <MoreVertIcon fontSize="small" />
+                          </IconButton>
+                        </Stack>
+                        {metaText && (
+                          <Typography variant="caption" color="text.secondary" sx={{ display: "block", pr: 1 }}>
+                            {metaText}
+                          </Typography>
+                        )}
+                        {p.order_client_name && (
+                          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", pr: 1 }}>
+                            {t("Заказ")}: {p.order_client_name}
+                            {orderDeadlineShort ? `, ${t("срок")} ${orderDeadlineShort}` : ""}
+                          </Typography>
+                        )}
+                      </Box>
+                    </Card>
+                  </Grid>
+                );
+              })}
+            </Grid>
           )}
-          <p className="text-sm text-[var(--color-muted)]">
-            {t("Почасовая ставка скопирована из настроек")}{me.data?.settings?.hourly_rate ? `: ${me.data.settings.hourly_rate} ₸/ч` : t("(не задана, укажите в Профиле)")}.
-          </p>
-          <SheetActions>
-            <PrimaryButton type="submit" disabled={create.isPending || !name.trim()} className="w-full">{t("Создать")}</PrimaryButton>
-          </SheetActions>
-        </form>
-      </Sheet>
-      </>)}
-    </div>
+        </>
+      )}
+
+      {/* Компактное меню карточки изделия вместо тяжёлых кнопок «Повторить» на каждой карточке */}
+      <Menu
+        anchorEl={cardMenu?.anchor || null}
+        open={Boolean(cardMenu)}
+        onClose={() => setCardMenu(null)}
+      >
+        <MenuItem
+          onClick={async () => {
+            const proj = cardMenu?.project;
+            setCardMenu(null);
+            if (!proj) return;
+            const copy = await post<AnyRec>(`/api/v1/projects/${proj.id}/duplicate`, {});
+            qc.invalidateQueries({ queryKey: ["projects"] });
+            void navigate({ to: "/projects/$id", params: { id: copy.id } });
+          }}
+        >
+          <ListItemIcon>
+            <ContentCopyOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("Повторить")}</ListItemText>
+        </MenuItem>
+        {cardMenu?.project && (
+          <MenuItem
+            onClick={async () => {
+              const proj = cardMenu.project;
+              setCardMenu(null);
+              await patch(`/api/v1/projects/${proj.id}`, {
+                status: proj.archived ? "idea" : "archived",
+              });
+              qc.invalidateQueries({ queryKey: ["projects"] });
+              toast(proj.archived ? t("Изделие восстановлено из архива") : t("Изделие в архиве"));
+            }}
+          >
+            <ListItemIcon>
+              <ArchiveOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>
+              {cardMenu.project.archived ? t("Восстановить из архива") : t("Архивировать")}
+            </ListItemText>
+          </MenuItem>
+        )}
+      </Menu>
+
+      {/* Создание изделия */}
+      <ResponsiveSheet
+        open={addOpen}
+        onClose={closeAddSheet}
+        title={t("Новое изделие")}
+        maxWidth="xs"
+        footer={
+          <Button
+            variant="contained"
+            fullWidth
+            disabled={create.isPending || !name.trim()}
+            onClick={() => {
+              if (!name.trim()) {
+                setNameError(t("Укажите название"));
+                return;
+              }
+              setNameError("");
+              create.mutate();
+            }}
+          >
+            {create.isPending ? t("Сохранение…") : t("Создать")}
+          </Button>
+        }
+      >
+        <Stack spacing={2}>
+          <Button
+            component="label"
+            variant="outlined"
+            startIcon={<PhotoCameraOutlinedIcon />}
+            sx={{ borderStyle: "dashed", justifyContent: "center" }}
+          >
+            {file ? file.name : t("Фото или референс")}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+            />
+          </Button>
+          <TextField
+            label={t("Название")}
+            placeholder={t("Например, льняное платье")}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameError("");
+            }}
+            error={!!nameError}
+            helperText={nameError}
+            fullWidth
+          />
+          <Stack direction="row" spacing={1.5}>
+            <FormControl fullWidth>
+              <InputLabel id="new-proj-type-label">{t("Тип изделия")}</InputLabel>
+              <Select
+                labelId="new-proj-type-label"
+                label={t("Тип изделия")}
+                value={type}
+                onChange={(e) => setType(String(e.target.value))}
+              >
+                {types.map((pt) => (
+                  <MenuItem key={pt} value={pt}>
+                    {pt}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <TextField
+              label={t("Размер")}
+              placeholder="44–46"
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              sx={{ width: 140 }}
+            />
+          </Stack>
+          {preselectMaterial && (
+            <Box
+              sx={{
+                p: 1.5,
+                borderRadius: 3,
+                bgcolor: theme.md3.surfaceContainerLow,
+              }}
+            >
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                  {t("Ткань")}: {preselectMaterial.name}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label={t("Убрать материал")}
+                  onClick={() => {
+                    setPreselectMaterialId(null);
+                    setPreselectQty("");
+                  }}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+              <TextField
+                size="small"
+                label={t("Плановое количество, {{unit}}", {
+                  unit: UNITS[preselectMaterial.base_unit] || preselectMaterial.base_unit,
+                })}
+                placeholder="2,2"
+                value={preselectQty}
+                onChange={(e) => setPreselectQty(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                fullWidth
+              />
+            </Box>
+          )}
+          <Typography variant="caption" color="text.secondary">
+            {t("Почасовая ставка скопирована из настроек")}
+            {me.data?.settings?.hourly_rate ? `: ${money(me.data.settings.hourly_rate)}${t("/ч")}` : ""}
+          </Typography>
+        </Stack>
+      </ResponsiveSheet>
+    </Stack>
   );
 }

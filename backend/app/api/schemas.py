@@ -8,6 +8,28 @@ from pydantic import BaseModel, Field
 class LoginIn(BaseModel):
     username: str
     password: str
+    email: str | None = None
+
+
+class RegisterIn(BaseModel):
+    username: str
+    password: str
+    email: str | None = None
+    display_name: str = ""
+
+
+class PasswordResetRequestIn(BaseModel):
+    identifier: str
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str
+    new_password: str
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class TestEmailIn(BaseModel):
@@ -16,6 +38,7 @@ class TestEmailIn(BaseModel):
 
 class SettingsPatch(BaseModel):
     display_name: str | None = None
+    email: str | None = None
     currency: str | None = None
     timezone: str | None = None
     hourly_rate: Decimal | None = None
@@ -124,6 +147,21 @@ class ProjectIn(BaseModel):
     planned_deadline: datetime | None = None
     tags: list[str] = Field(default_factory=list)
     notes: str = ""
+    hourly_rate: Decimal | None = None
+    planned_duration_seconds: int | None = None
+    primary_media_id: str | None = None
+    archived: bool | None = None
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = None
+    project_type: str | None = None
+    size: str | None = None
+    description: str | None = None
+    status: str | None = None
+    planned_deadline: datetime | None = None
+    tags: list[str] | None = None
+    notes: str | None = None
     hourly_rate: Decimal | None = None
     planned_duration_seconds: int | None = None
     primary_media_id: str | None = None

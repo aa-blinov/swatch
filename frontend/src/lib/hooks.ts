@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { get } from "./api";
-import type { AnyRec } from "./api";
+import { get, type AnyRec } from "./api";
 
 export function useMe() {
   return useQuery({
@@ -19,27 +18,38 @@ export function useCategories() {
   });
 }
 
-export function useStages() {
+export function useStages(enabled = true) {
   return useQuery({
     queryKey: ["work-stages"],
     queryFn: () => get<AnyRec[]>("/api/v1/work-stages"),
+    enabled,
+  });
+}
+
+export function useStorageLocations() {
+  return useQuery({
+    queryKey: ["storage"],
+    queryFn: () => get<AnyRec[]>("/api/v1/storage-locations"),
   });
 }
 
 export type ToastKind = "success" | "error" | "info";
 
-/** Состояние списка (поиск/фильтры) переживает переход в карточку и обратно. */
 export function usePersistentState<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
     try {
       const raw = sessionStorage.getItem(key);
-      return raw ? JSON.parse(raw) as T : initial;
+      return raw ? (JSON.parse(raw) as T) : initial;
     } catch {
       return initial;
     }
   });
   useEffect(() => {
-    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* noop */ }
+    try {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* noop */
+    }
   }, [key, value]);
   return [value, setValue] as const;
 }

@@ -1,524 +1,1408 @@
+import AddIcon from "@mui/icons-material/Add";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import FileUploadOutlinedIcon from "@mui/icons-material/FileUploadOutlined";
+import FolderZipOutlinedIcon from "@mui/icons-material/FolderZipOutlined";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
+import StorageOutlinedIcon from "@mui/icons-material/StorageOutlined";
+import WifiOffOutlinedIcon from "@mui/icons-material/WifiOffOutlined";
+import Accordion from "@mui/material/Accordion";
+import AccordionDetails from "@mui/material/AccordionDetails";
+import AccordionSummary from "@mui/material/AccordionSummary";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardActionArea from "@mui/material/CardActionArea";
+import CardContent from "@mui/material/CardContent";
+import Checkbox from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
+import Collapse from "@mui/material/Collapse";
+import Divider from "@mui/material/Divider";
+import FormControl from "@mui/material/FormControl";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Grid from "@mui/material/Grid";
+import IconButton from "@mui/material/IconButton";
+import InputLabel from "@mui/material/InputLabel";
+import LinearProgress from "@mui/material/LinearProgress";
+import List from "@mui/material/List";
+import ListItem from "@mui/material/ListItem";
+import ListItemButton from "@mui/material/ListItemButton";
+import ListItemText from "@mui/material/ListItemText";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
+import Skeleton from "@mui/material/Skeleton";
+import Stack from "@mui/material/Stack";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
+import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Camera, Download, FileUp, LogOut, Plus, Scissors, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import {
-  Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
-
-import {
-  ConfirmDialog, Field, FilterButton, GhostButton, ImgWithFallback, Pill, PrimaryButton, Select, Sheet, inputCls, SheetActions } from "../../components/ui";
-import { api, del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { SEED_PRESETS, getSeedColor, setSeedColor } from "../../lib/dynamic-color";
-import i18n, { changeLanguage } from "../../lib/i18n";
-import { MATERIAL_TYPES, PROJECT_STATUSES, UNITS, dateRu, durationRu, money, num, setCurrency } from "../../lib/format";
-import { useCategories, useMe, useStages, toast, usePersistentState } from "../../lib/hooks";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ResponsiveSheet } from "../../components/ResponsiveSheet";
+import { SwatchImage } from "../../components/SwatchImage";
+import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { currencySymbol, setCurrency } from "../../lib/currency";
+import { parseDecimal } from "../../lib/decimal";
+import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from "../../lib/format";
+import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
+import { mutateOfflineSafe } from "../../lib/offline";
+import i18n, { changeLanguage } from "../../lib/i18n";
 import { queryClient } from "../../lib/query-client";
+import { apiUrl, openExternal } from "../../platform";
+import { SEED_PRESETS } from "../../theme/md3";
+import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
 
 const TABS = [
-  ["stats", "Итоги"], ["shopping", "Покупки"], ["patterns", "Выкройки"],
-  ["history", "История"], ["settings", "Настройки"],
+  ["stats", "Итоги"],
+  ["shopping", "Покупки"],
+  ["patterns", "Выкройки"],
+  ["history", "История"],
+  ["settings", "Настройки"],
 ] as const;
 
 const PERIODS = [
-  ["month", "Месяц"], ["quarter", "Квартал"], ["year", "Год"],
-  ["all", "Всё время"], ["custom", "Свой период"],
+  ["month", "Месяц"],
+  ["quarter", "Квартал"],
+  ["year", "Год"],
+  ["all", "Всё"],
+  ["custom", "Даты"],
 ] as const;
 
-function StatsTab() {
-  const { t } = useTranslation();
-  const [period, setPeriod] = usePersistentState("swatch.stats.period", "all");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
-  const [draftPeriod, setDraftPeriod] = useState(period);
-  const [draftFrom, setDraftFrom] = useState(customFrom);
-  const [draftTo, setDraftTo] = useState(customTo);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const analyticsUrl = period === "custom" && customFrom && customTo
-    ? `/api/v1/analytics?period=custom&from=${customFrom}T00:00:00&to=${customTo}T23:59:59`
-    : `/api/v1/analytics?period=${period === "custom" ? "all" : period}`;
-  const q = useQuery({ queryKey: ["analytics", analyticsUrl], queryFn: () => get<AnyRec>(analyticsUrl) });
-  if (q.isPending) return <p className="text-[var(--color-muted)]">{t("Загрузка статистики…")}</p>;
-  if (q.isError || !q.data) return <p>{t("Не удалось загрузить статистику.")}</p>;
-  const a = q.data;
-  const purchases = Object.entries(a.purchases_by_month || {}).map(([month, value]) => ({ month, value }));
-  const stages = Object.entries(a.by_stage || {}).map(([name, seconds]) => ({ name, hours: Math.round((Number(seconds) / 360) ) / 10 }));
-  const kpis: [string, string][] = [
-    ["Стоимость запасов", money(a.inventory_value)],
-    ["Зарезервировано", money(a.reserved_value)],
-    ["Ткани, м", num(a.fabric_metres)],
-    ["Материалов", num(a.materials_total)],
-    ["Активных проектов", num(a.active_projects)],
-    ["Завершено изделий", num(a.completed_projects)],
-    ["Средняя себестоимость", a.avg_project_cost ? money(a.avg_project_cost) : "—"],
-    ["Рабочее время", durationRu(a.total_work_seconds || 0)],
-    ["Среднее время пошива", a.completed_projects ? durationRu(a.avg_project_seconds) : "—"],
-    ["Списано материалов", money(a.consumed_material_value)],
-    ["Стоимость своего труда", money(a.labor_value)],
-  ];
+function KpiItem({
+  label,
+  value,
+  sub,
+  alertSub,
+  errorSub,
+  onAlertClick,
+}: {
+  label: string;
+  value: string;
+  sub?: ReactNode;
+  alertSub?: ReactNode;
+  errorSub?: boolean;
+  onAlertClick?: () => void;
+}) {
   return (
-    <div>
-      <div className="mb-4 flex items-center justify-between gap-2 md:hidden">
-        <span className="min-w-0 truncate text-sm font-medium text-[var(--color-muted)]">
-          {t("Период")}: {t(PERIODS.find(([k]) => k === period)?.[1] || "Всё время")}
-        </span>
-        <FilterButton count={period === "all" ? 0 : 1} onClick={() => {
-          setDraftPeriod(period); setDraftFrom(customFrom); setDraftTo(customTo); setFilterOpen(true);
-        }} />
-      </div>
-      <div className="mb-4 hidden flex-wrap items-center gap-2 md:flex">
-        {PERIODS.map(([k, v]) => (
-          <Pill key={k} active={period === k} onClick={() => setPeriod(k)}>{t(v)}</Pill>
-        ))}
-        {period === "custom" && (
-          <span className="flex flex-wrap items-center gap-2">
-            <input type="date" className={`${inputCls} w-auto rounded-full!`} value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label={t("Дата начала периода")} />
-            <span className="text-[var(--color-muted)]">—</span>
-            <input type="date" className={`${inputCls} w-auto rounded-full!`} value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label={t("Дата окончания периода")} />
-          </span>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-        {kpis.map(([label, v]) => (
-          <div key={t(label)} className="rounded-md bg-[var(--color-surface)] p-4">
-            <div className="text-xl font-bold tabular-nums tracking-tight">{v}</div>
-            <div className="text-sm text-[var(--color-muted)]">{t(label)}</div>
-          </div>
-        ))}
-      </div>
-
-      {a.orders && a.orders.total > 0 && (
-        <section className="mt-6 rounded-md bg-[var(--color-surface)] p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="font-display text-2xl">{t("Заказы клиентов")}</h3>
-            <Link to="/projects" search={{ tab: "orders" } as any}
-              className="text-sm font-medium text-[var(--color-primary)] underline">
-              {t("Открыть заказы")}
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <div className="rounded-md bg-[var(--color-bg)] p-3">
-              <div className="text-xl font-bold tabular-nums">{num(a.orders.active)}</div>
-              <div className="text-sm text-[var(--color-muted)]">{t("Активных заказов")}</div>
-              {a.orders.overdue > 0 && (
-                <div className="mt-1 text-xs font-semibold text-[var(--color-error)]">
-                  {t("просрочено {{count}}", { count: a.orders.overdue })}
-                </div>
-              )}
-            </div>
-            <div className="rounded-md bg-[var(--color-bg)] p-3">
-              <div className="text-xl font-bold tabular-nums">{money(a.orders.revenue)}</div>
-              <div className="text-sm text-[var(--color-muted)]">{t("Выручка")}</div>
-            </div>
-            <div className="rounded-md bg-[var(--color-bg)] p-3">
-              <div className="text-xl font-bold tabular-nums">{money(a.orders.balance_due)}</div>
-              <div className="text-sm text-[var(--color-muted)]">{t("Ожидают оплаты")}</div>
-            </div>
-            <div className="rounded-md bg-[var(--color-bg)] p-3">
-              <div className="text-xl font-bold tabular-nums">
-                {a.orders.profit !== null && a.orders.profit !== undefined ? money(a.orders.profit) : "—"}
-              </div>
-              <div className="text-sm text-[var(--color-muted)]">{t("Прибыль по заказам")}</div>
-            </div>
-          </div>
-        </section>
+    <Box>
+      <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+        {value}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+        {label}
+      </Typography>
+      {sub && (
+        <Typography variant="caption" sx={{ display: "block", color: errorSub ? "error.main" : "text.secondary", fontWeight: errorSub ? 600 : 400 }}>
+          {sub}
+        </Typography>
       )}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-md bg-[var(--color-surface)] p-4">
-          <h3 className="font-display text-xl">{t("Покупки по месяцам, ₸")}</h3>
-          {purchases.length ? (
-            <div className="mt-3 h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={purchases}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="month" />
-                  <YAxis width={64} tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${num(v / 1000)} ${t("тыс.")}` : String(v))} />
-                  <Tooltip formatter={(v: number) => money(v)} />
-                  <Bar dataKey="value" fill="var(--color-primary)" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <p className="mt-2 text-[var(--color-muted)]">{t("Покупок в периоде пока нет.")}</p>}
-          <p className="mt-2 text-xs text-[var(--color-muted)]">{t("Закупки отделены от стоимости списанных материалов и расчётной стоимости труда.")}</p>
-        </section>
-        <section className="rounded-md bg-[var(--color-surface)] p-4">
-          <h3 className="font-display text-xl">{t("Время по этапам, ч")}</h3>
-          <ul className="mt-3 space-y-2">
-            {stages.map((s) => (
-              <li key={s.name}>
-                <div className="flex justify-between text-sm"><span>{s.name}</span><strong>{num(s.hours)}</strong></div>
-                <div className="h-2 overflow-hidden rounded-full bg-[var(--color-bg)]">
-                  <div className="h-full rounded-full bg-[var(--color-powder)]" style={{ width: `${Math.min(100, (s.hours / Math.max(1, ...stages.map((x) => x.hours))) * 100)}%` }} />
-                </div>
-              </li>
-            ))}
-            {!stages.length && <li className="text-[var(--color-muted)]">{t("Рабочих сессий в периоде нет.")}</li>}
-          </ul>
-          <h3 className="mt-4 font-semibold">{t("Материалы по категориям")}</h3>
-          <p className="mt-1 text-sm text-[var(--color-muted)]">
-            {Object.entries(a.by_category || {}).map(([k, v]) => `${k}: ${v}`).join(", ") || "—"}
-          </p>
-        </section>
-      </div>
-
-      {(a.stale_materials || []).length > 0 && (
-        <section className="mt-6">
-          <h3 className="font-display text-2xl">{t("Давно без использования")}</h3>
-          <div className="card-grid mt-3">
-            {a.stale_materials.map((m: AnyRec) => (
-              <div key={m.id} className="md3-card flex flex-col">
-                <Link to="/materials/$id" params={{ id: m.id }} className="block flex-1">
-                  <ImgWithFallback src={m.primary_media_url} alt={m.name} />
-                  <div className="p-3 text-sm">{m.name}, {t("не использовалась")} {num(m.days_unused)} {t("дн.")}</div>
-                </Link>
-                <div className="px-3 pb-3">
-                  <Link to="/projects" search={{ add: "project", materialId: m.id } as any}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[var(--color-line)] px-3 text-sm font-medium transition hover:bg-[var(--color-bg)]">
-                    <Scissors size={16} aria-hidden="true" /> {t("Создать изделие")}
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+      {alertSub && (
+        onAlertClick ? (
+          <Typography
+            component="button"
+            type="button"
+            variant="caption"
+            onClick={onAlertClick}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.25,
+              border: 0,
+              bgcolor: "transparent",
+              p: 0,
+              mt: 0.15,
+              fontFamily: "inherit",
+              color: "error.main",
+              fontWeight: 600,
+              cursor: "pointer",
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            {alertSub} ›
+          </Typography>
+        ) : (
+          <Typography variant="caption" sx={{ display: "block", color: "error.main", fontWeight: 600 }}>
+            {alertSub}
+          </Typography>
+        )
       )}
-      <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title={t("Фильтры")}>
-        <div>
-          <p className="mb-2 text-sm font-medium text-[var(--color-muted)]" id="stats-period-label">{t("Период")}</p>
-          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="stats-period-label">
-            {PERIODS.map(([k, v]) => (
-              <Pill key={k} active={draftPeriod === k} onClick={() => setDraftPeriod(k)}>{t(v)}</Pill>
-            ))}
-          </div>
-        </div>
-        {draftPeriod === "custom" && (
-          <div className="mt-4">
-            <p className="mb-2 text-sm font-medium text-[var(--color-muted)]">{t("Свой период")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <input type="date" className={inputCls} value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} aria-label={t("Дата начала периода")} />
-              <input type="date" className={inputCls} value={draftTo} onChange={(e) => setDraftTo(e.target.value)} aria-label={t("Дата окончания периода")} />
-            </div>
-          </div>
-        )}
-        <SheetActions className="flex gap-2">
-          <GhostButton className="flex-1" onClick={() => { setDraftPeriod("all"); setDraftFrom(""); setDraftTo(""); }}>{t("Сбросить")}</GhostButton>
-          <PrimaryButton className="flex-1" onClick={() => {
-            setPeriod(draftPeriod); setCustomFrom(draftFrom); setCustomTo(draftTo); setFilterOpen(false);
-          }}>{t("Показать")}</PrimaryButton>
-        </SheetActions>
-      </Sheet>
-    </div>
+    </Box>
   );
 }
 
-type DeficitBuyState = {
-  qty: string;
-  cost: string;
-  reserve: boolean;
-  width: string;
-  materialType: string;
-  file: File | null;
-};
+function PurchasesBarChart({
+  data,
+  currency,
+}: {
+  data: { month: string; value: number }[];
+  currency: string;
+}) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const maxVal = Math.max(1, ...data.map((d) => d.value));
+  const niceMax = Math.ceil(maxVal / 1000) * 1000 || maxVal;
+  const ticks = [niceMax, niceMax / 2, 0];
+  const fmtTick = (v: number) =>
+    Math.abs(v) >= 1000 ? `${num(Math.round((v / 1000) * 10) / 10)} ${t("тыс.")}` : String(Math.round(v));
 
-function defaultBuyState(d: AnyRec): DeficitBuyState {
+  return (
+    <Box sx={{ display: "flex", gap: 1.25, height: 220, pt: 1, pb: 0.5 }}>
+      <Box
+        sx={{
+          width: 56,
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          pb: 3,
+          textAlign: "right",
+        }}
+      >
+        {ticks.map((tick) => (
+          <Typography key={tick} variant="caption" color="text.secondary" className="tabular-nums" sx={{ fontSize: "0.72rem", lineHeight: 1 }}>
+            {fmtTick(tick)}
+          </Typography>
+        ))}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <Box sx={{ position: "relative", flex: 1, display: "flex", alignItems: "flex-end", justifyContent: "space-around", gap: 1.5, px: 1 }}>
+          {[0, 50, 100].map((pct) => (
+            <Box
+              key={pct}
+              sx={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: `${pct}%`,
+                borderTop: pct === 0 ? `1px solid ${theme.md3.outlineVariant}` : `1px dashed ${theme.md3.outlineVariant}`,
+                pointerEvents: "none",
+              }}
+            />
+          ))}
+          {data.map((d) => {
+            const hPct = Math.max(d.value > 0 ? 4 : 0, Math.min(100, (d.value / niceMax) * 100));
+            return (
+              <Tooltip key={d.month} title={`${d.month}: ${money(d.value, currency)}`} arrow placement="top">
+                <Box
+                  sx={{
+                    position: "relative",
+                    zIndex: 1,
+                    flex: 1,
+                    maxWidth: 44,
+                    height: "100%",
+                    display: "flex",
+                    alignItems: "flex-end",
+                    cursor: "default",
+                  }}
+                >
+                  <Box
+                    sx={{
+                      width: "100%",
+                      height: `${hPct}%`,
+                      bgcolor: theme.palette.primary.main,
+                      borderRadius: "6px 6px 0 0",
+                      transition: "opacity 150ms ease",
+                      "&:hover": { opacity: 0.85 },
+                    }}
+                  />
+                </Box>
+              </Tooltip>
+            );
+          })}
+        </Box>
+        <Box sx={{ display: "flex", justifyContent: "space-around", gap: 1.5, px: 1, pt: 1, height: 24 }}>
+          {data.map((d) => (
+            <Typography key={d.month} variant="caption" color="text.secondary" noWrap sx={{ flex: 1, maxWidth: 44, textAlign: "center", fontSize: "0.72rem" }}>
+              {d.month}
+            </Typography>
+          ))}
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const navigate = useNavigate();
+  const curSym = currencySymbol();
+
+  const [period, setPeriod] = usePersistentState("swatch.stats.period", "month");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+
+  const analyticsUrl =
+    period === "custom" && customFrom && customTo
+      ? `/api/v1/analytics?period=custom&from=${customFrom}T00:00:00&to=${customTo}T23:59:59`
+      : `/api/v1/analytics?period=${period === "custom" ? "all" : period}`;
+
+  const q = useQuery({
+    queryKey: ["analytics", analyticsUrl],
+    queryFn: () => get<AnyRec>(analyticsUrl),
+  });
+
+  if (q.isPending) return <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />;
+  if (q.isError || !q.data) return <Alert severity="error">{t("Не удалось загрузить статистику.")}</Alert>;
+
+  const isRu = (i18n.language || "ru").toLowerCase().startsWith("ru");
+  const a = q.data;
+  const purchases = Object.entries(a.purchases_by_month || {}).map(([month, value]) => ({ month, value: Number(value) }));
+  const stages = Object.entries(a.by_stage || {}).map(([name, seconds]) => ({
+    name,
+    seconds: Number(seconds),
+    hours: Math.round((Number(seconds) / 3600) * 100) / 100,
+  }));
+  const maxStageSec = Math.max(1, ...stages.map((s) => s.seconds));
+
+  return (
+    <Stack spacing={2.5}>
+      <Stack spacing={1.5}>
+        <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}>
+          {PERIODS.map(([k, label]) => (
+            <Chip
+              key={k}
+              size="small"
+              label={t(label)}
+              clickable
+              color={period === k ? "primary" : "default"}
+              variant={period === k ? "filled" : "outlined"}
+              onClick={() => setPeriod(k)}
+              sx={{ flexShrink: 0, height: 32, px: 0.5, fontSize: "0.8125rem" }}
+            />
+          ))}
+        </Box>
+        {period === "custom" && (
+          <Stack direction="row" spacing={1.5} sx={{ maxWidth: 420 }}>
+            <TextField
+              size="small"
+              type="date"
+              label={t("Дата начала периода")}
+              value={customFrom}
+              onChange={(e) => setCustomFrom(e.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+              fullWidth
+            />
+            <TextField
+              size="small"
+              type="date"
+              label={t("Дата окончания периода")}
+              value={customTo}
+              onChange={(e) => setCustomTo(e.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+              fullWidth
+            />
+          </Stack>
+        )}
+      </Stack>
+
+      {/* Когда есть заказы — «Заказы клиентов» идут первыми, чтобы прибыль за месяц была видна без прокрутки */}
+      <Grid container spacing={2}>
+        {a.orders && a.orders.total > 0 && (() => {
+          const hasFact = a.orders.profit_fact != null;
+          const hasPlan = a.orders.profit_planned != null;
+          const profitLabel = hasFact ? t("Прибыль по факту") : hasPlan ? t("Прибыль по плану") : t("Прибыль по факту");
+          const profitValue = hasFact
+            ? money(a.orders.profit_fact, a.currency)
+            : hasPlan
+              ? money(a.orders.profit_planned, a.currency)
+              : "—";
+          const profitSub = hasFact && hasPlan ? (
+            <>
+              {t("в плане по активным")}{" "}
+              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                {money(a.orders.profit_planned, a.currency)}
+              </Box>
+              {Number(a.orders.unplanned_active_orders || 0) > 0 && (
+                <Box
+                  component="button"
+                  type="button"
+                  onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                  sx={{
+                    display: "block",
+                    border: 0,
+                    bgcolor: "transparent",
+                    p: 0,
+                    mt: 0.15,
+                    fontFamily: "inherit",
+                    fontSize: "inherit",
+                    fontWeight: 400,
+                    color: "text.secondary",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    "&:hover": { color: "primary.main", textDecoration: "underline" },
+                  }}
+                >
+                  {isRu
+                    ? `${a.orders.unplanned_active_orders} ${pluralRu(a.orders.unplanned_active_orders, "заказ", "заказа", "заказов")} без изделия`
+                    : `${a.orders.unplanned_active_orders} ${Number(a.orders.unplanned_active_orders) === 1 ? "order" : "orders"} without project`} ›
+                </Box>
+              )}
+            </>
+          ) : undefined;
+          const activeOrderLabel = isRu
+            ? pluralRu(Number(a.orders.active || 0), "активный заказ", "активных заказа", "активных заказов")
+            : Number(a.orders.active) === 1
+              ? "active order"
+              : "active orders";
+          return (
+            <Grid size={{ xs: 12 }}>
+              <Card>
+                <CardContent sx={{ p: 2.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                      {t("Заказы клиентов")}
+                    </Typography>
+                    <Button
+                      size="small"
+                      onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                    >
+                      {t("Открыть заказы")}
+                    </Button>
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.75 }}>
+                    {t("Прибыль по факту — только по завершённым заказам, за вычетом материалов и работы")}
+                  </Typography>
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 6, md: 3 }}>
+                      <KpiItem
+                        label={activeOrderLabel}
+                        value={num(a.orders.active)}
+                        sub={
+                          Number(a.orders.active_revenue) > 0
+                            ? t("на {{sum}}", { sum: money(a.orders.active_revenue, a.currency) })
+                            : undefined
+                        }
+                        alertSub={
+                          a.orders.overdue > 0
+                            ? t("просрочено {{count}}", { count: a.orders.overdue })
+                            : undefined
+                        }
+                        onAlertClick={
+                          a.orders.overdue > 0
+                            ? () => void navigate({ to: "/projects", search: { tab: "orders" } as never })
+                            : undefined
+                        }
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 6, md: 3 }}>
+                      <KpiItem
+                        label={t("Заказы за период")}
+                        value={money(a.orders.revenue, a.currency)}
+                        sub={
+                          <>
+                            {t("оплачено")}{" "}
+                            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                              {money(a.orders.paid, a.currency)}
+                            </Box>
+                          </>
+                        }
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 6, md: 3 }}>
+                      <KpiItem label={t("Ожидают оплаты")} value={money(a.orders.balance_due, a.currency)} />
+                    </Grid>
+                    <Grid size={{ xs: 6, md: 3 }}>
+                      <KpiItem label={profitLabel} value={profitValue} sub={profitSub} />
+                    </Grid>
+                  </Grid>
+                  {(a.orders.issued_orders_summary || []).length > 0 && (
+                    <Stack spacing={0.75} sx={{ mt: 1.5, pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
+                      {(a.orders.issued_orders_summary as AnyRec[]).map((ord) => (
+                        <Box
+                          key={ord.id}
+                          component="button"
+                          type="button"
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                          sx={{
+                            border: 0,
+                            px: 1.25,
+                            py: 0.75,
+                            borderRadius: "10px",
+                            bgcolor: theme.md3.surfaceContainerLow,
+                            fontFamily: "inherit",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                            width: "100%",
+                            textAlign: "left",
+                            cursor: "pointer",
+                            color: "text.secondary",
+                            fontSize: "0.75rem",
+                            lineHeight: 1.4,
+                            "&:hover": { color: "primary.main" },
+                          }}
+                        >
+                          <Box component="span" sx={{ minWidth: 0 }}>
+                            {t("Выдан:")}{" "}
+                            <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
+                              {ord.client_name}
+                            </Box>
+                            {ord.total_price != null && (
+                              <>
+                                {" "}
+                                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                  —{"\u00A0"}{money(ord.total_price, a.currency)}
+                                </Box>
+                              </>
+                            )}
+                            {ord.profit != null && (
+                              <>
+                                {","}{" "}
+                                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                  {t("прибыль")}{"\u00A0"}{money(ord.profit, a.currency)}
+                                </Box>
+                              </>
+                            )}
+                          </Box>
+                          <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0, color: "text.secondary" }} />
+                        </Box>
+                      ))}
+                    </Stack>
+                  )}
+                </CardContent>
+              </Card>
+            </Grid>
+          );
+        })()}
+
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+            <CardContent sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {t("Запасы")}
+                </Typography>
+                <Button size="small" onClick={() => void navigate({ to: "/" })}>
+                  {t("Открыть каталог")}
+                </Button>
+              </Stack>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Стоимость запасов")} value={money(a.inventory_value, a.currency)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem
+                    label={t("Отложено")}
+                    value={money(a.reserved_value, a.currency)}
+                    sub={Number(a.fabric_reserved_metres) > 0 ? `${num(a.fabric_reserved_metres)} ${t("units.m")}` : undefined}
+                  />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem
+                    label={t("Ткани на складе")}
+                    value={`${num(a.fabric_metres)} ${t("units.m")}`}
+                    sub={
+                      Number(a.fabric_reserved_metres) > 0
+                        ? `${t("свободно")} ${num(a.fabric_free_metres)} ${t("units.m")}`
+                        : undefined
+                    }
+                  />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem
+                    label={
+                      isRu
+                        ? pluralRu(Number(a.materials_total || 0), "материал", "материала", "материалов")
+                        : Number(a.materials_total) === 1
+                          ? "material"
+                          : "materials"
+                    }
+                    value={num(a.materials_total)}
+                  />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Свободно в запасах")} value={money(a.free_inventory_value, a.currency)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Нет в наличии")} value={num(a.out_of_stock_count)} />
+                </Grid>
+              </Grid>
+              <Box sx={{ mt: "auto", pt: 1.5 }}>
+                <Box
+                  sx={{ pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}
+                >
+                  <Box
+                    component="button"
+                    type="button"
+                    onClick={onOpenShopping}
+                    sx={{
+                      border: 0,
+                      px: 1.25,
+                      py: 0.75,
+                      borderRadius: "10px",
+                      bgcolor: theme.md3.surfaceContainerLow,
+                      fontFamily: "inherit",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                      width: "100%",
+                      textAlign: "left",
+                      cursor: "pointer",
+                      color: "text.primary",
+                      fontSize: "0.75rem",
+                      fontWeight: 500,
+                      lineHeight: 1.4,
+                      "&:hover": { color: "primary.main" },
+                    }}
+                  >
+                    <Box component="span">{t("Список покупок и дефицит")}</Box>
+                    <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0, color: "text.secondary" }} />
+                  </Box>
+                </Box>
+              </Box>
+            </CardContent>
+          </Card>
+        </Grid>
+
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+            <CardContent sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {t("Работа и изделия")}
+                </Typography>
+                <Button
+                  size="small"
+                  onClick={() => void navigate({ to: "/projects", search: { tab: "projects" } as never })}
+                >
+                  {t("Открыть изделия")}
+                </Button>
+              </Stack>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("В работе")} value={num(a.active_projects)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Завершено")} value={num(a.completed_projects)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem
+                    label={t("Средняя себестоимость")}
+                    value={a.avg_project_cost != null ? money(a.avg_project_cost, a.currency) : "—"}
+                    sub={
+                      Number(a.completed_projects || 0) > 0
+                        ? isRu
+                          ? `по ${a.completed_projects} ${pluralRu(a.completed_projects, "завершённому изделию", "завершённым изделиям", "завершённым изделиям")}`
+                          : `across ${a.completed_projects} finished`
+                        : undefined
+                    }
+                  />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Рабочее время")} value={durationRu(a.total_work_seconds || 0)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Списано материалов")} value={money(a.consumed_material_value, a.currency)} />
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <KpiItem label={t("Стоимость своего труда")} value={money(a.labor_value, a.currency)} />
+                </Grid>
+              </Grid>
+              {(a.completed_projects_summary || []).length > 0 && (
+                <Stack spacing={0.75} sx={{ mt: "auto", pt: 1.5 }}>
+                  <Box sx={{ pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
+                    {(a.completed_projects_summary as AnyRec[]).map((pr) => (
+                      <Box
+                        key={pr.id}
+                        component="button"
+                        type="button"
+                        onClick={() => void navigate({ to: "/projects/$id", params: { id: pr.id } })}
+                        sx={{
+                          border: 0,
+                          px: 1.25,
+                          py: 0.75,
+                          borderRadius: "10px",
+                          bgcolor: theme.md3.surfaceContainerLow,
+                          fontFamily: "inherit",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 1,
+                          width: "100%",
+                          textAlign: "left",
+                          cursor: "pointer",
+                          color: "text.secondary",
+                          fontSize: "0.75rem",
+                          lineHeight: 1.4,
+                          "&:hover": { color: "primary.main" },
+                        }}
+                      >
+                        <Box component="span" sx={{ minWidth: 0 }}>
+                          {t("Завершено:")}{" "}
+                          <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
+                            {pr.name}
+                          </Box>{" "}
+                          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                            —{"\u00A0"}{money(pr.total_cost, a.currency)}
+                          </Box>{" "}
+                          <Box component="span" sx={{ display: "inline-block", whiteSpace: "nowrap" }}>
+                            ({t("ткань")}{"\u00A0"}{money(pr.material_cost, a.currency)}, {t("работа")}{"\u00A0"}{money(pr.labor_cost, a.currency)})
+                          </Box>
+                        </Box>
+                        <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0, color: "text.secondary" }} />
+                      </Box>
+                    ))}
+                  </Box>
+                </Stack>
+              )}
+            </CardContent>
+          </Card>
+        </Grid>
+
+        <Grid size={{ xs: 12, lg: 6 }}>
+          <Card sx={{ height: "100%" }}>
+            <CardContent sx={{ p: 2.5 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                {t("Покупки по месяцам, {{currency}}", { currency: curSym })}
+              </Typography>
+              {purchases.length ? (
+                <PurchasesBarChart data={purchases} currency={a.currency} />
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  {t("Покупок в периоде пока нет.")}
+                </Typography>
+              )}
+            </CardContent>
+          </Card>
+        </Grid>
+
+        <Grid size={{ xs: 12, lg: 6 }}>
+          <Card sx={{ height: "100%" }}>
+            <CardContent sx={{ p: 2.5 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+                {t("Время по этапам, ч")}
+              </Typography>
+              {stages.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  {t("Рабочих сессий в периоде нет.")}
+                </Typography>
+              ) : (
+                <Stack spacing={1.5}>
+                  {stages.map((s) => (
+                    <Box key={s.name}>
+                      <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                        <Typography variant="body2">{s.name}</Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
+                          {durationRu(s.seconds)}
+                        </Typography>
+                      </Stack>
+                      <LinearProgress
+                        variant="determinate"
+                        value={Math.min(100, (s.seconds / maxStageSec) * 100)}
+                        sx={{ height: 6, borderRadius: 99, bgcolor: theme.md3.surfaceContainer }}
+                      />
+                    </Box>
+                  ))}
+                </Stack>
+              )}
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
+
+      {(a.stale_materials || []).length > 0 && (
+        <Box>
+          <Typography variant="h3" sx={{ mb: 1.5 }}>
+            {t("Давно без использования")}
+          </Typography>
+          <Grid container spacing={1.5}>
+            {a.stale_materials.map((m: AnyRec) => (
+              <Grid key={m.id} size={{ xs: 6, sm: 4, md: 3 }}>
+                <Card>
+                  <CardActionArea onClick={() => void navigate({ to: "/materials/$id", params: { id: m.id } })}>
+                    <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="4 / 5" />
+                    <CardContent sx={{ p: 1.25 }}>
+                      <Typography variant="subtitle2" noWrap sx={{ fontWeight: 600 }}>
+                        {m.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t("не использовалась")} {num(m.days_unused)} {t("дн.")}
+                      </Typography>
+                    </CardContent>
+                  </CardActionArea>
+                  <Box sx={{ px: 1.25, pb: 1.25 }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      fullWidth
+                      onClick={() =>
+                        void navigate({
+                          to: "/projects",
+                          search: { tab: "projects", add: "project", materialId: m.id } as never,
+                        })
+                      }
+                    >
+                      {t("Создать изделие")}
+                    </Button>
+                  </Box>
+                </Card>
+              </Grid>
+            ))}
+          </Grid>
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+type DeficitState = { qty: string; cost: string; reserve: boolean; width: string; materialType: string; file: File | null };
+
+function defaultDeficitState(d: AnyRec): DeficitState {
   const matType = d.material_type || (d.unit === "m" ? "fabric" : "accessory");
-  const width = d.width_mm ? String(Math.round(Number(d.width_mm) / 10)) : (d.unit === "m" && matType === "fabric" ? "150" : "");
+  const width = d.width_mm ? String(Math.round(Number(d.width_mm) / 10)) : d.unit === "m" && matType === "fabric" ? "150" : "";
   return { qty: String(d.qty), cost: "", reserve: true, width, materialType: matType, file: null };
 }
 
 function ShoppingTab() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const curSym = currencySymbol();
   const q = useQuery({ queryKey: ["shopping"], queryFn: () => get<AnyRec>("/api/v1/shopping") });
+
   const [name, setName] = useState("");
   const [qty, setQty] = useState("");
   const [unit, setUnit] = useState("m");
   const [cost, setCost] = useState("");
-  const [buyState, setBuyState] = useState<Record<string, DeficitBuyState>>({});
-  const [confirmPurchase, setConfirmPurchase] = useState<{ id: string; name: string } | null>(null);
-  const [shoppingNameError, setShoppingNameError] = useState("");
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["shopping"] });
+  const [nameErr, setNameErr] = useState("");
+  const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
+  const [confirmItem, setConfirmItem] = useState<{ id: string; name: string } | null>(null);
 
-  const buyDeficit = async (d: AnyRec) => {
-    const st = buyState[d.auto_key] || defaultBuyState(d);
-    const isFabricMeters = st.materialType === "fabric" && d.unit === "m";
-    try {
-      const res = await post<AnyRec>("/api/v1/shopping/purchase-deficit", {
-        material_id: d.material_id || null, name: d.name, qty: st.qty.trim().replace(",", "."), unit: d.unit || unit,
-        unit_cost: st.cost.trim() ? st.cost.trim().replace(",", ".") : null, project_id: d.project_id || null,
-        reserve_for_project: st.reserve,
-        width_mm: isFabricMeters && st.width ? Math.round(Number(st.width.replace(",", ".")) * 10) : null,
-        material_type: st.materialType,
-      });
-      if (st.file && res?.material?.id) {
-        await uploadMedia(st.file, "material", res.material.id);
-      }
-      toast(t("Материал добавлен на склад"));
-      invalidate();
-      qc.invalidateQueries({ queryKey: ["materials"] });
-    } catch (e) { toast(e instanceof Error ? e.message : t("Ошибка покупки"), "error"); }
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["shopping"] });
+    qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["projects"] });
   };
 
-  if (q.isPending) return <p className="text-[var(--color-muted)]">{t("Загрузка списка покупок…")}</p>;
+  if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
+
+  const deficits: AnyRec[] = q.data?.deficit || [];
+  const manualItems: AnyRec[] = q.data?.items || [];
+
   return (
-    <div className="space-y-6">
-      <section>
-        <h3 className="font-display text-2xl">{t("Не хватает для изделий")}</h3>
-        {(q.data?.deficit || []).length === 0 ? (
-          <p className="mt-2 text-[var(--color-muted)]">{t("Дефицита нет: запланированные материалы закрыты запасами.")}</p>
+    <Stack spacing={2.5}>
+      <Box>
+        <Typography variant="h3" sx={{ mb: 1.5 }}>
+          {t("Не хватает для изделий")}
+        </Typography>
+        {deficits.length === 0 ? (
+          <Card>
+            <CardContent>
+              <Typography variant="body2" color="text.secondary">
+                {t("Дефицита нет: запланированные материалы закрыты запасами.")}
+              </Typography>
+            </CardContent>
+          </Card>
         ) : (
-          <ul className="mt-3 space-y-3">
-            {q.data.deficit.map((d: AnyRec) => {
-              const st = buyState[d.auto_key] || defaultBuyState(d);
-              const setSt = (patchState: Partial<DeficitBuyState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...patchState } });
+          <Stack spacing={1.5}>
+            {deficits.map((d) => {
+              const st = buyState[d.auto_key] || defaultDeficitState(d);
+              const setSt = (p: Partial<DeficitState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...p } });
               const showWidth = st.materialType === "fabric" && d.unit === "m";
               return (
-                <li key={d.auto_key} className="rounded-md bg-[var(--color-surface)] p-4">
-                  <div className="font-semibold">{d.name}</div>
-                  <div className="text-sm text-[var(--color-muted)]">{t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {t("проекты:")} {(d.projects || []).join(", ")}</div>
-                  {!d.material_id && (
-                    <div className="mt-3">
-                      <Select className={inputCls} value={st.materialType}
-                        onChange={(e) => setSt({ materialType: e.target.value })} aria-label={t("Тип материала")}>
-                        {Object.entries(MATERIAL_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </Select>
-                    </div>
-                  )}
-                  <div className={`mt-3 grid grid-cols-2 gap-2 ${showWidth ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-                    <input className={inputCls} inputMode="decimal" value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} aria-label={t("Купленное количество")} />
-                    <input className={inputCls} inputMode="decimal" placeholder={t("Цена за ед. ₸")} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} aria-label={t("Цена покупки за единицу")} />
-                    {showWidth && (
-                      <input className={inputCls} inputMode="numeric" placeholder={t("Ширина см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} aria-label={t("Ширина ткани, сантиметры")} />
-                    )}
-                    <PrimaryButton onClick={() => buyDeficit(d)}>{t("Купил(а)")}</PrimaryButton>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex min-h-11 items-center gap-2 text-sm">
-                      <input type="checkbox" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} className="h-5 w-5" />
-                      {t("Зарезервировать под проект")}
-                    </label>
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-[var(--color-line)] px-3 text-sm font-medium">
-                      <Camera size={16} aria-hidden="true" />
-                      <span className="max-w-36 truncate">{st.file ? st.file.name : t("Фото")}</span>
-                      <input type="file" accept="image/*" className="sr-only" aria-label={t("Фото купленного материала")}
-                        onChange={(e) => { setSt({ file: e.target.files?.[0] || null }); e.target.value = ""; }} />
-                    </label>
-                  </div>
-                </li>
+                <Card key={d.auto_key}>
+                  <CardContent sx={{ p: 2 }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                      {d.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+                      {t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {(d.projects || []).join(", ")}
+                    </Typography>
+                    <Grid container spacing={1}>
+                      {!d.material_id && (
+                        <Grid size={{ xs: 12, sm: 4 }}>
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>{t("Тип")}</InputLabel>
+                            <Select
+                              label={t("Тип")}
+                              value={st.materialType}
+                              onChange={(e) => setSt({ materialType: String(e.target.value) })}
+                            >
+                              {Object.entries(MATERIAL_TYPES).map(([k, v]) => (
+                                <MenuItem key={k} value={k}>
+                                  {v}
+                                </MenuItem>
+                              ))}
+                            </Select>
+                          </FormControl>
+                        </Grid>
+                      )}
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <TextField size="small" label={t("Кол-во")} value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                      </Grid>
+                      <Grid size={{ xs: 6, sm: 3 }}>
+                        <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                      </Grid>
+                      {showWidth && (
+                        <Grid size={{ xs: 6, sm: 3 }}>
+                          <TextField size="small" label={t("Ширина, см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                        </Grid>
+                      )}
+                    </Grid>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.5 }}>
+                      <FormControlLabel
+                        control={<Checkbox size="small" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} />}
+                        label={<Typography variant="body2">{t("Зарезервировать под проект")}</Typography>}
+                      />
+                      <Stack direction="row" spacing={1}>
+                        <Button component="label" size="small" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
+                          {st.file ? st.file.name.slice(0, 12) : t("Фото")}
+                          <input type="file" accept="image/*" hidden onChange={(e) => setSt({ file: e.target.files?.[0] || null })} />
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          onClick={async () => {
+                            try {
+                              const res = await mutateOfflineSafe<AnyRec>(
+                                "POST",
+                                "/api/v1/shopping/purchase-deficit",
+                                {
+                                  material_id: d.material_id || null,
+                                  name: d.name,
+                                  qty: String(parseDecimal(st.qty) || d.qty),
+                                  unit: d.unit,
+                                  unit_cost: parseDecimal(st.cost) != null ? String(parseDecimal(st.cost)) : null,
+                                  project_id: d.project_id || null,
+                                  reserve_for_project: st.reserve,
+                                  width_mm: showWidth && parseDecimal(st.width) ? Math.round((parseDecimal(st.width) || 0) * 10) : null,
+                                  material_type: st.materialType,
+                                },
+                                t("queue.buyMaterial", { name: d.name }),
+                              );
+                              if (res.queued) {
+                                toast(st.file ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"), "info");
+                              } else {
+                                if (st.file && res.data?.material?.id) {
+                                  await uploadMedia(st.file, "material", res.data.material.id);
+                                }
+                                toast(t("Материал добавлен на склад"));
+                              }
+                              invalidate();
+                            } catch (e) {
+                              toastError(e, t("common.error"));
+                            }
+                          }}
+                        >
+                          {t("Купил(а)")}
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </CardContent>
+                </Card>
               );
             })}
-          </ul>
+          </Stack>
         )}
-      </section>
+      </Box>
 
-      <section>
-        <h3 className="font-display text-2xl">{t("Вручную")}</h3>
-        <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
-          e.preventDefault();
-          if (!name.trim()) { setShoppingNameError(t("Укажите название")); return; }
-          setShoppingNameError("");
-          await post("/api/v1/shopping", { name, qty: qty || null, unit, estimated_cost: cost || null });
-          setName(""); setQty(""); setCost(""); invalidate();
-        }}>
-          <div className="flex flex-wrap gap-2">
-          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Название")} value={name}
-            onChange={(e) => { setName(e.target.value); setShoppingNameError(""); }} aria-label={t("Название покупки")} />
-          <input className={`${inputCls} w-28`} inputMode="decimal" placeholder={t("Кол-во")} value={qty} onChange={(e) => setQty(e.target.value)} aria-label={t("Количество покупки")} />
-          <Select className={`${inputCls} w-28`} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label={t("Единица покупки")}>
-            {Object.entries(UNITS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </Select>
-          <input className={`${inputCls} w-32`} inputMode="decimal" placeholder={t("Оценка ₸")} value={cost} onChange={(e) => setCost(e.target.value)} aria-label={t("Ориентировочная стоимость")} />
-          <PrimaryButton type="submit">{t("В список")}</PrimaryButton>
-          </div>
-          {shoppingNameError && <p className="text-xs text-[var(--color-error)]" role="alert">{shoppingNameError}</p>}
-        </form>
-        <ul className="mt-3 space-y-2">
-          {(q.data?.items || []).map((i: AnyRec) => (
-            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-sm bg-[var(--color-surface)] px-4 py-3">
-              <span><strong>{i.name}</strong> {i.qty ? `, ${num(i.qty)} ${UNITS[i.unit] || i.unit}` : ""} {i.estimated_cost ? `, ~${money(i.estimated_cost)}` : ""} <span className="text-[var(--color-muted)]">, {i.status === "purchased" ? t("куплено") : t("нужно купить")}</span></span>
-              <span className="flex gap-1">
-                {i.status !== "purchased" && (
-                  <GhostButton onClick={async () => {
-                    await post(`/api/v1/shopping/${i.id}/purchase`, {
-                      name: i.name, qty: i.qty || "1", unit: i.unit,
-                      unit_cost: i.estimated_cost || null, project_id: i.project_id || null,
-                      material_type: i.unit === "m" ? "fabric" : "accessory",
-                    });
-                    invalidate(); qc.invalidateQueries({ queryKey: ["materials"] });
-                  }}>{t("Купил(а)")}</GhostButton>
-                )}
-                <GhostButton title={t("Удалить покупку {{name}}", { name: i.name })}
-                  onClick={() => setConfirmPurchase({ id: i.id, name: i.name })}><Trash2 size={16} /></GhostButton>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <ConfirmDialog open={!!confirmPurchase}
-        title={t("Удалить покупку {{name}}", { name: confirmPurchase?.name || "" })}
+      {/* Компактная 2-строчная форма ручной покупки */}
+      <Card>
+        <CardContent sx={{ p: 2 }}>
+          <Typography variant="h3" sx={{ mb: 1.5 }}>
+            {t("Вручную")}
+          </Typography>
+          <Grid container spacing={1} sx={{ mb: manualItems.length ? 2 : 0 }}>
+            <Grid size={{ xs: 12, sm: 5 }}>
+              <TextField
+                size="small"
+                label={t("Название")}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameErr("");
+                }}
+                error={!!nameErr}
+                helperText={nameErr}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 4, sm: 2 }}>
+              <TextField size="small" label={t("Кол-во")} value={qty} onChange={(e) => setQty(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+            </Grid>
+            <Grid size={{ xs: 4, sm: 2 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>{t("Единица")}</InputLabel>
+                <Select label={t("Единица")} value={unit} onChange={(e) => setUnit(String(e.target.value))}>
+                  {Object.entries(UNITS).map(([k, v]) => (
+                    <MenuItem key={k} value={k}>
+                      {v}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 4, sm: 3 }}>
+              <TextField size="small" label={t("Оценка, {{currency}}", { currency: curSym })} value={cost} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+            </Grid>
+            <Grid size={{ xs: 12 }} sx={{ display: "flex", justifyContent: "flex-end" }}>
+              <Button
+                variant="contained"
+                size="small"
+                onClick={async () => {
+                  if (!name.trim()) {
+                    setNameErr(t("Укажите название"));
+                    return;
+                  }
+                  try {
+                    const res = await mutateOfflineSafe(
+                      "POST",
+                      "/api/v1/shopping",
+                      {
+                        name: name.trim(),
+                        qty: parseDecimal(qty) != null ? String(parseDecimal(qty)) : null,
+                        unit,
+                        estimated_cost: parseDecimal(cost) != null ? String(parseDecimal(cost)) : null,
+                      },
+                      t("queue.addShopping", { name: name.trim() }),
+                    );
+                    setName("");
+                    setQty("");
+                    setCost("");
+                    if (res.queued) {
+                      toast(t("queue.savedOffline"), "info");
+                    } else {
+                      toast(t("Позиция добавлена в список"));
+                    }
+                    invalidate();
+                  } catch (e) {
+                    toastError(e, t("common.error"));
+                  }
+                }}
+              >
+                {t("В список")}
+              </Button>
+            </Grid>
+          </Grid>
+
+          {manualItems.length > 0 && (
+            <List disablePadding>
+              {manualItems.map((i, idx) => (
+                <ListItem
+                  key={i.id}
+                  divider={idx < manualItems.length - 1}
+                  disableGutters
+                  secondaryAction={
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      {i.status !== "purchased" && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={async () => {
+                            try {
+                              const res = await mutateOfflineSafe(
+                                "POST",
+                                `/api/v1/shopping/${i.id}/purchase`,
+                                {
+                                  name: i.name,
+                                  qty: String(i.qty || 1),
+                                  unit: i.unit,
+                                  unit_cost: i.estimated_cost != null ? String(i.estimated_cost) : null,
+                                  project_id: i.project_id || null,
+                                  material_type: i.unit === "m" ? "fabric" : "accessory",
+                                },
+                                t("queue.buyMaterial", { name: i.name }),
+                              );
+                              toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
+                              invalidate();
+                            } catch (e) {
+                              toastError(e, t("common.error"));
+                            }
+                          }}
+                        >
+                          {t("Купил(а)")}
+                        </Button>
+                      )}
+                      <IconButton
+                        size="small"
+                        color="default"
+                        aria-label={t("Удалить покупку {{name}}", { name: i.name })}
+                        onClick={() => setConfirmItem({ id: i.id, name: i.name })}
+                      >
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Stack>
+                  }
+                >
+                  <ListItemText
+                    primary={i.name}
+                    secondary={[
+                      i.qty ? `${num(i.qty)} ${UNITS[i.unit] || i.unit}` : "",
+                      i.estimated_cost ? `~${money(i.estimated_cost)}` : "",
+                      i.status === "purchased" ? t("куплено") : t("нужно купить"),
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  />
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={!!confirmItem}
+        title={t("Удалить покупку {{name}}", { name: confirmItem?.name || "" })}
         text={t("Позиция будет убрана из списка покупок.")}
-        onCancel={() => setConfirmPurchase(null)}
+        onCancel={() => setConfirmItem(null)}
         onConfirm={async () => {
-          const id = confirmPurchase?.id; setConfirmPurchase(null);
+          const id = confirmItem?.id;
+          setConfirmItem(null);
           if (!id) return;
-          await del(`/api/v1/shopping/${id}`); invalidate();
-        }} />
-    </div>
+          await del(`/api/v1/shopping/${id}`);
+          invalidate();
+        }}
+      />
+    </Stack>
   );
-}
-
-function HistoryTab() {
-  const { t } = useTranslation();
-  const q = useQuery({ queryKey: ["movements"], queryFn: () => get<AnyRec>("/api/v1/stock-movements?page_size=100") });
-  const labels: Record<string, string> = {
-    receipt: t("Поступление"), consumption: t("Списание на изделие"), reserve: t("Резерв"), release_reserve: t("Освобождение резерва"), adjustment: t("Корректировка"), damage: t("Списание порчи"), waste: t("Отходы"), return: t("Возврат"),
-  };
-  if (q.isPending) return <p className="text-[var(--color-muted)]">{t("Загрузка истории…")}</p>;
-  const items = q.data?.items || [];
-  return items.length ? (
-    <ul className="space-y-2">
-      {items.map((mv: AnyRec) => {
-        const content = (
-          <>
-            <span><strong>{labels[mv.type] || mv.type}</strong>, {num(mv.qty)} {UNITS[mv.unit] || mv.unit}{mv.unit_cost_snapshot ? `, ${money(mv.unit_cost_snapshot)}/${UNITS[mv.unit] || mv.unit}` : ""}</span>
-            <span className="text-[var(--color-muted)]">{dateRu(mv.created_at)}{mv.comment ? `, ${mv.comment}` : ""}</span>
-          </>
-        );
-        return (
-          <li key={mv.id} className="flex flex-wrap justify-between gap-2 rounded-sm bg-[var(--color-surface)] px-4 py-3 text-sm">
-            {mv.material_id ? (
-              <Link to="/materials/$id" params={{ id: mv.material_id }}
-                className="flex min-w-40 flex-1 flex-wrap justify-between gap-2">{content}</Link>
-            ) : content}
-          </li>
-        );
-      })}
-    </ul>
-  ) : <p className="text-[var(--color-muted)]">{t("Операций пока нет.")}</p>;
 }
 
 function PatternsTab() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const curSym = currencySymbol();
   const q = useQuery({ queryKey: ["patterns"], queryFn: () => get<AnyRec[]>("/api/v1/patterns") });
+
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<AnyRec | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", project_type: "", author: "", sizes: "", purchase_cost: "", recommended_usage: "", recommended_width_mm: "", recommended_materials: "", url: "", notes: "" });
   const [file, setFile] = useState<File | null>(null);
-  const [patternError, setPatternError] = useState("");
-  const [patternSaving, setPatternSaving] = useState(false);
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["patterns"] });
+  const [form, setForm] = useState({
+    name: "",
+    project_type: "",
+    author: "",
+    sizes: "",
+    purchase_cost: "",
+    recommended_usage: "",
+    recommended_width_cm: "",
+    recommended_materials: "",
+    url: "",
+    notes: "",
+  });
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({
+      name: "",
+      project_type: "",
+      author: "",
+      sizes: "",
+      purchase_cost: "",
+      recommended_usage: "",
+      recommended_width_cm: "",
+      recommended_materials: "",
+      url: "",
+      notes: "",
+    });
+    setFile(null);
+    setOpen(true);
+  };
+
+  const openEdit = (p: AnyRec) => {
+    setEditing(p);
+    setForm({
+      name: p.name || "",
+      project_type: p.project_type || "",
+      author: p.author || "",
+      sizes: p.sizes || "",
+      purchase_cost: p.purchase_cost != null ? String(p.purchase_cost) : "",
+      recommended_usage: p.recommended_usage || "",
+      recommended_width_cm: p.recommended_width_mm ? String(Math.round(p.recommended_width_mm / 10)) : "",
+      recommended_materials: p.recommended_materials || "",
+      url: p.url || "",
+      notes: p.notes || "",
+    });
+    setFile(null);
+    setOpen(true);
+  };
+
+  const savePattern = async () => {
+    if (!form.name.trim()) return;
+    const payload = {
+      name: form.name.trim(),
+      project_type: form.project_type,
+      author: form.author,
+      sizes: form.sizes,
+      purchase_cost: parseDecimal(form.purchase_cost) != null ? String(parseDecimal(form.purchase_cost)) : null,
+      recommended_usage: form.recommended_usage,
+      recommended_width_mm: parseDecimal(form.recommended_width_cm)
+        ? Math.round((parseDecimal(form.recommended_width_cm) || 0) * 10)
+        : null,
+      recommended_materials: form.recommended_materials,
+      url: form.url,
+      notes: form.notes,
+      primary_media_id: editing?.primary_media_id || null,
+    };
+    const saved = editing
+      ? await patch<AnyRec>(`/api/v1/patterns/${editing.id}`, payload)
+      : await post<AnyRec>("/api/v1/patterns", payload);
+    if (file) await uploadMedia(file, "pattern", saved.id);
+    setOpen(false);
+    qc.invalidateQueries({ queryKey: ["patterns"] });
+    toast(editing ? t("Выкройка обновлена") : t("Выкройка сохранена"));
+  };
 
   return (
-    <div>
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <p className="text-[var(--color-muted)]">{t("Купленные и собственные выкройки можно использовать в нескольких изделиях.")}</p>
-        <GhostButton className="shrink-0" onClick={() => setOpen(true)}><Plus size={16} /> {t("Выкройка")}</GhostButton>
-      </div>
-      {(q.data || []).length === 0 ? <p className="text-[var(--color-muted)]">{t("Выкроек пока нет.")}</p> : (
-        <div className="card-grid">
-          {(q.data || []).map((p: AnyRec) => (
-            <div key={p.id} className="md3-card">
-              <ImgWithFallback src={p.primary_media_url} alt={p.name} />
-              <div className="p-3 text-sm">
-                <div className="font-semibold text-base">{p.name}</div>
-                <div className="text-[var(--color-muted)]">
-                  {p.project_type} {p.sizes ? `, ${p.sizes}` : ""} {p.author ? `, ${p.author}` : ""}
-                </div>
-                {p.recommended_usage && <div>{t("Расход ткани:")} {p.recommended_usage}</div>}
-                {p.purchase_cost && <div>{t("Куплена за")} {money(p.purchase_cost)}</div>}
-                {p.url && <a className="text-[var(--color-success)] underline" href={p.url} target="_blank" rel="noreferrer">{t("Страница выкройки")}</a>}
-                <GhostButton className="mt-2 w-full" onClick={() => setConfirmId(p.id)}>
-                  <Trash2 size={16} /> {t("Архивировать")}
-                </GhostButton>
-              </div>
-            </div>
-          ))}
-        </div>
+    <Stack spacing={2}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5}>
+        <Typography variant="body2" color="text.secondary">
+          {t("Купленные и собственные выкройки можно использовать в нескольких изделиях.")}
+        </Typography>
+        <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={openCreate} sx={{ flexShrink: 0 }}>
+          {t("Выкройка")}
+        </Button>
+      </Stack>
+
+      {(q.data || []).length === 0 ? (
+        <Card>
+          <CardContent>
+            <Typography variant="body2" color="text.secondary">
+              {t("Выкроек пока нет.")}
+            </Typography>
+          </CardContent>
+        </Card>
+      ) : (
+        <Grid container spacing={1.5}>
+          {(q.data || []).map((p) => {
+            const isPdf = p.primary_media_kind === "pdf";
+            return (
+              <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
+                <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+                  <SwatchImage
+                    src={isPdf ? null : p.primary_media_url}
+                    alt={p.name}
+                    aspectRatio="4 / 5"
+                    isPdf={isPdf}
+                  />
+                  <CardContent sx={{ p: 1.5, flex: 1 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 600 }} noWrap>
+                      {p.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      {[p.project_type, p.sizes, p.author].filter(Boolean).join(", ")}
+                    </Typography>
+                    {p.purchase_cost != null && (
+                      <Typography variant="caption" sx={{ display: "block", fontWeight: 600, mt: 0.25 }}>
+                        {money(p.purchase_cost)}
+                      </Typography>
+                    )}
+                    <Stack direction="row" spacing={0.5} sx={{ mt: 1 }} alignItems="center">
+                      {isPdf && p.primary_media_content_url && (
+                        <Button
+                          size="small"
+                          variant="text"
+                          startIcon={<OpenInNewIcon fontSize="small" />}
+                          onClick={() => window.open(apiUrl(p.primary_media_content_url), "_blank", "noopener,noreferrer")}
+                          sx={{ px: 0.75 }}
+                        >
+                          {t("Открыть PDF")}
+                        </Button>
+                      )}
+                      <Box sx={{ flex: 1 }} />
+                      <IconButton size="small" aria-label={t("Редактировать выкройку")} onClick={() => openEdit(p)}>
+                        <EditOutlinedIcon fontSize="small" />
+                      </IconButton>
+                      <IconButton size="small" color="default" aria-label={t("Архивировать")} onClick={() => setConfirmId(p.id)}>
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Stack>
+                  </CardContent>
+                </Card>
+              </Grid>
+            );
+          })}
+        </Grid>
       )}
-      <Sheet open={open} onClose={() => setOpen(false)} title={t("Новая выкройка")}>
-        <form className="space-y-3" noValidate onSubmit={async (e) => {
-          e.preventDefault();
-          if (patternSaving) return;
-          if (!form.name.trim()) { setPatternError(t("Укажите название")); return; }
-          setPatternError(""); setPatternSaving(true);
-          try {
-            const pat = await post<AnyRec>("/api/v1/patterns", {
-              ...form,
-              purchase_cost: form.purchase_cost || null,
-              recommended_width_mm: form.recommended_width_mm ? Number(form.recommended_width_mm) * 10 : null,
-            });
-            if (file) await uploadMedia(file, "pattern", pat.id);
-            setOpen(false); setForm({ name: "", project_type: "", author: "", sizes: "", purchase_cost: "", recommended_usage: "", recommended_width_mm: "", recommended_materials: "", url: "", notes: "" }); setFile(null);
-            invalidate(); toast(t("Выкройка сохранена"));
-          } finally {
-            setPatternSaving(false);
-          }
-        }}>
-          <Field label={t("Название")} error={patternError}>
-            <input className={inputCls} value={form.name}
-              onChange={(e) => { setForm({ ...form, name: e.target.value }); setPatternError(""); }} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Тип изделия")}><input className={inputCls} value={form.project_type} onChange={(e) => setForm({ ...form, project_type: e.target.value })} /></Field>
-            <Field label={t("Размеры")}><input className={inputCls} value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} placeholder="42–54" /></Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Автор / производитель")}><input className={inputCls} value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} /></Field>
-            <Field label={t("Стоимость покупки, ₸")}><input className={inputCls} inputMode="decimal" value={form.purchase_cost} onChange={(e) => setForm({ ...form, purchase_cost: e.target.value })} /></Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={t("Расход ткани")}><input className={inputCls} value={form.recommended_usage} onChange={(e) => setForm({ ...form, recommended_usage: e.target.value })} placeholder={t("2,2 м при ширине 150")} /></Field>
-            <Field label={t("Ширина ткани, см")}><input className={inputCls} inputMode="numeric" value={form.recommended_width_mm} onChange={(e) => setForm({ ...form, recommended_width_mm: e.target.value })} /></Field>
-          </div>
-          <Field label={t("Рекомендуемые материалы")}><textarea className={inputCls} rows={2} value={form.recommended_materials} onChange={(e) => setForm({ ...form, recommended_materials: e.target.value })} /></Field>
-          <Field label={t("Внешняя ссылка")}><input className={inputCls} type="url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></Field>
-          <Field label={t("Инструкция и заметки")}><textarea className={inputCls} rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
-          <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-full border border-dashed border-[var(--color-line)] font-medium">
-            <Camera size={18} /> {t("Фото или PDF выкройки")}
-            <input type="file" accept="image/*,application/pdf" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          </label>
-          {file && <p className="text-sm text-[var(--color-muted)]">{file.name}</p>}
-          <PrimaryButton type="submit" disabled={patternSaving} className="w-full">
-            {patternSaving ? t("Сохранение…") : t("Сохранить выкройку")}
-          </PrimaryButton>
-        </form>
-      </Sheet>
-      <ConfirmDialog open={!!confirmId} title={t("Архивировать выкройку?")}
-        text={t("Выкройка будет удалена из списка.")} confirmLabel={t("Архивировать")}
+
+      <ResponsiveSheet
+        open={open}
+        onClose={() => setOpen(false)}
+        title={editing ? t("Редактировать выкройку") : t("Новая выкройка")}
+        footer={
+          <Button variant="contained" fullWidth disabled={!form.name.trim()} onClick={() => void savePattern()}>
+            {t("Сохранить выкройку")}
+          </Button>
+        }
+      >
+        <Stack spacing={2}>
+          <TextField label={t("Название")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth />
+          <Stack direction="row" spacing={1.5}>
+            <TextField label={t("Тип изделия")} value={form.project_type} onChange={(e) => setForm({ ...form, project_type: e.target.value })} fullWidth />
+            <TextField label={t("Размеры")} value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} fullWidth />
+          </Stack>
+          <Stack direction="row" spacing={1.5}>
+            <TextField label={t("Автор / производитель")} value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} fullWidth />
+            <TextField label={t("Стоимость покупки, {{currency}}", { currency: curSym })} value={form.purchase_cost} onChange={(e) => setForm({ ...form, purchase_cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+          </Stack>
+          <Stack direction="row" spacing={1.5}>
+            <TextField label={t("Расход ткани")} value={form.recommended_usage} onChange={(e) => setForm({ ...form, recommended_usage: e.target.value })} fullWidth />
+            <TextField label={t("Ширина ткани, см")} value={form.recommended_width_cm} onChange={(e) => setForm({ ...form, recommended_width_cm: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+          </Stack>
+          <TextField label={t("Внешняя ссылка")} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} fullWidth />
+          <TextField label={t("Инструкция и заметки")} multiline rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} fullWidth />
+          <Button component="label" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />} sx={{ borderStyle: "dashed" }}>
+            {file ? file.name : t("Фото или PDF выкройки")}
+            <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          </Button>
+        </Stack>
+      </ResponsiveSheet>
+
+      <ConfirmDialog
+        open={!!confirmId}
+        title={t("Архивировать выкройку?")}
+        text={t("Выкройка будет удалена из списка.")}
+        confirmLabel={t("Архивировать")}
         onCancel={() => setConfirmId(null)}
         onConfirm={async () => {
-          const id = confirmId; setConfirmId(null);
-          if (id) { await del(`/api/v1/patterns/${id}`); invalidate(); }
-        }} />
-    </div>
+          const id = confirmId;
+          setConfirmId(null);
+          if (id) {
+            await del(`/api/v1/patterns/${id}`);
+            qc.invalidateQueries({ queryKey: ["patterns"] });
+          }
+        }}
+      />
+    </Stack>
+  );
+}
+
+function HistoryTab() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const q = useQuery({ queryKey: ["movements"], queryFn: () => get<AnyRec>("/api/v1/stock-movements?page_size=100") });
+  const labels: Record<string, string> = {
+    receipt: t("Поступление"),
+    consumption: t("Списание на изделие"),
+    reserve: t("Резерв"),
+    release_reserve: t("Освобождение резерва"),
+    adjustment: t("Корректировка"),
+    damage: t("Списание порчи"),
+    waste: t("Отходы"),
+    return: t("Возврат"),
+  };
+
+  if (q.isPending) return <Skeleton variant="rectangular" height={180} sx={{ borderRadius: 4 }} />;
+  const items: AnyRec[] = q.data?.items || [];
+
+  if (!items.length) {
+    return (
+      <Card>
+        <CardContent>
+          <Typography variant="body2" color="text.secondary">
+            {t("Операций пока нет.")}
+          </Typography>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <List disablePadding>
+        {items.map((mv, i) => (
+          <ListItemButton
+            key={mv.id}
+            divider={i < items.length - 1}
+            disabled={!mv.material_id}
+            onClick={() => mv.material_id && void navigate({ to: "/materials/$id", params: { id: mv.material_id } })}
+          >
+            <ListItemText
+              primary={
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {mv.material_name || t("Материал")}
+                  </Typography>
+                  <Chip size="small" label={labels[mv.type] || mv.type} />
+                </Stack>
+              }
+              secondary={[
+                dateRu(mv.created_at),
+                mv.project_name || "",
+                mv.comment && mv.comment !== (labels[mv.type] || mv.type) ? mv.comment : "",
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            />
+            <Box sx={{ textAlign: "right", flexShrink: 0, ml: 1 }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
+                {num(mv.qty)} {UNITS[mv.unit] || mv.unit}
+              </Typography>
+              {mv.unit_cost_snapshot != null && (
+                <Typography variant="caption" color="text.secondary" className="tabular-nums">
+                  {money(mv.unit_cost_snapshot, mv.currency)}
+                </Typography>
+              )}
+            </Box>
+          </ListItemButton>
+        ))}
+      </List>
+    </Card>
   );
 }
 
 function SettingsTab() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const qc = useQueryClient();
   const me = useMe();
+  const { setMode, seed, setSeed } = useAppTheme();
   const categories = useCategories();
   const stages = useStages();
-  const storage = useQuery({ queryKey: ["storage"], queryFn: () => get<AnyRec[]>("/api/v1/storage-locations") });
+  const storage = useStorageLocations();
+
   const s = me.data?.settings || {};
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [currency, setCurrencyValue] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
+  const [currency, setCurrencyVal] = useState<string | null>(null);
   const [rate, setRate] = useState<string | null>(null);
-  const [theme, setTheme] = useState<string | null>(null);
-  const [seed, setSeed] = useState(getSeedColor());
+  const [themeVal, setThemeVal] = useState<string | null>(null);
   const [tz, setTz] = useState<string | null>(null);
   const [warnH, setWarnH] = useState<string | null>(null);
   const [typesText, setTypesText] = useState<string | null>(null);
+
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const backupStatus = useQuery({
+    queryKey: ["backup-status"],
+    queryFn: () => get<AnyRec>("/api/v1/backup/status"),
+    staleTime: 30_000,
+  });
+
   const [newCat, setNewCat] = useState("");
   const [catParent, setCatParent] = useState("");
   const [newStage, setNewStage] = useState("");
   const [newLoc, setNewLoc] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<null | { kind: "category" | "stage"; id: string; name: string }>(null);
-  const [settingsErrors, setSettingsErrors] = useState<Record<string, string>>({});
+  const [confirmDel, setConfirmDel] = useState<{ kind: "category" | "stage" | "storage"; id: string; name: string } | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem("swatch.backup.lastExportedAt");
+    } catch {
+      return null;
+    }
+  });
+  const [showTechDetails, setShowTechDetails] = useState(false);
 
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ["me"] });
@@ -527,299 +1411,755 @@ function SettingsTab() {
     qc.invalidateQueries({ queryKey: ["storage"] });
   };
 
-  return (
-    <div className="space-y-6">
-      <form className="space-y-4 rounded-md bg-[var(--color-surface)] p-4" onSubmit={async (e) => {
-        e.preventDefault();
-        await patch("/api/v1/settings", {
-          display_name: displayName ?? me.data?.display_name ?? "",
-          currency: (currency ?? s.currency ?? "KZT").slice(0, 8),
-          timezone: tz ?? s.timezone,
-          hourly_rate: rate === null ? s.hourly_rate : (rate === "" ? null : rate),
-          theme: theme ?? s.theme,
-          long_session_warn_hours: warnH === null ? s.long_session_warn_hours : Number(warnH),
-          project_types: typesText === null ? s.project_types : typesText.split("\n").map((x) => x.trim()).filter(Boolean),
-          length_unit: s.length_unit, width_unit: s.width_unit,
-        });
-        invalidateAll(); toast(t("Настройки сохранены"));
-      }}>
-        <h3 className="font-display text-2xl">{t("Профиль и деньги")}</h3>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t("Имя")}><input className={inputCls} value={displayName ?? me.data?.display_name ?? ""} onChange={(e) => setDisplayName(e.target.value)} /></Field>
-          <Field label={t("Основная валюта")}>
-            <Select className={inputCls} value={currency ?? s.currency ?? "KZT"} onChange={(e) => { setCurrency(e.target.value); setCurrencyValue(e.target.value); }} aria-label={t("Валюта")}>
-              {["KZT", "RUB", "USD", "EUR", "UZS", "KGS"].map((c) => <option key={c} value={c}>{c}</option>)}
-            </Select>
-          </Field>
-          <Field label={t("Почасовая ставка по умолчанию, ₸/ч")}>
-            <input className={inputCls} inputMode="decimal" value={rate ?? (s.hourly_rate ?? "")} onChange={(e) => setRate(e.target.value)} placeholder={t("Не задана")} />
-          </Field>
-          <Field label={t("Тема")}>
-            <Select className={inputCls} value={theme ?? s.theme ?? "system"} onChange={(e) => setTheme(e.target.value)} aria-label={t("Тема оформления")}>
-              <option value="light">{t("Светлая")}</option><option value="dark">{t("Тёмная")}</option><option value="system">{t("Системная")}</option>
-            </Select>
-          </Field>
-          <Field label={t("Основной цвет темы")} hint={t("Остальные цвета приложения подбираются под него")}>
-            <div className="flex flex-wrap items-center gap-3 pt-3" role="radiogroup" aria-label={t("Основной цвет темы")}>
-              {SEED_PRESETS.map((p) => {
-                const active = seed.toLowerCase() === p.hex.toLowerCase();
-                return (
-                  <button key={p.hex} type="button" role="radio" aria-checked={active} aria-label={t(p.name)} title={t(p.name)}
-                    onClick={() => { setSeed(p.hex); setSeedColor(p.hex); }}
-                    style={{ background: p.hex }}
-                    className={`size-10 rounded-full transition-transform active:scale-90 ${active ? "ring-2 ring-[var(--color-ink)] ring-offset-2 ring-offset-[var(--color-surface)]" : ""}`} />
-                );
-              })}
-              <input type="color" className="color-dot size-10 cursor-pointer rounded-full border border-[var(--color-outline-variant)] bg-transparent p-0.5"
-                value={seed} onChange={(e) => { setSeed(e.target.value); setSeedColor(e.target.value); }}
-                aria-label={t("Свой цвет")} title={t("Свой цвет")} />
-            </div>
-          </Field>
-          <Field label={t("settings.language")}>
-            <Select className={inputCls} value={i18n.language} onChange={(e) => changeLanguage(e.target.value)} aria-label={t("settings.language")}>
-              <option value="ru">Русский</option>
-              <option value="en">English</option>
-            </Select>
-          </Field>
-          <Field label={t("Часовой пояс")}><input className={inputCls} value={tz ?? s.timezone ?? "Asia/Almaty"} onChange={(e) => setTz(e.target.value)} /></Field>
-          <Field label={t("Предупреждать о сессии длиннее, часов")}>
-            <input className={inputCls} inputMode="numeric" value={warnH ?? (s.long_session_warn_hours ?? 8)} onChange={(e) => setWarnH(e.target.value)} />
-          </Field>
-        </div>
-        <Field label={t("Типы изделий (каждый с новой строки)")}>
-          <textarea className={inputCls} rows={5} value={typesText ?? (s.project_types || []).join("\n")} onChange={(e) => setTypesText(e.target.value)} />
-        </Field>
-        <p className="text-sm text-[var(--color-muted)]">{t("Длина ткани по умолчанию в метрах, ширина в сантиметрах. Смена валюты не пересчитывает историю.")}</p>
-        <div className="mt-4">
-          <PrimaryButton type="submit" className="w-full">{t("Сохранить настройки")}</PrimaryButton>
-        </div>
-      </form>
-
-      <div className="mb-6">
-        <GhostButton onClick={() => window.dispatchEvent(new Event("swatch-show-onboarding"))}>
-          {t("onboarding.showAgain")}
-        </GhostButton>
-      </div>
-
-      <section className="rounded-md bg-[var(--color-surface)] p-4">
-        <h3 className="font-display text-2xl">{t("Категории")}</h3>
-        <ul className="mt-3 space-y-1 text-sm">
-          {(categories.data || []).map((c: AnyRec) => (
-            <li key={c.id} className="flex items-center justify-between rounded-md bg-[var(--color-bg)] px-3 py-2">
-              <span className={c.parent_id ? "pl-5 text-[var(--color-muted)]" : "font-medium"}>{c.name}</span>
-              <button aria-label={t("Архивировать категорию {{name}}", { name: c.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
-                onClick={() => setConfirmDelete({ kind: "category", id: c.id, name: c.name })}><Trash2 size={16} /></button>
-            </li>
-          ))}
-        </ul>
-        <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
-          e.preventDefault();
-          if (!newCat.trim()) { setSettingsErrors((x) => ({ ...x, cat: t("Укажите название") })); return; }
-          setSettingsErrors((x) => ({ ...x, cat: "" }));
-          await post("/api/v1/categories", { name: newCat, parent_id: catParent || null });
-          setNewCat(""); setCatParent(""); invalidateAll();
-        }}>
-          <div className="flex flex-wrap gap-2">
-          <input className={`${inputCls} min-w-44 flex-1`} placeholder={t("Новая категория")} value={newCat}
-            onChange={(e) => { setNewCat(e.target.value); setSettingsErrors((x) => ({ ...x, cat: "" })); }} aria-label={t("Новая категория")} />
-          <Select className={`${inputCls} w-auto`} value={catParent} onChange={(e) => setCatParent(e.target.value)} aria-label={t("Родительская категория")}>
-            <option value="">{t("Верхний уровень")}</option>
-            {(categories.data || []).filter((c: AnyRec) => !c.parent_id).map((c: AnyRec) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </Select>
-          <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
-          </div>
-          {settingsErrors.cat && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.cat}</p>}
-        </form>
-      </section>
-
-      <div className="grid gap-6 md:grid-cols-2">
-        <section className="rounded-md bg-[var(--color-surface)] p-4">
-          <h3 className="font-display text-2xl">{t("Этапы работы")}</h3>
-          <ul className="mt-3 space-y-1 text-sm">
-            {(stages.data || []).map((st: AnyRec) => (
-              <li key={st.id} className="flex items-center justify-between rounded-md bg-[var(--color-bg)] px-3 py-2">
-                <span>{st.name}</span>
-                <button aria-label={t("Удалить этап {{name}}", { name: st.name })} className="flex h-12 w-12 items-center justify-center text-[var(--color-error)]"
-                  onClick={() => setConfirmDelete({ kind: "stage", id: st.id, name: st.name })}><Trash2 size={16} /></button>
-              </li>
-            ))}
-          </ul>
-          <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
-            e.preventDefault();
-            if (!newStage.trim()) { setSettingsErrors((x) => ({ ...x, stage: t("Укажите название") })); return; }
-            setSettingsErrors((x) => ({ ...x, stage: "" }));
-            await post("/api/v1/work-stages", { name: newStage });
-            setNewStage(""); invalidateAll();
-          }}>
-            <div className="flex gap-2">
-              <input className={`${inputCls} flex-1`} placeholder={t("Новый этап")} value={newStage}
-                onChange={(e) => { setNewStage(e.target.value); setSettingsErrors((x) => ({ ...x, stage: "" })); }} aria-label={t("Новый этап работы")} />
-              <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
-            </div>
-            {settingsErrors.stage && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.stage}</p>}
-          </form>
-        </section>
-        <section className="rounded-md bg-[var(--color-surface)] p-4">
-          <h3 className="font-display text-2xl">{t("Места хранения")}</h3>
-          <ul className="mt-3 space-y-1 text-sm">
-            {(storage.data || []).map((l: AnyRec) => (
-              <li key={l.id} className="rounded-md bg-[var(--color-bg)] px-3 py-2">{l.name}</li>
-            ))}
-          </ul>
-          <form className="mt-3 space-y-2" noValidate onSubmit={async (e) => {
-            e.preventDefault();
-            if (!newLoc.trim()) { setSettingsErrors((x) => ({ ...x, loc: t("Укажите название") })); return; }
-            setSettingsErrors((x) => ({ ...x, loc: "" }));
-            await post("/api/v1/storage-locations", { name: newLoc });
-            setNewLoc(""); invalidateAll();
-          }}>
-            <div className="flex gap-2">
-              <input className={`${inputCls} flex-1`} placeholder={t("Например, комод в спальне")} value={newLoc}
-                onChange={(e) => { setNewLoc(e.target.value); setSettingsErrors((x) => ({ ...x, loc: "" })); }} aria-label={t("Новое место хранения")} />
-              <PrimaryButton type="submit">{t("Добавить")}</PrimaryButton>
-            </div>
-            {settingsErrors.loc && <p className="text-xs text-[var(--color-error)]" role="alert">{settingsErrors.loc}</p>}
-          </form>
-        </section>
-      </div>
-      <ConfirmDialog open={!!confirmDelete}
-        title={confirmDelete?.kind === "category"
-          ? t("Архивировать категорию {{name}}", { name: confirmDelete?.name || "" })
-          : t("Удалить этап {{name}}", { name: confirmDelete?.name || "" })}
-        text={t("Запись будет удалена из настроек.")}
-        onCancel={() => setConfirmDelete(null)}
-        onConfirm={async () => {
-          const target = confirmDelete; setConfirmDelete(null);
-          if (!target) return;
-          await del(target.kind === "category" ? `/api/v1/categories/${target.id}` : `/api/v1/work-stages/${target.id}`);
-          invalidateAll();
-        }} />
-    </div>
-  );
-}
-
-function BackupTab() {
-  const { t } = useTranslation();
-  const exportBackup = async () => {
-    const res = await fetch("/api/v1/backup/export", { credentials: "same-origin" });
-    if (!res.ok) { toast(t("Не удалось создать резервную копию"), "error"); return; }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "swatch-backup.zip";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast(t("Резервная копия скачана (данные + фотографии)"));
-  };
   const doImport = async (file: File) => {
-    try {
-      const buf = await file.arrayBuffer();
-      const m = document.cookie.match(/(?:^|;\s*)swatch_csrf=([^;]*)/);
-      const res = await fetch("/api/v1/backup/import", {
-        method: "POST", body: buf, credentials: "same-origin",
-        headers: { "Content-Type": "application/octet-stream", ...(m ? { "X-CSRF-Token": decodeURIComponent(m[1]) } : {}) },
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || t("Ошибка импорта"));
-      toast(t("Резервная копия импортирована"));
-    } catch (e) {
-      toast(e instanceof Error ? e.message : t("Ошибка импорта"), "error");
+    const buf = await file.arrayBuffer();
+    const m = document.cookie.match(/(?:^|;\s*)swatch_csrf=([^;]*)/);
+    const res = await fetch(apiUrl("/api/v1/backup/import"), {
+      method: "POST",
+      body: buf,
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ...(m ? { "X-CSRF-Token": decodeURIComponent(m[1]) } : {}),
+      },
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      toast(data?.error?.message || t("Ошибка импорта"), "error");
+      return;
     }
+    await qc.invalidateQueries();
+    toast(t("Резервная копия импортирована"));
   };
-  const downloadCsv = async (path: string, filename: string) => {
-    const res = await fetch(path, { credentials: "same-origin" });
-    if (!res.ok) { toast(t("Не удалось сформировать CSV"), "error"); return; }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+
+  const activeCurrency = currency ?? s.currency ?? "KZT";
+  const curSym = currencySymbol();
+
   return (
-    <div className="space-y-4">
-      <section className="rounded-md bg-[var(--color-surface)] p-4">
-        <h3 className="font-display text-2xl">{t("Экспорт таблиц (CSV)")}</h3>
-        <p className="mt-2 text-[var(--color-muted)]">
-          {t("Материалы с остатками, журнал складских операций и изделия с фактической себестоимостью.")}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <GhostButton onClick={() => downloadCsv("/api/v1/export/materials.csv", "materials.csv")}><Download size={16} /> {t("Материалы")}</GhostButton>
-          <GhostButton onClick={() => downloadCsv("/api/v1/export/stock-movements.csv", "stock-movements.csv")}><Download size={16} /> {t("Операции склада")}</GhostButton>
-          <GhostButton onClick={() => downloadCsv("/api/v1/export/projects.csv", "projects.csv")}><Download size={16} /> {t("Изделия")}</GhostButton>
-        </div>
-      </section>
-      <section className="rounded-md bg-[var(--color-surface)] p-4">
-        <h3 className="font-display text-2xl">{t("Полная резервная копия")}</h3>
-        <p className="mt-2 text-[var(--color-muted)]">
-          {t("Архив содержит данные всех таблиц и фотографии, а также заголовок с контрольной суммой SHA-256. Храните копию отдельно от телефона. Восстановление на отдельной базе описано в README.")}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <PrimaryButton onClick={exportBackup}><Download size={18} /> {t("Скачать архив")}</PrimaryButton>
-          <label className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full border border-[var(--color-line)] px-4 font-medium">
-            <FileUp size={18} /> {t("Импортировать копию")}
-            <input type="file" accept=".zip,application/json" className="sr-only"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); }} />
-          </label>
-        </div>
-      </section>
-      <p className="text-sm text-[var(--color-muted)]">
-        {t("Статусы изделий для справки:")} {Object.values(PROJECT_STATUSES).join(", ")}.
-      </p>
-    </div>
+    <Stack spacing={2}>
+      {/* Карточка доверия и резервной копии на первом экране Настроек */}
+      <Card>
+        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
+          <Typography variant="h3" sx={{ mb: 1 }}>
+            {t("Данные и резервная копия")}
+          </Typography>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.25,
+              py: 0.85,
+              mb: backupStatus.data?.auto_backup_enabled && backupStatus.data?.last_auto_backup_at ? 0.75 : 1.25,
+              borderRadius: "12px",
+              bgcolor: theme.md3.surfaceContainerLow,
+            }}
+          >
+            {lastBackupAt ? (
+              <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
+            ) : (
+              <InfoOutlinedIcon fontSize="small" color="primary" sx={{ flexShrink: 0 }} />
+            )}
+            <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
+              {lastBackupAt
+                ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)}`
+                : t("Копия ещё не скачивалась — рекомендуем сохранять раз в неделю.")}
+            </Typography>
+          </Box>
+          {backupStatus.data?.auto_backup_enabled && backupStatus.data?.last_auto_backup_at && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1.25,
+                py: 0.7,
+                mb: 1.25,
+                borderRadius: "12px",
+                bgcolor: theme.md3.surfaceContainerLow,
+              }}
+            >
+              <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
+              <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
+                {t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
+              </Typography>
+            </Box>
+          )}
+          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
+            <Button component="label" variant="outlined" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", px: 1.75 }}>
+              {t("Импортировать")}
+              <input
+                type="file"
+                accept=".zip,application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void doImport(f);
+                  e.target.value = "";
+                }}
+              />
+            </Button>
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<DownloadOutlinedIcon />}
+              sx={{ whiteSpace: "nowrap", px: 1.75 }}
+              onClick={async () => {
+                const ok = await downloadWithAuth("/api/v1/backup/export", "swatch-backup.zip");
+                if (ok) {
+                  const iso = new Date().toISOString();
+                  setLastBackupAt(iso);
+                  try {
+                    localStorage.setItem("swatch.backup.lastExportedAt", iso);
+                  } catch {
+                    /* noop */
+                  }
+                  toast(t("Резервная копия скачана (данные + фотографии)"));
+                }
+              }}
+            >
+              {t("Скачать копию")}
+            </Button>
+          </Stack>
+          <Stack spacing={0.65}>
+            {[
+              {
+                icon: <StorageOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
+                label: t("Хранение:"),
+                text: t("записи и фото сохраняются на вашем устройстве."),
+              },
+              {
+                icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
+                label: t("Удаление:"),
+                text: t("в «Архив», восстановление в 1 клик."),
+              },
+              {
+                icon: <WifiOffOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
+                label: t("Без сети:"),
+                text: t("settings.offlineQueueDesc"),
+              },
+              {
+                icon: <FolderZipOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
+                label: t("Копия:"),
+                text: t("один файл с записями и фото; импорт не стирает."),
+              },
+            ].map((row) => (
+              <Stack key={row.label} direction="row" spacing={0.85} alignItems="flex-start">
+                {row.icon}
+                <Typography variant="caption" color="text.secondary" sx={{ fontSize: "0.78rem", lineHeight: 1.35 }}>
+                  <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>
+                    {row.label}
+                  </Box>{" "}
+                  {row.text}
+                </Typography>
+              </Stack>
+            ))}
+          </Stack>
+          <Box sx={{ mt: 1 }}>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              endIcon={
+                <ExpandMoreIcon
+                  sx={{
+                    fontSize: 18,
+                    transform: showTechDetails ? "rotate(180deg)" : "none",
+                    transition: "transform 150ms ease",
+                  }}
+                />
+              }
+              onClick={() => setShowTechDetails((v) => !v)}
+              sx={{ minHeight: 32, px: 0.5, ml: -0.5, fontSize: "0.75rem", color: "text.secondary" }}
+            >
+              {t("Технические детали хранения")}
+            </Button>
+            <Collapse in={showTechDetails}>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", pt: 0.5, lineHeight: 1.45 }}>
+                {backupStatus.data
+                  ? t("settings.storageTechLive", {
+                      engine:
+                        backupStatus.data.storage_engine === "postgresql"
+                          ? "PostgreSQL"
+                          : backupStatus.data.storage_engine === "d1"
+                            ? "Cloudflare D1"
+                            : "SQLite WAL (synchronous=FULL)",
+                      media: backupStatus.data.media_dir || "/data/media",
+                      count: backupStatus.data.backup_count ?? 0,
+                      last: backupStatus.data.last_auto_backup_at
+                        ? dateRu(backupStatus.data.last_auto_backup_at)
+                        : t("settings.autoBackupNone"),
+                    })
+                  : t("SQLite WAL, synchronous=FULL (полная запись коммитов), резервная копия ZIP (JSON-таблицы + оригинальные WebP/PDF).")}
+              </Typography>
+            </Collapse>
+          </Box>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent sx={{ p: { xs: 2, md: 3 } }}>
+          <Typography variant="h3" sx={{ mb: 2 }}>
+            {t("Профиль и деньги")}
+          </Typography>
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Имя")}
+                value={displayName ?? me.data?.display_name ?? ""}
+                onChange={(e) => setDisplayName(e.target.value)}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("settings.email")}
+                type="email"
+                value={email ?? me.data?.email ?? ""}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email"
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <FormControl fullWidth>
+                <InputLabel id="set-currency-label">{t("Основная валюта")}</InputLabel>
+                <Select
+                  labelId="set-currency-label"
+                  label={t("Основная валюта")}
+                  value={activeCurrency}
+                  onChange={(e) => {
+                    const next = String(e.target.value);
+                    setCurrencyVal(next);
+                    setCurrency(next);
+                  }}
+                >
+                  {[
+                    ["KZT", "KZT — Тенге (₸)"],
+                    ["RUB", "RUB — Рубль (₽)"],
+                    ["USD", "USD — Доллар ($)"],
+                    ["EUR", "EUR — Евро (€)"],
+                    ["UZS", "UZS — Сум"],
+                    ["KGS", "KGS — Сом"],
+                  ].map(([c, label]) => (
+                    <MenuItem key={c} value={c}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Почасовая ставка по умолчанию, {{currency}}/ч", { currency: curSym })}
+                value={rate ?? (s.hourly_rate ?? "")}
+                onChange={(e) => setRate(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <FormControl fullWidth>
+                <InputLabel id="set-theme-label">{t("Тема")}</InputLabel>
+                <Select
+                  labelId="set-theme-label"
+                  label={t("Тема")}
+                  value={themeVal ?? s.theme ?? "system"}
+                  onChange={(e) => {
+                    const next = String(e.target.value) as ThemeMode;
+                    setThemeVal(next);
+                    // Мгновенный предпросмотр темы сразу при выборе!
+                    setMode(next);
+                  }}
+                >
+                  <MenuItem value="light">{t("Светлая")}</MenuItem>
+                  <MenuItem value="dark">{t("Тёмная")}</MenuItem>
+                  <MenuItem value="system">{t("Системная")}</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <FormControl fullWidth>
+                <InputLabel id="set-lang-label">{t("settings.language")}</InputLabel>
+                <Select
+                  labelId="set-lang-label"
+                  label={t("settings.language")}
+                  value={i18n.language.startsWith("ru") ? "ru" : "en"}
+                  onChange={(e) => changeLanguage(String(e.target.value))}
+                >
+                  <MenuItem value="ru">Русский</MenuItem>
+                  <MenuItem value="en">English</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Часовой пояс")}
+                value={tz ?? s.timezone ?? "Asia/Almaty"}
+                onChange={(e) => setTz(e.target.value)}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Предупреждать о сессии длиннее, часов")}
+                value={warnH ?? (s.long_session_warn_hours ?? 8)}
+                onChange={(e) => setWarnH(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "numeric" } }}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                {t("Основной цвет темы")}
+              </Typography>
+              <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap alignItems="center">
+                {SEED_PRESETS.map((p) => {
+                  const active = seed.toLowerCase() === p.hex.toLowerCase();
+                  return (
+                    <Box
+                      key={p.hex}
+                      component="button"
+                      type="button"
+                      aria-label={t(p.name)}
+                      title={t(p.name)}
+                      onClick={() => setSeed(p.hex)}
+                      sx={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: "50%",
+                        border: 0,
+                        bgcolor: p.hex,
+                        cursor: "pointer",
+                        outline: active ? `2px solid ${theme.palette.text.primary}` : "none",
+                        outlineOffset: 2,
+                      }}
+                    />
+                  );
+                })}
+                <Box
+                  component="input"
+                  type="color"
+                  className="color-dot"
+                  value={seed}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSeed(e.target.value)}
+                  aria-label={t("Свой цвет")}
+                  sx={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: "50%",
+                    cursor: "pointer",
+                    border: `1px solid ${theme.md3.outlineVariant}`,
+                  }}
+                />
+              </Stack>
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <TextField
+                label={t("Типы изделий (каждый с новой строки)")}
+                multiline
+                rows={4}
+                value={typesText ?? (s.project_types || []).join("\n")}
+                onChange={(e) => setTypesText(e.target.value)}
+                fullWidth
+              />
+            </Grid>
+          </Grid>
+
+          <Stack direction="row" spacing={1.25} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mt: 2.5 }}>
+            <Button
+              variant="outlined"
+              onClick={() => window.dispatchEvent(new Event("swatch-show-onboarding"))}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {t("onboarding.showAgain")}
+            </Button>
+            <Button
+              variant="contained"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={async () => {
+                try {
+                  await patch("/api/v1/settings", {
+                    display_name: displayName ?? me.data?.display_name ?? "",
+                    email: email === null ? (me.data?.email ?? null) : email.trim() || "",
+                    currency: activeCurrency.slice(0, 8),
+                    timezone: tz ?? s.timezone,
+                    hourly_rate: rate === null ? s.hourly_rate : rate === "" ? null : String(parseDecimal(rate)),
+                    theme: themeVal ?? s.theme,
+                    long_session_warn_hours: warnH === null ? s.long_session_warn_hours : Number(warnH),
+                    project_types:
+                      typesText === null
+                        ? s.project_types
+                        : typesText
+                            .split("\n")
+                            .map((x) => x.trim())
+                            .filter(Boolean),
+                    length_unit: s.length_unit,
+                    width_unit: s.width_unit,
+                  });
+                  invalidateAll();
+                  toast(t("Настройки сохранены"));
+                } catch (e) {
+                  toastError(e, t("common.error"));
+                }
+              }}
+            >
+              {t("Сохранить настройки")}
+            </Button>
+          </Stack>
+        </CardContent>
+      </Card>
+
+      <Accordion>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <LockOutlinedIcon fontSize="small" color="action" />
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+              {t("settings.securityTitle")}
+            </Typography>
+          </Stack>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Box
+            component="form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!curPw || newPw.length < 8) {
+                toast(t("login.passwordMin"), "error");
+                return;
+              }
+              if (newPw !== confirmPw) {
+                toast(t("login.passwordMismatch"), "error");
+                return;
+              }
+              setPwBusy(true);
+              try {
+                await post("/api/v1/auth/change-password", {
+                  current_password: curPw,
+                  new_password: newPw,
+                });
+                setCurPw("");
+                setNewPw("");
+                setConfirmPw("");
+                toast(t("settings.passwordChanged"));
+              } catch (err) {
+                toastError(err, t("common.error"));
+              } finally {
+                setPwBusy(false);
+              }
+            }}
+            noValidate
+          >
+            <Stack spacing={2}>
+              <TextField
+                label={t("settings.currentPassword")}
+                type="password"
+                value={curPw}
+                onChange={(e) => setCurPw(e.target.value)}
+                autoComplete="current-password"
+                fullWidth
+              />
+              <TextField
+                label={t("settings.newPassword")}
+                type="password"
+                value={newPw}
+                onChange={(e) => setNewPw(e.target.value)}
+                helperText={t("login.passwordMin")}
+                autoComplete="new-password"
+                fullWidth
+              />
+              <TextField
+                label={t("settings.confirmNewPassword")}
+                type="password"
+                value={confirmPw}
+                onChange={(e) => setConfirmPw(e.target.value)}
+                autoComplete="new-password"
+                fullWidth
+              />
+              <Stack direction="row" justifyContent="flex-end">
+                <Button type="submit" variant="contained" disabled={pwBusy || !curPw || !newPw || !confirmPw}>
+                  {pwBusy ? t("Сохранение…") : t("settings.changePassword")}
+                </Button>
+              </Stack>
+            </Stack>
+          </Box>
+        </AccordionDetails>
+      </Accordion>
+
+      {/* Справочники свёрнуты в чистые аккордеоны, категории в порядке дерева! */}
+      <Accordion>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Категории")} ({(categories.data || []).length})
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <List disablePadding sx={{ mb: 2 }}>
+            {(categories.data || []).map((c: AnyRec, i: number) => (
+              <ListItem
+                key={c.id}
+                divider={i < (categories.data || []).length - 1}
+                disableGutters
+                sx={{ pl: c.parent_id ? 3 : 0 }}
+                secondaryAction={
+                  <IconButton
+                    size="small"
+                    color="default"
+                    aria-label={t("Архивировать категорию {{name}}", { name: c.name })}
+                    onClick={() => setConfirmDel({ kind: "category", id: c.id, name: c.name })}
+                  >
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                }
+              >
+                <ListItemText
+                  primary={c.name}
+                  slotProps={{
+                    primary: {
+                      sx: { fontWeight: c.parent_id ? 400 : 600, color: c.parent_id ? "text.secondary" : "text.primary" },
+                    },
+                  }}
+                />
+              </ListItem>
+            ))}
+          </List>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+            <TextField size="small" label={t("Новая категория")} value={newCat} onChange={(e) => setNewCat(e.target.value)} fullWidth />
+            <FormControl size="small" sx={{ minWidth: 170 }}>
+              <InputLabel>{t("Родительская категория")}</InputLabel>
+              <Select label={t("Родительская категория")} value={catParent} onChange={(e) => setCatParent(String(e.target.value))}>
+                <MenuItem value="">{t("Верхний уровень")}</MenuItem>
+                {(categories.data || [])
+                  .filter((c: AnyRec) => !c.parent_id)
+                  .map((c: AnyRec) => (
+                    <MenuItem key={c.id} value={c.id}>
+                      {c.name}
+                    </MenuItem>
+                  ))}
+              </Select>
+            </FormControl>
+            <Button
+              variant="contained"
+              disabled={!newCat.trim()}
+              onClick={async () => {
+                await post("/api/v1/categories", { name: newCat.trim(), parent_id: catParent || null });
+                setNewCat("");
+                setCatParent("");
+                invalidateAll();
+              }}
+            >
+              {t("Добавить")}
+            </Button>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      <Accordion>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Этапы работы")} ({(stages.data || []).length})
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <List disablePadding sx={{ mb: 2 }}>
+            {(stages.data || []).map((st: AnyRec, i: number) => (
+              <ListItem
+                key={st.id}
+                divider={i < (stages.data || []).length - 1}
+                disableGutters
+                secondaryAction={
+                  <IconButton
+                    size="small"
+                    color="default"
+                    aria-label={t("Удалить этап {{name}}", { name: st.name })}
+                    onClick={() => setConfirmDel({ kind: "stage", id: st.id, name: st.name })}
+                  >
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                }
+              >
+                <ListItemText primary={st.name} />
+              </ListItem>
+            ))}
+          </List>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" label={t("Новый этап")} value={newStage} onChange={(e) => setNewStage(e.target.value)} fullWidth />
+            <Button
+              variant="contained"
+              disabled={!newStage.trim()}
+              onClick={async () => {
+                await post("/api/v1/work-stages", { name: newStage.trim() });
+                setNewStage("");
+                invalidateAll();
+              }}
+            >
+              {t("Добавить")}
+            </Button>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      <Accordion>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Места хранения")} ({(storage.data || []).length})
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <List disablePadding sx={{ mb: 2 }}>
+            {(storage.data || []).map((l: AnyRec, i: number) => (
+              <ListItem
+                key={l.id}
+                divider={i < (storage.data || []).length - 1}
+                disableGutters
+                secondaryAction={
+                  <IconButton
+                    size="small"
+                    color="default"
+                    aria-label={t("Удалить место хранения {{name}}?", { name: l.name })}
+                    onClick={() => setConfirmDel({ kind: "storage", id: l.id, name: l.name })}
+                  >
+                    <DeleteOutlineIcon fontSize="small" />
+                  </IconButton>
+                }
+              >
+                <ListItemText primary={l.name} />
+              </ListItem>
+            ))}
+          </List>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" label={t("Новое место хранения")} value={newLoc} onChange={(e) => setNewLoc(e.target.value)} fullWidth />
+            <Button
+              variant="contained"
+              disabled={!newLoc.trim()}
+              onClick={async () => {
+                await post("/api/v1/storage-locations", { name: newLoc.trim() });
+                setNewLoc("");
+                invalidateAll();
+                toast(t("Место хранения добавлено"));
+              }}
+            >
+              {t("Добавить")}
+            </Button>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      <Accordion>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Экспорт таблиц (CSV)")}
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+            <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/materials.csv", "materials.csv")}>
+              {t("Материалы")}
+            </Button>
+            <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/stock-movements.csv", "stock-movements.csv")}>
+              {t("Операции склада")}
+            </Button>
+            <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/projects.csv", "projects.csv")}>
+              {t("Изделия")}
+            </Button>
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      <ConfirmDialog
+        open={!!confirmDel}
+        title={confirmDel?.name || ""}
+        text={t("Запись будет удалена из настроек.")}
+        onCancel={() => setConfirmDel(null)}
+        onConfirm={async () => {
+          const target = confirmDel;
+          setConfirmDel(null);
+          if (!target) return;
+          const url =
+            target.kind === "category"
+              ? `/api/v1/categories/${target.id}`
+              : target.kind === "stage"
+                ? `/api/v1/work-stages/${target.id}`
+                : `/api/v1/storage-locations/${target.id}`;
+          await del(url);
+          invalidateAll();
+        }}
+      />
+    </Stack>
   );
 }
 
 export function ProfilePage() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { tab?: string };
   const me = useMe();
-  const validTab = (v?: string) => (TABS.some(([k]) => k === v) ? v! : "stats");
-  const [tab, setTab] = useState<string>(() => validTab(search.tab));
+
+  const validTab = (v?: string) => {
+    const idx = TABS.findIndex(([k]) => k === v);
+    return idx >= 0 ? idx : 0;
+  };
+  const [tabIdx, setTabIdx] = useState<number>(() => validTab(search.tab));
+
   useEffect(() => {
-    if (search.tab && TABS.some(([k]) => k === search.tab)) {
-      setTab(search.tab);
-    }
+    if (search.tab) setTabIdx(validTab(search.tab));
   }, [search.tab]);
+
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
-    onSuccess: () => { queryClient.clear(); navigate({ to: "/login" }); },
+    onSuccess: () => {
+      queryClient.clear();
+      void navigate({ to: "/login" });
+    },
   });
+
+  const activeKey = TABS[tabIdx]?.[0] || "stats";
+
   return (
-    <div className="mx-auto max-w-5xl">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl leading-tight md:text-4xl">{t("Профиль")}</h1>
-          <p className="truncate text-sm text-[var(--color-muted)] md:text-base">
+    <Box sx={{ maxWidth: 960, mx: "auto" }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="h1">{t("Профиль")}</Typography>
+          <Typography variant="body2" color="text.secondary" noWrap>
             {me.data?.display_name || me.data?.username || t("Владелец мастерской")}
-            {me.data?.settings?.hourly_rate ? t(", ставка {{rate}}/ч", { rate: money(me.data.settings.hourly_rate) }) : ""}
-          </p>
-        </div>
-        <GhostButton className="shrink-0" onClick={() => logout.mutate()}><LogOut size={16} /> {t("Выйти")}</GhostButton>
-      </div>
-      <div className="no-scrollbar mb-6 flex gap-0 overflow-x-auto border-b border-[var(--color-line)] md:gap-6" role="tablist" aria-label={t("Разделы профиля")}>
-        {TABS.map(([k, v]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            onClick={() => setTab(k)}
-            className={`relative min-h-12 flex-1 shrink-0 px-1 text-sm md:flex-none md:px-3 font-medium transition ${tab === k ? "text-[var(--color-ink)]" : "text-[var(--color-muted)] hover:text-[var(--color-ink)]"}`}
-          >
-            {t(v)}
-            {tab === k && <span className="animate-underline absolute inset-x-1 -bottom-px h-[3px] md:inset-x-3 rounded-full bg-[var(--color-primary)]" aria-hidden="true" />}
-          </button>
+            {me.data?.settings?.hourly_rate ? `, ${t("ставка")} ${money(me.data.settings.hourly_rate)}${t("/ч")}` : ""}
+          </Typography>
+        </Box>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<LogoutOutlinedIcon />}
+          onClick={() => logout.mutate()}
+          sx={{ flexShrink: 0, bgcolor: theme.palette.background.paper, "&:hover": { bgcolor: theme.md3.surfaceContainer } }}
+        >
+          {t("Выйти")}
+        </Button>
+      </Stack>
+
+      <Tabs
+        value={tabIdx}
+        onChange={(_e, next) => setTabIdx(next)}
+        variant="fullWidth"
+        aria-label={t("Разделы профиля")}
+        sx={{
+          mb: 2.5,
+          "& .MuiTab-root": {
+            px: { xs: 0.5, sm: 2 },
+            fontSize: { xs: "0.75rem", sm: "0.875rem" },
+          },
+        }}
+      >
+        {TABS.map(([k, label]) => (
+          <Tab key={k} label={t(label)} />
         ))}
-      </div>
-      {tab === "stats" && <StatsTab />}
-      {tab === "shopping" && <ShoppingTab />}
-      {tab === "history" && <HistoryTab />}
-      {tab === "patterns" && <PatternsTab />}
-      {tab === "settings" && <div className="space-y-8"><SettingsTab /><BackupTab /></div>}
-    </div>
+      </Tabs>
+
+      {activeKey === "stats" && <StatsTab onOpenShopping={() => setTabIdx(validTab("shopping"))} />}
+      {activeKey === "shopping" && <ShoppingTab />}
+      {activeKey === "patterns" && <PatternsTab />}
+      {activeKey === "history" && <HistoryTab />}
+      {activeKey === "settings" && <SettingsTab />}
+    </Box>
   );
 }

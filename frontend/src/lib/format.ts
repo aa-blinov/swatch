@@ -1,7 +1,7 @@
 import { currencySymbol, symbolOf } from "./currency";
 import i18n from "./i18n";
 
-export { getCurrency, setCurrency } from "./currency";
+export { getCurrency, setCurrency, currencySymbol, symbolOf } from "./currency";
 
 function locale(): string {
   return (i18n.language || "ru").toLowerCase().startsWith("ru") ? "ru-KZ" : "en-US";
@@ -14,19 +14,27 @@ function numberFormat(): Intl.NumberFormat {
 export function num(v: number | string | null | undefined): string {
   if (v === null || v === undefined || v === "") return "—";
   const n = typeof v === "string" ? Number(v) : v;
+  if (!Number.isFinite(n)) return "—";
   return numberFormat().format(n);
 }
 
-export function money(v: number | string | null | undefined, currency = ""): string {
+/**
+ * Форматирует сумму в явно указанной валюте записи (например, currency заказа "KZT")
+ * либо в текущей валюте настроек, если валюта записи не задана.
+ */
+export function money(v: number | string | null | undefined, currency?: string | null): string {
   if (v === null || v === undefined || v === "") return i18n.t("format.priceUnknown");
   const n = typeof v === "string" ? Number(v) : v;
-  return `${numberFormat().format(n)} ${currency ? symbolOf(currency) : currencySymbol()}`;
+  if (!Number.isFinite(n)) return i18n.t("format.priceUnknown");
+  const sym = currency ? symbolOf(currency) : currencySymbol();
+  return `${numberFormat().format(n)}\u00A0${sym}`;
 }
 
 export function durationRu(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
+  if (h > 0 && m === 0) return i18n.t("format.hours", { h });
   if (h > 0) return i18n.t("format.hoursMin", { h, m });
   if (m > 0) return i18n.t("format.minutes", { m });
   return i18n.t("format.seconds", { s });
@@ -49,7 +57,7 @@ function localizedMap(map: Record<string, string>): Record<string, string> {
   return new Proxy(map, {
     get(target, prop) {
       if (typeof prop === "string" && prop in target) return i18n.t(target[prop]);
-      return (target as any)[prop];
+      return (target as Record<string | symbol, unknown>)[prop];
     },
   });
 }
@@ -58,6 +66,33 @@ export const UNITS: Record<string, string> = localizedMap({
   m: "units.m", cm: "units.cm", pcs: "units.pcs", g: "units.g", kg: "units.kg",
   spool: "units.spool", pack: "units.pack",
 });
+
+export function pluralRu(n: number, one: string, few: string, many: string): string {
+  const abs = Math.abs(Math.floor(n));
+  const mod100 = abs % 100;
+  const mod10 = abs % 10;
+  if (mod100 >= 11 && mod100 <= 19) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
+/** Возвращает локализованную единицу с учётом русского склонения для целых катушек/упаковок. */
+export function unitFor(qty: number | string | null | undefined, unit: string): string {
+  const n = typeof qty === "string" ? Number(qty) : Number(qty ?? 0);
+  const isRu = (i18n.language || "ru").toLowerCase().startsWith("ru");
+  if (isRu && Number.isFinite(n) && Number.isInteger(n)) {
+    if (unit === "spool") return pluralRu(n, "катушка", "катушки", "катушек");
+    if (unit === "pack") return pluralRu(n, "упаковка", "упаковки", "упаковок");
+  }
+  return UNITS[unit] || unit;
+}
+
+export function pluralItems(count: number): string {
+  const isRu = (i18n.language || "ru").toLowerCase().startsWith("ru");
+  if (!isRu) return count === 1 ? "1 item" : `${count} items`;
+  return `${count} ${pluralRu(count, "элемент", "элемента", "элементов")}`;
+}
 
 export const PROJECT_STATUSES: Record<string, string> = localizedMap({
   idea: "statuses.idea",
@@ -90,3 +125,14 @@ export const MATERIAL_TYPES: Record<string, string> = localizedMap({
   consumable: "materialTypes.consumable",
   other: "materialTypes.other",
 });
+
+export const ALLOWED_PROJECT_TRANSITIONS: Record<string, string[]> = {
+  idea: ["planned", "waiting_materials", "in_progress", "cancelled", "archived"],
+  planned: ["waiting_materials", "in_progress", "cancelled", "archived", "idea"],
+  waiting_materials: ["planned", "in_progress", "cancelled", "archived"],
+  in_progress: ["paused", "completed", "cancelled", "archived"],
+  paused: ["in_progress", "completed", "cancelled", "archived"],
+  completed: ["archived", "in_progress"],
+  archived: ["idea", "planned", "in_progress"],
+  cancelled: ["idea", "archived"],
+};

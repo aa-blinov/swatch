@@ -7,11 +7,13 @@ from sqlalchemy.orm import Session
 
 from app.database.models import (
     Material,
+    MaterialBatch,
     MaterialConsumption,
     Project,
     ProjectExpense,
     ProjectMaterial,
     ProjectPattern,
+    StockReservation,
     UserSettings,
     WorkSession,
 )
@@ -47,6 +49,22 @@ def project_cost(db: Session, user_id: uuid.UUID, project: Project) -> dict:
         unit_cost = pm.planned_unit_cost
         if unit_cost is None and pm.batch_id:
             unit_cost = batch_unit_cost(get_batch(db, user_id, pm.batch_id))
+        if unit_cost is None and pm.material_id:
+            active_res = db.execute(select(StockReservation).where(
+                StockReservation.user_id == user_id,
+                StockReservation.project_material_id == pm.id,
+                StockReservation.status == "active",
+                StockReservation.batch_id.is_not(None),
+            )).scalars().first()
+            if active_res and active_res.batch_id:
+                unit_cost = batch_unit_cost(get_batch(db, user_id, active_res.batch_id))
+        if unit_cost is None and pm.material_id:
+            fifo_batch = db.execute(select(MaterialBatch).where(
+                MaterialBatch.user_id == user_id,
+                MaterialBatch.material_id == pm.material_id,
+                MaterialBatch.unit_cost.is_not(None),
+            ).order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().first()
+            unit_cost = batch_unit_cost(fifo_batch)
         qty = Decimal(pm.planned_qty or 0)
         line_total = qty * Decimal(unit_cost) if unit_cost is not None else None
         if line_total is None:
@@ -112,17 +130,43 @@ def project_cost(db: Session, user_id: uuid.UUID, project: Project) -> dict:
         if pp.cost_share is not None:
             pattern_share += Decimal(pp.cost_share)
 
+    reserved_materials_value = Decimal(0)
+    active_res_rows = db.execute(select(StockReservation).where(
+        StockReservation.user_id == user_id,
+        StockReservation.project_id == project.id,
+        StockReservation.status == "active",
+    )).scalars().all()
+    for res in active_res_rows:
+        unit_c = None
+        if res.batch_id:
+            unit_c = batch_unit_cost(get_batch(db, user_id, res.batch_id))
+        if unit_c is None and res.material_id:
+            fifo_b = db.execute(select(MaterialBatch).where(
+                MaterialBatch.user_id == user_id,
+                MaterialBatch.material_id == res.material_id,
+                MaterialBatch.unit_cost.is_not(None),
+            ).order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().first()
+            unit_c = batch_unit_cost(fifo_b)
+        if unit_c is not None:
+            reserved_materials_value += Decimal(res.qty) * Decimal(unit_c)
+
+    planned_labor_eff = planned_labor if planned_labor is not None else labor
     actual_total = actual_materials + labor + expenses_total + pattern_share
-    planned_total = planned_materials + (planned_labor or Decimal(0)) + pattern_share
+    planned_total = planned_materials + planned_labor_eff + expenses_total + pattern_share
+    planned_labor_source = (
+        "planned" if planned_labor is not None else ("actual" if labor > 0 else None)
+    )
     return {
         "currency": currency,
         "has_unknown_costs": unknown,
         "planned_materials": float(money(planned_materials)),
         "planned_material_lines": planned_lines,
         "planned_labor": float(money(planned_labor)) if planned_labor is not None else None,
+        "planned_labor_source": planned_labor_source,
         "planned_duration_seconds": project.planned_duration_seconds,
         "planned_total": float(money(planned_total)),
         "actual_materials": float(money(actual_materials)),
+        "reserved_materials_value": float(money(reserved_materials_value)),
         "actual_material_lines": actual_lines,
         "actual_duration_seconds": actual_seconds,
         "labor_cost": float(money(labor)),

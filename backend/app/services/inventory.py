@@ -89,8 +89,9 @@ def get_batch(db: Session, user_id: uuid.UUID, batch_id: uuid.UUID | None) -> Ma
 
 
 def pick_batch(db: Session, user_id: uuid.UUID, material_id: uuid.UUID,
-               qty: Decimal, batch_id: uuid.UUID | None = None) -> MaterialBatch | None:
-    """FIFO-выбор партии со свободным остатком (если партия не указана явно)."""
+               qty: Decimal, batch_id: uuid.UUID | None = None,
+               project_id: uuid.UUID | None = None) -> MaterialBatch | None:
+    """FIFO-выбор партии с доступным остатком (с учётом собственного резерва проекта)."""
     if batch_id:
         return get_batch(db, user_id, batch_id)
     batches = db.execute(
@@ -98,10 +99,17 @@ def pick_batch(db: Session, user_id: uuid.UUID, material_id: uuid.UUID,
             MaterialBatch.user_id == user_id, MaterialBatch.material_id == material_id)
         .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
     ).scalars().all()
+    best_batch = None
+    best_avail = Decimal(-1)
     for b in batches:
-        if free_stock(db, user_id, material_id, b.id) >= qty:
+        avail = actual_stock(db, user_id, material_id, b.id) - reserved_stock(
+            db, user_id, material_id, b.id, exclude_project=project_id)
+        if avail >= qty:
             return b
-    return batches[0] if batches else None
+        if avail > best_avail:
+            best_avail = avail
+            best_batch = b
+    return best_batch or (batches[0] if batches else None)
 
 
 def batch_unit_cost(batch: MaterialBatch | None) -> Decimal | None:
@@ -174,6 +182,17 @@ def create_reservation(db: Session, *, user_id, project_id, material: Material, 
     if qty > free:
         raise err("insufficient_free_stock",
                   f"Свободного остатка недостаточно: доступно {free} {unit}")
+    resolved_batch_id = batch.id if batch else None
+    if not batch:
+        fifo_batches = db.execute(
+            select(MaterialBatch).where(
+                MaterialBatch.user_id == user_id, MaterialBatch.material_id == material.id)
+            .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
+        ).scalars().all()
+        for b in fifo_batches:
+            if free_stock(db, user_id, material.id, b.id) >= qty:
+                resolved_batch_id = b.id
+                break
     if cut_id:
         cut = db.get(FabricCut, cut_id)
         if not cut or cut.user_id != user_id:
@@ -182,7 +201,7 @@ def create_reservation(db: Session, *, user_id, project_id, material: Material, 
         if need_mm is not None and need_mm > cut.remaining_length_mm:
             raise err("invalid_fabric_cut", "Отрез короче необходимого количества")
     res = StockReservation(
-        user_id=user_id, material_id=material.id, batch_id=batch.id if batch else None,
+        user_id=user_id, material_id=material.id, batch_id=resolved_batch_id,
         cut_id=cut_id, project_id=project_id, project_material_id=project_material_id,
         qty=qty, unit=unit, status="active")
     db.add(res)
@@ -224,7 +243,7 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             MaterialConsumption.idempotency_key == idempotency_key)).scalar_one_or_none()
         if existing:
             return existing
-    batch = pick_batch(db, user_id, material.id, qty, batch_id)
+    batch = pick_batch(db, user_id, material.id, qty, batch_id, project_id=project_id)
     actual = actual_stock(db, user_id, material.id, batch.id if batch else None)
     if qty > actual:
         raise err("insufficient_stock", f"Фактического остатка недостаточно: доступно {actual} {unit}")
@@ -243,6 +262,20 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             need_mm = int((qty * 1000).to_integral_value())
             if need_mm > cut.remaining_length_mm:
                 raise err("invalid_fabric_cut", "Расход превышает длину выбранного отреза")
+            cut.remaining_length_mm -= need_mm
+            if cut.remaining_length_mm <= 0:
+                cut.remaining_length_mm = 0
+                cut.status = "consumed"
+            cut.version += 1
+    elif material.material_type == "fabric" and unit == "m":
+        # Если отрез один и он вмещает расход — автоматически списываем с него.
+        need_mm = int((qty * 1000).to_integral_value())
+        active_cuts = db.execute(select(FabricCut).where(
+            FabricCut.user_id == user_id,
+            FabricCut.material_id == material.id,
+            FabricCut.status == "active")).scalars().all()
+        if len(active_cuts) == 1 and active_cuts[0].remaining_length_mm >= need_mm:
+            cut = active_cuts[0]
             cut.remaining_length_mm -= need_mm
             if cut.remaining_length_mm <= 0:
                 cut.remaining_length_mm = 0

@@ -19,6 +19,7 @@ from app.api.deps import get_current_user, verify_csrf
 from app.api.schemas import (
     AdjustmentIn,
     BatchIn,
+    ChangePasswordIn,
     CollectionIn,
     CollectionItemIn,
     CompleteIn,
@@ -32,11 +33,15 @@ from app.api.schemas import (
     NameIn,
     OrderIn,
     OrderPatch,
+    PasswordResetConfirmIn,
+    PasswordResetRequestIn,
     PatternIn,
     ProjectIn,
     ProjectMaterialIn,
+    ProjectPatch,
     PurchaseIn,
     QuickMaterialIn,
+    RegisterIn,
     ReorderIn,
     ReservationIn,
     SessionManualIn,
@@ -63,6 +68,7 @@ from app.database.models import (
     MediaAsset,
     Order,
     OrderProject,
+    PasswordResetToken,
     Pattern,
     Project,
     ProjectCostSnapshot,
@@ -165,10 +171,40 @@ def issue_session(db: Session, response: Response, user: User) -> None:
                         samesite="lax", path="/", max_age=int(ttl.total_seconds()))
 
 
+def _normalize_email(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    val = raw.strip().lower()
+    if not val:
+        return None
+    if "@" not in val or "." not in val.split("@")[-1]:
+        raise err("invalid_email", "Некорректный адрес электронной почты")
+    return val
+
+
+def _rate_limit_check(key: str) -> None:
+    now = datetime.now(UTC)
+    attempts = [t for t in login_attempts.get(key, []) if now - t < timedelta(minutes=5)]
+    if len(attempts) >= 10:
+        raise err("too_many_attempts", "Слишком много попыток. Попробуйте позже", 429)
+
+
+def _rate_limit_hit(key: str) -> None:
+    now = datetime.now(UTC)
+    attempts = [t for t in login_attempts.get(key, []) if now - t < timedelta(minutes=5)]
+    attempts.append(now)
+    login_attempts[key] = attempts
+
+
 @router.get("/auth/state")
 def auth_state(db: Session = Depends(get_db)):
+    settings = get_settings()
     count = db.execute(select(func.count(User.id))).scalar_one()
-    return {"needs_setup": count == 0}
+    return {
+        "needs_setup": count == 0,
+        "allow_registration": settings.allow_registration,
+        "password_reset_enabled": bool(settings.smtp_enabled and settings.smtp_host),
+    }
 
 
 @router.post("/auth/bootstrap")
@@ -177,32 +213,140 @@ def bootstrap(body: LoginIn, response: Response, db: Session = Depends(get_db)):
         raise err("bootstrap_disabled", "Владелец уже создан", 409)
     if len(body.password) < 8:
         raise err("weak_password", "Пароль должен содержать не менее 8 символов")
-    user = User(username=body.username.strip(), password_hash=hash_password(body.password))
+    email = _normalize_email(body.email)
+    user = User(username=body.username.strip(), email=email, password_hash=hash_password(body.password))
     db.add(user)
     db.flush()
     seed_user_defaults(db, user.id)
     db.commit()
     issue_session(db, response, user)
     db.commit()
-    return {"username": user.username, "needs_setup": False}
+    return {"username": user.username, "email": user.email, "needs_setup": False}
+
+
+@router.post("/auth/register")
+def register(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    settings = get_settings()
+    if not settings.allow_registration:
+        raise err("registration_disabled", "Регистрация отключена администратором", 403)
+    host = request.client.host if request.client else "?"
+    key = f"reg:{host}"
+    _rate_limit_check(key)
+    username = body.username.strip()
+    if len(username) < 2:
+        raise err("invalid_username", "Логин должен содержать не менее 2 символов")
+    if len(body.password) < 8:
+        raise err("weak_password", "Пароль должен содержать не менее 8 символов")
+    email = _normalize_email(body.email)
+    if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
+        _rate_limit_hit(key)
+        raise err("username_taken", "Этот логин уже занят", 409)
+    if email and db.execute(select(User).where(User.email == email)).scalar_one_or_none():
+        _rate_limit_hit(key)
+        raise err("email_taken", "Этот email уже используется", 409)
+    user = User(
+        username=username,
+        email=email,
+        display_name=(body.display_name or "").strip(),
+        password_hash=hash_password(body.password),
+    )
+    db.add(user)
+    db.flush()
+    seed_user_defaults(db, user.id)
+    db.commit()
+    issue_session(db, response, user)
+    db.commit()
+    login_attempts.pop(key, None)
+    return {"username": user.username, "email": user.email}
 
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     key = f"{request.client.host if request.client else '?'}:{body.username}"
-    now = datetime.now(UTC)
-    attempts = [t for t in login_attempts.get(key, []) if now - t < timedelta(minutes=5)]
-    if len(attempts) >= 10:
-        raise err("too_many_attempts", "Слишком много попыток входа. Попробуйте позже", 429)
-    user = db.execute(select(User).where(User.username == body.username.strip())).scalar_one_or_none()
+    _rate_limit_check(key)
+    ident = body.username.strip()
+    user = db.execute(select(User).where(User.username == ident)).scalar_one_or_none()
+    if not user and "@" in ident:
+        user = db.execute(select(User).where(User.email == ident.lower())).scalar_one_or_none()
     if not user or not verify_password(user.password_hash, body.password):
-        attempts.append(now)
-        login_attempts[key] = attempts
+        _rate_limit_hit(key)
         raise err("invalid_credentials", "Неверный логин или пароль", 401)
     login_attempts.pop(key, None)
     issue_session(db, response, user)
     db.commit()
     return {"username": user.username}
+
+
+@router.post("/auth/password-reset/request")
+def password_reset_request(body: PasswordResetRequestIn, request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    if not settings.smtp_enabled or not settings.smtp_host:
+        raise err("smtp_disabled", "Сброс пароля по почте недоступен (SMTP не настроен)", 503)
+    host = request.client.host if request.client else "?"
+    key = f"reset:{host}"
+    _rate_limit_check(key)
+    _rate_limit_hit(key)
+    ident = body.identifier.strip()
+    if not ident:
+        return {"ok": True}
+    user = db.execute(select(User).where(User.email == ident.lower())).scalar_one_or_none()
+    if not user:
+        user = db.execute(select(User).where(User.username == ident)).scalar_one_or_none()
+    if user and user.email:
+        raw_token = new_token()
+        db.add(PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash(raw_token),
+            expires_at=datetime.now(UTC) + timedelta(minutes=30),
+        ))
+        db.commit()
+        reset_link = f"{settings.app_base_url}/login?reset_token={raw_token}" if settings.app_base_url else ""
+        text_body = f"Код для сброса пароля в «Моей мастерской»: {raw_token}"
+        if reset_link:
+            text_body += f"\n\nИли откройте ссылку: {reset_link}"
+        text_body += "\n\nСрок действия — 30 минут."
+        send_email(user.email, "Сброс пароля — Моя мастерская", text_body)
+    return {"ok": True}
+
+
+@router.post("/auth/password-reset/confirm")
+def password_reset_confirm(body: PasswordResetConfirmIn, response: Response, db: Session = Depends(get_db)):
+    if len(body.new_password) < 8:
+        raise err("weak_password", "Пароль должен содержать не менее 8 символов")
+    th = token_hash(body.token.strip())
+    rec = db.execute(select(PasswordResetToken).where(PasswordResetToken.token_hash == th)).scalar_one_or_none()
+    now = datetime.now(UTC)
+    if not rec or rec.used_at is not None or inv.aware(rec.expires_at) < now:
+        raise err("invalid_token", "Код сброса недействителен или истёк", 400)
+    user = db.get(User, rec.user_id)
+    if not user:
+        raise err("not_found", "Пользователь не найден", 404)
+    user.password_hash = hash_password(body.new_password)
+    user.version += 1
+    rec.used_at = now
+    for old_sess in db.execute(select(UserSession).where(UserSession.user_id == user.id)).scalars().all():
+        db.delete(old_sess)
+    db.flush()
+    issue_session(db, response, user)
+    db.commit()
+    return {"ok": True, "username": user.username}
+
+
+@router.post("/auth/change-password")
+def change_password(body: ChangePasswordIn, request: Request, response: Response,
+                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if not verify_password(user.password_hash, body.current_password):
+        raise err("invalid_credentials", "Текущий пароль неверен", 401)
+    if len(body.new_password) < 8:
+        raise err("weak_password", "Пароль должен содержать не менее 8 символов")
+    user.password_hash = hash_password(body.new_password)
+    user.version += 1
+    for old_sess in db.execute(select(UserSession).where(UserSession.user_id == user.id)).scalars().all():
+        db.delete(old_sess)
+    db.flush()
+    issue_session(db, response, user)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/auth/logout")
@@ -222,8 +366,8 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db),
 @router.get("/auth/me")
 def me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = user.settings
-    return {"id": str(user.id), "username": user.username, "display_name": user.display_name,
-            "settings": ser(s) if s else {}}
+    return {"id": str(user.id), "username": user.username, "email": user.email,
+            "display_name": user.display_name, "settings": ser(s) if s else {}}
 
 
 @router.post("/auth/test-email")
@@ -245,11 +389,21 @@ def get_settings_ep(db: Session = Depends(get_db), user: User = Depends(get_curr
 def patch_settings(body: SettingsPatch, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     s = user.settings
-    data = body.model_dump(exclude_none=True)
-    if "display_name" in data:
+    data = body.model_dump(exclude_unset=True)
+    if "display_name" in data and data["display_name"] is not None:
         user.display_name = data.pop("display_name")
+    else:
+        data.pop("display_name", None)
+    if "email" in data:
+        new_email = _normalize_email(data.pop("email"))
+        if new_email and new_email != user.email:
+            exists = db.execute(select(User).where(User.email == new_email)).scalar_one_or_none()
+            if exists and exists.id != user.id:
+                raise err("email_taken", "Этот email уже используется", 409)
+        user.email = new_email
     for k, v in data.items():
-        setattr(s, k, v)
+        if v is not None:
+            setattr(s, k, v)
     s.version += 1
     db.commit()
     return ser(s)
@@ -263,7 +417,18 @@ def list_categories(db: Session = Depends(get_db), user: User = Depends(get_curr
     if not include_archived:
         stmt = stmt.where(~Category.archived)
     rows = db.execute(stmt.order_by(Category.sort_order, Category.name)).scalars().all()
-    return [ser(r) for r in rows]
+    by_parent: dict[uuid.UUID | None, list[Category]] = defaultdict(list)
+    ids = {r.id for r in rows}
+    for r in rows:
+        key = r.parent_id if r.parent_id in ids else None
+        by_parent[key].append(r)
+    ordered: list[Category] = []
+    def walk(parent_id: uuid.UUID | None):
+        for cat in by_parent.get(parent_id, []):
+            ordered.append(cat)
+            walk(cat.id)
+    walk(None)
+    return [ser(r) for r in ordered]
 
 
 @router.post("/categories")
@@ -312,6 +477,23 @@ def create_storage(body: NameIn, db: Session = Depends(get_db), user: User = Dep
     return ser(s)
 
 
+@router.patch("/storage-locations/{item_id}")
+def patch_storage(item_id: str, body: NameIn, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    s = own(db, StorageLocation, user.id, item_id, "Место хранения")
+    s.name = body.name.strip() or s.name
+    db.commit()
+    return ser(s)
+
+
+@router.delete("/storage-locations/{item_id}")
+def delete_storage(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    s = own(db, StorageLocation, user.id, item_id, "Место хранения")
+    s.archived = True
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/tags")
 def list_tags(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     known = {t.name for t in db.execute(select(Tag).where(Tag.user_id == user.id)).scalars().all()}
@@ -345,33 +527,157 @@ def delete_stage(item_id: str, db: Session = Depends(get_db), user: User = Depen
 
 
 # ---------------------------------------------------------------- materials
+def _calc_actual_from_rows(rows: list[tuple[str, Decimal]]) -> Decimal:
+    total = Decimal(0)
+    for t, q in rows:
+        qv = Decimal(q)
+        if t in inv.INCREASE_TYPES or t == "adjustment":
+            total += qv
+        elif t in inv.DECREASE_TYPES:
+            total -= qv
+    return total
+
+
 def material_extra(db: Session, m: Material) -> dict:
-    batches = db.execute(select(MaterialBatch).where(MaterialBatch.material_id == m.id)).scalars().all()
-    unit_cost = None
-    for b in batches:
-        if b.unit_cost is not None:
-            unit_cost = float(b.unit_cost)
-            break
+    batches = db.execute(
+        select(MaterialBatch).where(MaterialBatch.material_id == m.id)
+        .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
+    ).scalars().all()
+    actual = inv.actual_stock(db, m.user_id, m.id)
+    reserved = inv.reserved_stock(db, m.user_id, m.id)
+    priced_in_stock = [
+        float(b.unit_cost) for b in batches
+        if b.unit_cost is not None and inv.actual_stock(db, m.user_id, m.id, b.id) > 0
+    ]
+    priced_all = [float(b.unit_cost) for b in batches if b.unit_cost is not None]
+    priced = priced_in_stock or priced_all
+    unit_cost = priced[0] if priced else None
+    min_unit_cost = min(priced) if priced else None
+    max_unit_cost = max(priced) if priced else None
     last_used = db.execute(select(func.max(StockMovement.created_at)).where(
         StockMovement.material_id == m.id, StockMovement.type == "consumption")).scalar_one()
     cuts = db.execute(select(FabricCut).where(
         FabricCut.material_id == m.id, FabricCut.status == "active")).scalars().all()
-    media_dims = {}
-    if m.primary_media_id:
-        media = db.get(MediaAsset, m.primary_media_id)
-        if media:
-            media_dims = {"primary_media_width": media.width, "primary_media_height": media.height}
+    media = db.get(MediaAsset, m.primary_media_id) if m.primary_media_id else None
+    media_dims = {"primary_media_width": media.width, "primary_media_height": media.height} if media else {}
+    media_url = f"/api/v1/media/{media.id}/content?variant=thumb" if media else None
     return {
-        "actual_qty": float(inv.actual_stock(db, m.user_id, m.id)),
-        "reserved_qty": float(inv.reserved_stock(db, m.user_id, m.id)),
-        "free_qty": float(inv.free_stock(db, m.user_id, m.id)),
+        "actual_qty": float(actual),
+        "reserved_qty": float(reserved),
+        "free_qty": float(actual - reserved),
         "unit_cost": unit_cost,
+        "min_unit_cost": min_unit_cost,
+        "max_unit_cost": max_unit_cost,
         **media_dims,
-        "primary_media_url": primary_media_url(db, m.primary_media_id),
+        "primary_media_url": media_url,
         "cuts": [ser(c) for c in cuts],
         "last_used_at": last_used.isoformat() if last_used else None,
         "batches_count": len(batches),
     }
+
+
+def _chunked(seq: list, size: int = 400):
+    for i in range(0, len(seq), size):
+        yield seq[i:i + size]
+
+
+def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Material]) -> dict[uuid.UUID, dict]:
+    if not materials:
+        return {}
+    mat_ids = [m.id for m in materials]
+    use_user_scan = len(mat_ids) > 200
+    mat_set = set(mat_ids)
+
+    batches_by_mat: dict[uuid.UUID, list[MaterialBatch]] = defaultdict(list)
+    b_stmt = select(MaterialBatch).where(MaterialBatch.user_id == user_id)
+    if not use_user_scan:
+        b_stmt = b_stmt.where(MaterialBatch.material_id.in_(mat_ids))
+    for b in db.execute(b_stmt.order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().all():
+        if not use_user_scan or b.material_id in mat_set:
+            batches_by_mat[b.material_id].append(b)
+
+    actual_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    actual_by_batch: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = defaultdict(Decimal)
+    last_used_by_mat: dict[uuid.UUID, datetime] = {}
+    sm_stmt = select(
+        StockMovement.material_id,
+        StockMovement.batch_id,
+        StockMovement.type,
+        StockMovement.qty,
+        StockMovement.created_at,
+    ).where(StockMovement.user_id == user_id)
+    if not use_user_scan:
+        sm_stmt = sm_stmt.where(StockMovement.material_id.in_(mat_ids))
+    for mid, bid, mtype, qty, created_at in db.execute(sm_stmt).all():
+        if use_user_scan and mid not in mat_set:
+            continue
+        if mtype == "consumption" and created_at:
+            prev = last_used_by_mat.get(mid)
+            if prev is None or inv.aware(created_at) > inv.aware(prev):
+                last_used_by_mat[mid] = created_at
+        if mtype in ("reserve", "release_reserve"):
+            continue
+        delta = Decimal(qty) if (mtype in inv.INCREASE_TYPES or mtype == "adjustment") else (-Decimal(qty) if mtype in inv.DECREASE_TYPES else Decimal(0))
+        if delta:
+            actual_by_mat[mid] += delta
+            if bid:
+                actual_by_batch[(mid, bid)] += delta
+
+    reserved_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    sr_stmt = select(StockReservation.material_id, func.coalesce(func.sum(StockReservation.qty), 0)).where(
+        StockReservation.user_id == user_id,
+        StockReservation.status == "active",
+    )
+    if not use_user_scan:
+        sr_stmt = sr_stmt.where(StockReservation.material_id.in_(mat_ids))
+    for mid, rsum in db.execute(sr_stmt.group_by(StockReservation.material_id)).all():
+        if not use_user_scan or mid in mat_set:
+            reserved_by_mat[mid] = Decimal(rsum or 0)
+
+    cuts_by_mat: dict[uuid.UUID, list[dict]] = defaultdict(list)
+    for chunk in _chunked(mat_ids, 400):
+        for c in db.execute(
+            select(FabricCut).where(
+                FabricCut.material_id.in_(chunk),
+                FabricCut.status == "active",
+            )
+        ).scalars().all():
+            cuts_by_mat[c.material_id].append(ser(c))
+
+    media_ids = list({m.primary_media_id for m in materials if m.primary_media_id})
+    media_map: dict[uuid.UUID, MediaAsset] = {}
+    for chunk in _chunked(media_ids, 400):
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk))).scalars().all():
+            media_map[asset.id] = asset
+
+    out: dict[uuid.UUID, dict] = {}
+    for m in materials:
+        batches = batches_by_mat.get(m.id, [])
+        actual = actual_by_mat.get(m.id, Decimal(0))
+        reserved = reserved_by_mat.get(m.id, Decimal(0))
+        priced_in_stock = [
+            float(b.unit_cost) for b in batches
+            if b.unit_cost is not None and actual_by_batch.get((m.id, b.id), Decimal(0)) > 0
+        ]
+        priced_all = [float(b.unit_cost) for b in batches if b.unit_cost is not None]
+        priced = priced_in_stock or priced_all
+        media = media_map.get(m.primary_media_id) if m.primary_media_id else None
+        media_dims = {"primary_media_width": media.width, "primary_media_height": media.height} if media else {}
+        last_used = last_used_by_mat.get(m.id)
+        out[m.id] = {
+            "actual_qty": float(actual),
+            "reserved_qty": float(reserved),
+            "free_qty": float(actual - reserved),
+            "unit_cost": priced[0] if priced else None,
+            "min_unit_cost": min(priced) if priced else None,
+            "max_unit_cost": max(priced) if priced else None,
+            **media_dims,
+            "primary_media_url": f"/api/v1/media/{media.id}/content?variant=thumb" if media else None,
+            "cuts": cuts_by_mat.get(m.id, []),
+            "last_used_at": last_used.isoformat() if last_used else None,
+            "batches_count": len(batches),
+        }
+    return out
 
 
 def descendant_category_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
@@ -407,9 +713,10 @@ def list_materials(request: Request, db: Session = Depends(get_db),
     if min_width:
         stmt = stmt.where(Material.width_mm >= int(min_width))
     materials = db.execute(stmt).scalars().all()
+    extras_map = materials_extra_bulk(db, user.id, materials)
     out = []
     for m in materials:
-        extra = material_extra(db, m)
+        extra = extras_map[m.id]
         hay = " ".join([m.name, m.composition, m.fabric_type, m.manufacturer,
                         " ".join(m.colors or []), " ".join(m.tags or [])]).lower()
         if q and q not in hay:
@@ -432,7 +739,17 @@ def list_materials(request: Request, db: Session = Depends(get_db),
         "price": lambda x: x["unit_cost"] or -1, "qty": lambda x: x["actual_qty"],
         "last_used": lambda x: x["last_used_at"] or "",
     }
-    out.sort(key=keys.get(sort, keys["created_desc"]), reverse=sort != "name")
+    if sort == "created_desc":
+        out.sort(
+            key=lambda x: (
+                1 if x["actual_qty"] > 0 else 0,
+                1 if x.get("primary_media_id") else 0,
+                x["created_at"],
+            ),
+            reverse=True,
+        )
+    else:
+        out.sort(key=keys.get(sort, keys["created_desc"]), reverse=sort != "name")
     page, size = page_params(request)
     total = len(out)
     return paginate(request, out[(page - 1) * size: page * size], total)
@@ -469,7 +786,7 @@ def quick_material(body: QuickMaterialIn, db: Session = Depends(get_db),
     db.flush()
     if body.qty and body.qty > 0:
         cuts = list(body.cuts or [])
-        if body.material_type == "fabric" and not cuts and body.width_mm:
+        if body.material_type == "fabric" and body.unit == "m" and not cuts and body.width_mm:
             cuts = [{"length_mm": int(body.qty * 1000), "width_mm": body.width_mm}]
         inv.receive_batch(db, user_id=user.id, material=m, qty=Decimal(body.qty),
                           unit=body.unit, unit_cost=unit_cost, cuts=cuts)
@@ -481,7 +798,7 @@ def quick_material(body: QuickMaterialIn, db: Session = Depends(get_db),
 def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
     batches = db.execute(select(MaterialBatch).where(
-        MaterialBatch.material_id == m.id).order_by(MaterialBatch.purchased_at.desc())).scalars().all()
+        MaterialBatch.material_id == m.id).order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().all()
     cuts = db.execute(select(FabricCut).where(FabricCut.material_id == m.id)).scalars().all()
     media = db.execute(select(MediaAsset).where(
         MediaAsset.user_id == user.id, MediaAsset.owner_type == "material",
@@ -489,9 +806,42 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     usage = db.execute(select(StockMovement).where(
         StockMovement.material_id == m.id, StockMovement.type == "consumption")
         .order_by(StockMovement.created_at.desc()).limit(50)).scalars().all()
+    active_res = db.execute(select(StockReservation).where(
+        StockReservation.user_id == user.id,
+        StockReservation.material_id == m.id,
+        StockReservation.status == "active",
+        StockReservation.batch_id.is_not(None),
+    )).scalars().all()
+    res_proj_ids = {r.project_id for r in active_res if r.project_id}
+    res_proj_names = {
+        p.id: p.name
+        for p in (
+            db.execute(select(Project).where(Project.id.in_(res_proj_ids))).scalars().all()
+            if res_proj_ids else []
+        )
+    }
+    batch_res_map: dict[uuid.UUID, dict[uuid.UUID, Decimal]] = defaultdict(dict)
+    for r in active_res:
+        if r.batch_id and r.project_id:
+            prev = batch_res_map[r.batch_id].get(r.project_id, Decimal(0))
+            batch_res_map[r.batch_id][r.project_id] = prev + Decimal(r.qty)
     return {
         **ser(m, material_extra(db, m)),
-        "batches": [ser(b) for b in batches],
+        "batches": [
+            ser(b, {
+                "remaining_qty": float(inv.actual_stock(db, user.id, m.id, batch_id=b.id)),
+                "reserved_qty": float(inv.reserved_stock(db, user.id, m.id, batch_id=b.id)),
+                "reserved_projects": [
+                    {
+                        "project_id": str(pid),
+                        "project_name": res_proj_names.get(pid, ""),
+                        "qty": float(qval),
+                    }
+                    for pid, qval in batch_res_map.get(b.id, {}).items()
+                ],
+            })
+            for b in batches
+        ],
         "all_cuts": [ser(c) for c in cuts],
         "media": [ser(x, {"url": f"/api/v1/media/{x.id}/content?variant=thumb"}) for x in media],
         "usage": [ser(u) for u in usage],
@@ -582,7 +932,22 @@ def list_movements(request: Request, db: Session = Depends(get_db), user: User =
     stmt = stmt.order_by(StockMovement.created_at.desc())
     rows = db.execute(stmt).scalars().all()
     page, size = page_params(request)
-    return paginate(request, [ser(r) for r in rows[(page - 1) * size: page * size]], len(rows))
+    slice_rows = rows[(page - 1) * size: page * size]
+    mat_names: dict[uuid.UUID, str] = {}
+    proj_names: dict[uuid.UUID, str] = {}
+    out = []
+    for r in slice_rows:
+        if r.material_id and r.material_id not in mat_names:
+            mat = db.get(Material, r.material_id)
+            mat_names[r.material_id] = mat.name if mat else ""
+        if r.project_id and r.project_id not in proj_names:
+            proj = db.get(Project, r.project_id)
+            proj_names[r.project_id] = proj.name if proj else ""
+        out.append(ser(r, {
+            "material_name": mat_names.get(r.material_id, "") if r.material_id else "",
+            "project_name": proj_names.get(r.project_id, "") if r.project_id else "",
+        }))
+    return paginate(request, out, len(rows))
 
 
 @router.post("/reservations")
@@ -622,12 +987,93 @@ def delete_reservation(item_id: str, db: Session = Depends(get_db), user: User =
 def project_extra(db: Session, p: Project) -> dict:
     spent = sum(elapsed_seconds(s) for s in db.execute(select(WorkSession).where(
         WorkSession.project_id == p.id)).scalars().all())
+    order_client_name = None
+    order_deadline = None
+    link = db.execute(select(OrderProject).where(OrderProject.project_id == p.id)).scalar_one_or_none()
+    if link:
+        ord_obj = db.get(Order, link.order_id)
+        if ord_obj and ord_obj.user_id == p.user_id and not ord_obj.archived and ord_obj.status != "cancelled":
+            order_client_name = ord_obj.client_name
+            order_deadline = ord_obj.deadline.isoformat() if ord_obj.deadline else None
     return {
         "primary_media_url": primary_media_url(db, p.primary_media_id),
         "total_work_seconds": spent,
         "materials_count": db.execute(select(func.count(ProjectMaterial.id)).where(
             ProjectMaterial.project_id == p.id)).scalar_one(),
+        "order_client_name": order_client_name,
+        "order_deadline": order_deadline,
     }
+
+
+def projects_extra_bulk(db: Session, user_id: uuid.UUID, projects: list[Project]) -> dict[uuid.UUID, dict]:
+    if not projects:
+        return {}
+    proj_ids = [p.id for p in projects]
+    use_user_scan = len(proj_ids) > 200
+    proj_set = set(proj_ids)
+
+    spent_by_proj: dict[uuid.UUID, int] = defaultdict(int)
+    ws_stmt = select(WorkSession).where(WorkSession.user_id == user_id)
+    if not use_user_scan:
+        ws_stmt = ws_stmt.where(WorkSession.project_id.in_(proj_ids))
+    for ws in db.execute(ws_stmt).scalars().all():
+        if not use_user_scan or ws.project_id in proj_set:
+            spent_by_proj[ws.project_id] += elapsed_seconds(ws)
+
+    mat_counts: dict[uuid.UUID, int] = {}
+    for chunk in _chunked(proj_ids, 400):
+        for pid, cnt in db.execute(
+            select(ProjectMaterial.project_id, func.count(ProjectMaterial.id)).where(
+                ProjectMaterial.project_id.in_(chunk),
+            ).group_by(ProjectMaterial.project_id)
+        ).all():
+            mat_counts[pid] = int(cnt)
+
+    links = []
+    for chunk in _chunked(proj_ids, 400):
+        links.extend(
+            db.execute(select(OrderProject).where(OrderProject.project_id.in_(chunk))).scalars().all()
+        )
+    order_ids = list({ln.order_id for ln in links})
+    order_map: dict[uuid.UUID, Order] = {}
+    for chunk in _chunked(order_ids, 400):
+        for o in db.execute(
+            select(Order).where(
+                Order.id.in_(chunk),
+                Order.user_id == user_id,
+                ~Order.archived,
+                Order.status != "cancelled",
+            )
+        ).scalars().all():
+            order_map[o.id] = o
+    order_by_proj: dict[uuid.UUID, Order] = {}
+    for ln in links:
+        ord_obj = order_map.get(ln.order_id)
+        if ord_obj:
+            order_by_proj[ln.project_id] = ord_obj
+
+    media_ids = list({p.primary_media_id for p in projects if p.primary_media_id})
+    existing_media: set[uuid.UUID] = set()
+    for chunk in _chunked(media_ids, 400):
+        existing_media.update(
+            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(chunk))).scalars().all()
+        )
+
+    out: dict[uuid.UUID, dict] = {}
+    for p in projects:
+        ord_obj = order_by_proj.get(p.id)
+        out[p.id] = {
+            "primary_media_url": (
+                f"/api/v1/media/{p.primary_media_id}/content?variant=thumb"
+                if p.primary_media_id and p.primary_media_id in existing_media
+                else None
+            ),
+            "total_work_seconds": spent_by_proj.get(p.id, 0),
+            "materials_count": int(mat_counts.get(p.id, 0)),
+            "order_client_name": ord_obj.client_name if ord_obj else None,
+            "order_deadline": ord_obj.deadline.isoformat() if (ord_obj and ord_obj.deadline) else None,
+        }
+    return out
 
 
 @router.get("/projects")
@@ -640,10 +1086,13 @@ def list_projects(request: Request, db: Session = Depends(get_db), user: User = 
     else:
         stmt = stmt.where(Project.archived.is_(False))
     q = (request.query_params.get("q") or "").lower()
-    rows = db.execute(stmt.order_by(Project.created_at.desc())).scalars().all()
-    out = [ser(p, project_extra(db, p)) for p in rows if not q or q in p.name.lower()]
+    rows = [p for p in db.execute(stmt.order_by(Project.created_at.desc())).scalars().all()
+            if not q or q in p.name.lower()]
     page, size = page_params(request)
-    return paginate(request, out[(page - 1) * size: page * size], len(out))
+    sliced = rows[(page - 1) * size: page * size]
+    extras_map = projects_extra_bulk(db, user.id, sliced)
+    out = [ser(p, extras_map[p.id]) for p in sliced]
+    return paginate(request, out, len(rows))
 
 
 @router.post("/projects")
@@ -674,6 +1123,8 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                 extra = {"material_name": material.name, "actual_qty": me["actual_qty"],
                          "free_qty": me["free_qty"], "reserved_qty": me["reserved_qty"],
                          "unit_cost": me["unit_cost"],
+                         "min_unit_cost": me["min_unit_cost"],
+                         "max_unit_cost": me["max_unit_cost"],
                          "primary_media_url": me["primary_media_url"]}
         reserved = float(db.execute(select(func.coalesce(func.sum(StockReservation.qty), 0)).where(
             StockReservation.project_id == p.id,
@@ -724,19 +1175,22 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.patch("/projects/{item_id}")
-def patch_project(item_id: str, body: ProjectIn, db: Session = Depends(get_db),
+def patch_project(item_id: str, body: ProjectPatch, db: Session = Depends(get_db),
                   user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
-    if body.status and body.status != p.status:
-        change_status(db, user_id=user.id, project=p, new_status=body.status)
-    for k, v in body.model_dump().items():
+    updates = body.model_dump(exclude_unset=True)
+    if "status" in updates and updates["status"] and updates["status"] != p.status:
+        change_status(db, user_id=user.id, project=p, new_status=updates["status"])
+    for k, v in updates.items():
         if k == "status":
             continue
-        if v is not None or k in ("primary_media_id", "planned_deadline", "hourly_rate",
-                                  "planned_duration_seconds"):
-            if k == "primary_media_id":
-                v = uq(v)
-            setattr(p, k, v)
+        if k == "name":
+            if v is None or not str(v).strip():
+                continue
+            v = str(v).strip()
+        if k == "primary_media_id":
+            v = uq(v)
+        setattr(p, k, v)
     p.version += 1
     db.commit()
     return ser(p, project_extra(db, p))
@@ -894,6 +1348,18 @@ def list_journal(item_id: str, db: Session = Depends(get_db), user: User = Depen
     return [ser(r) for r in rows]
 
 
+@router.delete("/projects/{item_id}/journal/{entry_id}")
+def delete_journal(item_id: str, entry_id: str, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    p = get_project(db, user.id, uq(item_id))
+    entry = own(db, JournalEntry, user.id, entry_id, "Запись дневника")
+    if entry.project_id != p.id:
+        raise err("not_found", "Запись дневника не найдена", 404)
+    db.delete(entry)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/projects/{item_id}/patterns")
 def link_pattern(item_id: str, body: dict, db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
@@ -904,6 +1370,18 @@ def link_pattern(item_id: str, body: dict, db: Session = Depends(get_db),
     db.add(link)
     db.commit()
     return ser(link)
+
+
+@router.delete("/projects/{item_id}/patterns/{link_id}")
+def unlink_pattern(item_id: str, link_id: str, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    p = get_project(db, user.id, uq(item_id))
+    link = own(db, ProjectPattern, user.id, link_id, "Привязка выкройки")
+    if link.project_id != p.id:
+        raise err("not_found", "Привязка выкройки не найдена", 404)
+    db.delete(link)
+    db.commit()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- orders
@@ -1425,7 +1903,20 @@ def list_patterns(request: Request, db: Session = Depends(get_db), user: User = 
     if request.query_params.get("project_type"):
         stmt = stmt.where(Pattern.project_type == request.query_params["project_type"])
     rows = db.execute(stmt).scalars().all()
-    return [ser(p, {"primary_media_url": primary_media_url(db, p.primary_media_id)}) for p in rows]
+    out = []
+    for p in rows:
+        kind = None
+        content_url = None
+        if p.primary_media_id:
+            asset = db.get(MediaAsset, p.primary_media_id)
+            kind = asset.kind if asset else None
+            content_url = f"/api/v1/media/{p.primary_media_id}/content"
+        out.append(ser(p, {
+            "primary_media_url": primary_media_url(db, p.primary_media_id),
+            "primary_media_kind": kind,
+            "primary_media_content_url": content_url,
+        }))
+    return out
 
 
 @router.post("/patterns")
@@ -1499,7 +1990,11 @@ def media_content(item_id: str, request: Request, db: Session = Depends(get_db),
     path = media_path(user.id, asset, variant)
     if not path.exists():
         raise err("not_found", "Файл не найден на диске", 404)
-    return FileResponse(path, media_type=asset.mime)
+    return FileResponse(
+        path,
+        media_type=asset.mime,
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
 
 
 @router.delete("/media/{item_id}")
@@ -1713,57 +2208,147 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         return (start is None or aware_dt >= start) and (end is None or aware_dt <= end)
 
     materials = db.execute(select(Material).where(Material.user_id == user.id, ~Material.archived)).scalars().all()
+    cat_map = {
+        c.id: c.name
+        for c in db.execute(select(Category).where(Category.user_id == user.id)).scalars().all()
+    }
+    batches_by_mat: dict[uuid.UUID, list[MaterialBatch]] = defaultdict(list)
+    for b in db.execute(
+        select(MaterialBatch).where(MaterialBatch.user_id == user.id)
+        .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
+    ).scalars().all():
+        batches_by_mat[b.material_id].append(b)
+    res_by_mat: dict[uuid.UUID, list[StockReservation]] = defaultdict(list)
+    for r in db.execute(
+        select(StockReservation).where(
+            StockReservation.user_id == user.id,
+            StockReservation.status == "active",
+        )
+    ).scalars().all():
+        res_by_mat[r.material_id].append(r)
+
+    all_movements = db.execute(
+        select(
+            StockMovement.material_id,
+            StockMovement.batch_id,
+            StockMovement.type,
+            StockMovement.qty,
+            StockMovement.unit_cost_snapshot,
+            StockMovement.created_at,
+        ).where(StockMovement.user_id == user.id)
+    ).all()
+    actual_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    actual_by_batch: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = defaultdict(Decimal)
+    last_move_by_mat: dict[uuid.UUID, datetime] = {}
+    purchases_by_month: dict[str, float] = defaultdict(float)
+    consumed_value = Decimal(0)
+    for mid, bid, mtype, qty, ucost, created_at in all_movements:
+        if created_at:
+            prev = last_move_by_mat.get(mid)
+            if prev is None or inv.aware(created_at) > inv.aware(prev):
+                last_move_by_mat[mid] = created_at
+        if mtype == "receipt" and in_period(created_at) and ucost is not None:
+            key = inv.aware(created_at).strftime("%Y-%m")
+            purchases_by_month[key] += float(Decimal(qty) * Decimal(ucost))
+        if mtype == "consumption" and in_period(created_at) and ucost is not None:
+            consumed_value += Decimal(qty) * Decimal(ucost)
+        if mtype in ("reserve", "release_reserve"):
+            continue
+        delta = Decimal(qty) if (mtype in inv.INCREASE_TYPES or mtype == "adjustment") else (-Decimal(qty) if mtype in inv.DECREASE_TYPES else Decimal(0))
+        if delta:
+            actual_by_mat[mid] += delta
+            if bid:
+                actual_by_batch[(mid, bid)] += delta
+
+    media_ids = list({m.primary_media_id for m in materials if m.primary_media_id})
+    existing_media: set[uuid.UUID] = set()
+    if media_ids:
+        existing_media = set(
+            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(media_ids))).scalars().all()
+        )
+
     inventory_value = Decimal(0)
     reserved_value = Decimal(0)
     fabric_metres = Decimal(0)
+    fabric_reserved_metres = Decimal(0)
+    fabric_free_metres = Decimal(0)
+    out_of_stock_count = 0
     by_category: dict[str, int] = defaultdict(int)
     stale_days = int(request.query_params.get("stale_days", 180))
     stale = []
     for m in materials:
-        cat = db.get(Category, m.category_id) if m.category_id else None
-        by_category[cat.name if cat else "Без категории"] += 1
-        for b in db.execute(select(MaterialBatch).where(MaterialBatch.material_id == m.id)).scalars().all():
-            qty = inv.actual_stock(db, user.id, m.id, b.id)
-            if b.unit_cost is not None and qty > 0:
-                inventory_value += qty * Decimal(b.unit_cost)
-        res_qty = inv.reserved_stock(db, user.id, m.id)
-        # стоимость резерва — по последней известной цене партии
-        last_cost = next((Decimal(b.unit_cost) for b in db.execute(
-            select(MaterialBatch).where(MaterialBatch.material_id == m.id).order_by(
-                MaterialBatch.purchased_at.desc())).scalars().all() if b.unit_cost is not None), None)
-        if last_cost is not None:
-            reserved_value += res_qty * last_cost
-        if m.base_unit == "m":
-            fabric_metres += inv.actual_stock(db, user.id, m.id)
-        last_use = db.execute(select(func.max(StockMovement.created_at)).where(
-            StockMovement.material_id == m.id)).scalar_one()
-        ref = inv.aware(last_use) or inv.aware(m.created_at)
-        if inv.actual_stock(db, user.id, m.id) > 0 and ref and (now - ref).days > stale_days:
-            stale.append({**ser(m), "primary_media_url": primary_media_url(db, m.primary_media_id),
+        by_category[cat_map.get(m.category_id, "Без категории") if m.category_id else "Без категории"] += 1
+        mat_batches = batches_by_mat.get(m.id, [])
+        batch_cost_map: dict[uuid.UUID, Decimal] = {}
+        for b in mat_batches:
+            qty = actual_by_batch.get((m.id, b.id), Decimal(0))
+            if b.unit_cost is not None:
+                batch_cost_map[b.id] = Decimal(b.unit_cost)
+                if qty > 0:
+                    inventory_value += qty * Decimal(b.unit_cost)
+        fifo_cost = next((Decimal(b.unit_cost) for b in mat_batches if b.unit_cost is not None), None)
+        mat_reserved = Decimal(0)
+        for res in res_by_mat.get(m.id, []):
+            mat_reserved += Decimal(res.qty)
+            unit_c = batch_cost_map.get(res.batch_id) if res.batch_id else None
+            if unit_c is None:
+                unit_c = fifo_cost
+            if unit_c is not None:
+                reserved_value += Decimal(res.qty) * unit_c
+        actual_mat = actual_by_mat.get(m.id, Decimal(0))
+        if actual_mat <= 0:
+            out_of_stock_count += 1
+        if m.material_type == "fabric" and m.base_unit == "m":
+            fabric_metres += actual_mat
+            fabric_reserved_metres += mat_reserved
+            fabric_free_metres += max(Decimal(0), actual_mat - mat_reserved)
+        ref = inv.aware(last_move_by_mat.get(m.id)) or inv.aware(m.created_at)
+        if actual_mat > 0 and ref and (now - ref).days > stale_days:
+            media_url = (
+                f"/api/v1/media/{m.primary_media_id}/content?variant=thumb"
+                if m.primary_media_id and m.primary_media_id in existing_media
+                else None
+            )
+            stale.append({**ser(m), "primary_media_url": media_url,
                           "days_unused": (now - ref).days})
     projects = db.execute(select(Project).where(Project.user_id == user.id)).scalars().all()
-    completed = [p for p in projects if p.status == "completed"]
-    snaps = db.execute(select(ProjectCostSnapshot).where(ProjectCostSnapshot.user_id == user.id)).scalars().all()
+    completed = [p for p in projects if p.status == "completed" and in_period(p.completed_at or p.created_at)]
+    completed_ids = {p.id for p in completed}
+    all_snaps = db.execute(select(ProjectCostSnapshot).where(ProjectCostSnapshot.user_id == user.id)).scalars().all()
+    snaps = [s for s in all_snaps if s.project_id in completed_ids]
+    snap_by_proj = {s.project_id: s for s in snaps}
     avg_cost = (sum(Decimal(s.total_cost) for s in snaps) / len(snaps)) if snaps else None
-    sessions = [s for s in db.execute(select(WorkSession).where(WorkSession.user_id == user.id)).scalars().all()
-                if in_period(s.created_at)]
+    completed_sorted = sorted(
+        completed,
+        key=lambda p: inv.aware(p.completed_at or p.created_at) or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
+    completed_projects_summary = []
+    for p in completed_sorted[:3]:
+        snap = snap_by_proj.get(p.id)
+        if snap and isinstance(snap.breakdown, dict):
+            total_c = float(money(Decimal(str(snap.total_cost))))
+            mat_c = float(money(Decimal(str(snap.breakdown.get("actual_materials", 0)))))
+            lab_c = float(money(Decimal(str(snap.breakdown.get("labor_cost", 0)))))
+        else:
+            pc = project_cost(db, user.id, p)
+            total_c = float(money(Decimal(str(pc["actual_total"]))))
+            mat_c = float(money(Decimal(str(pc["actual_materials"]))))
+            lab_c = float(money(Decimal(str(pc["labor_cost"]))))
+        completed_projects_summary.append({
+            "id": str(p.id),
+            "name": p.name,
+            "total_cost": total_c,
+            "material_cost": mat_c,
+            "labor_cost": lab_c,
+        })
+    all_sessions = db.execute(select(WorkSession).where(WorkSession.user_id == user.id)).scalars().all()
+    sessions = [s for s in all_sessions if in_period(s.created_at)]
     total_seconds = sum(elapsed_seconds(s) for s in sessions)
+    completed_seconds = sum(elapsed_seconds(s) for s in all_sessions if s.project_id in completed_ids)
     by_stage: dict[str, int] = defaultdict(int)
     for s in sessions:
         by_stage[s.stage_name or "Без этапа"] += elapsed_seconds(s)
-    receipts = [mv for mv in db.execute(select(StockMovement).where(
-        StockMovement.user_id == user.id, StockMovement.type == "receipt")).scalars().all()
-        if in_period(mv.created_at)]
-    purchases_by_month: dict[str, float] = defaultdict(float)
-    consumed_value = Decimal(0)
-    for mv in receipts:
-        if mv.unit_cost_snapshot is not None:
-            key = inv.aware(mv.created_at).strftime("%Y-%m")
-            purchases_by_month[key] += float(Decimal(mv.qty) * Decimal(mv.unit_cost_snapshot))
-    for mv in db.execute(select(StockMovement).where(
-            StockMovement.user_id == user.id, StockMovement.type == "consumption")).scalars().all():
-        if in_period(mv.created_at) and mv.unit_cost_snapshot is not None:
-            consumed_value += Decimal(mv.qty) * Decimal(mv.unit_cost_snapshot)
     labor_value = sum((Decimal(elapsed_seconds(s)) / Decimal(3600) * Decimal(s.hourly_rate)
                        for s in sessions if s.hourly_rate is not None), Decimal(0))
     active_order_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
@@ -1772,6 +2357,10 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     ).scalars().all()
     non_cancelled_orders = [o for o in non_archived_orders if o.status != "cancelled"]
     active_orders = [o for o in non_archived_orders if o.status in active_order_statuses]
+    active_revenue = sum(
+        (Decimal(o.total_price) for o in active_orders if o.total_price is not None),
+        Decimal(0),
+    )
     overdue_orders = [
         o for o in active_orders
         if o.deadline is not None
@@ -1797,23 +2386,56 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     )
     orders_profit = Decimal(0)
     orders_has_profit = False
+    orders_profit_fact = Decimal(0)
+    orders_has_profit_fact = False
+    orders_profit_planned = Decimal(0)
+    orders_has_profit_planned = False
+    issued_orders_summary = []
+    order_extras: dict[str, dict] = {}
     for o in period_orders:
         ex = order_extra(db, user, o)
-        if ex["profit"] is not None:
-            orders_profit += Decimal(str(ex["profit"]))
+        order_extras[str(o.id)] = ex
+        has_cost_basis = ex["profit_basis"] == "snapshot" or (ex["planned_cost"] or 0) > 0
+        if ex["profit"] is not None and has_cost_basis:
+            pv = Decimal(str(ex["profit"]))
+            orders_profit += pv
             orders_has_profit = True
+            if ex["profit_basis"] == "snapshot":
+                orders_profit_fact += pv
+                orders_has_profit_fact = True
+            else:
+                orders_profit_planned += pv
+                orders_has_profit_planned = True
+        if o.status == "issued" and len(issued_orders_summary) < 3:
+            issued_orders_summary.append({
+                "id": str(o.id),
+                "client_name": o.client_name,
+                "total_price": float(money(Decimal(o.total_price))) if o.total_price is not None else None,
+                "profit": float(money(Decimal(str(ex["profit"])))) if (ex["profit"] is not None and has_cost_basis) else None,
+            })
+    unplanned_active_orders = 0
+    for o in active_orders:
+        ex = order_extras.get(str(o.id)) or order_extra(db, user, o)
+        has_cost_basis = ex["profit_basis"] == "snapshot" or (ex["planned_cost"] or 0) > 0
+        if not has_cost_basis:
+            unplanned_active_orders += 1
     return {
         "currency": user.settings.currency if user.settings else "KZT",
         "inventory_value": float(money(inventory_value)),
         "reserved_value": float(money(reserved_value)),
+        "free_inventory_value": float(money(max(Decimal(0), inventory_value - reserved_value))),
+        "out_of_stock_count": out_of_stock_count,
         "fabric_metres": float(fabric_metres),
+        "fabric_free_metres": float(fabric_free_metres),
+        "fabric_reserved_metres": float(fabric_reserved_metres),
         "materials_total": len(materials),
         "by_category": dict(by_category),
         "active_projects": sum(1 for p in projects if p.status in ("in_progress", "planned", "waiting_materials", "paused")),
         "completed_projects": len(completed),
+        "completed_projects_summary": completed_projects_summary,
         "avg_project_cost": float(money(avg_cost)) if avg_cost is not None else None,
         "total_work_seconds": total_seconds,
-        "avg_project_seconds": int(total_seconds / len(completed)) if completed else 0,
+        "avg_project_seconds": int(completed_seconds / len(completed)) if completed else 0,
         "by_stage": dict(by_stage),
         "purchases_by_month": dict(sorted(purchases_by_month.items())),
         "consumed_material_value": float(money(consumed_value)),
@@ -1822,12 +2444,17 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         "orders": {
             "total": len(non_cancelled_orders),
             "active": len(active_orders),
+            "active_revenue": float(money(active_revenue)),
             "overdue": len(overdue_orders),
+            "unplanned_active_orders": unplanned_active_orders,
             "issued": orders_issued,
             "revenue": float(money(orders_revenue)),
             "paid": float(money(orders_paid)),
             "balance_due": float(money(orders_balance_due)),
             "profit": float(money(orders_profit)) if orders_has_profit else None,
+            "profit_fact": float(money(orders_profit_fact)) if orders_has_profit_fact else None,
+            "profit_planned": float(money(orders_profit_planned)) if orders_has_profit_planned else None,
+            "issued_orders_summary": issued_orders_summary,
         },
     }
 
@@ -1898,7 +2525,7 @@ BACKUP_TABLES = [
     UserSettings, Category, StorageLocation, Tag, MediaAsset, Material, MaterialBatch,
     FabricCut, Project, ProjectMaterial, StockMovement, StockReservation, WorkStage,
     WorkSession, ProjectExpense, MaterialConsumption, ProjectCostSnapshot, Collection,
-    CollectionItem, Pattern, ProjectPattern, JournalEntry, ShoppingItem,
+    CollectionItem, Pattern, ProjectPattern, JournalEntry, ShoppingItem, Order, OrderProject,
 ]
 
 
@@ -1909,6 +2536,32 @@ def dump_row(row) -> dict:
         out[col.name] = str(v) if isinstance(v, (uuid.UUID, datetime)) else (
             float(v) if isinstance(v, Decimal) else v)
     return out
+
+
+@router.get("/backup/status")
+def backup_status(user: User = Depends(get_current_user)):
+    settings = get_settings()
+    engine = "postgresql" if settings.database_url.startswith("postgresql") else "sqlite"
+    auto_dir = settings.auto_backup_dir
+    last_auto_backup_at = None
+    backup_count = 0
+    if auto_dir and auto_dir.exists():
+        dirs = [p for p in auto_dir.iterdir() if p.is_dir() and p.name.startswith("swatch-")]
+        backup_count = len(dirs)
+        latest_file = auto_dir / "latest.json"
+        if latest_file.exists():
+            try:
+                latest_data = json.loads(latest_file.read_text(encoding="utf-8"))
+                last_auto_backup_at = latest_data.get("created_at")
+            except Exception:
+                last_auto_backup_at = None
+    return {
+        "storage_engine": engine,
+        "media_dir": str(settings.media_dir),
+        "auto_backup_enabled": bool(auto_dir),
+        "last_auto_backup_at": last_auto_backup_at,
+        "backup_count": backup_count,
+    }
 
 
 @router.get("/backup/export")
@@ -1926,7 +2579,7 @@ def backup_export(db: Session = Depends(get_db), user: User = Depends(get_curren
             for f in media_dir.iterdir():
                 if f.is_file():
                     zf.write(f, f"media/{f.name}")
-        payload = checksum_src.getvalue()
+    payload = checksum_src.getvalue()
     digest = hashlib.sha256(payload).hexdigest()
     return Response(content=payload, media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="swatch-backup.zip"',
@@ -1966,7 +2619,7 @@ async def backup_import(request: Request, db: Session = Depends(get_db),
                 continue
             values = {}
             for col in model.__table__.columns:
-                if col.name not in row or col.name == "id":
+                if col.name not in row or col.name in ("id", "user_id"):
                     continue
                 v = row[col.name]
                 if isinstance(col.type, type(model.__table__.columns[0].type)) and False:

@@ -2,7 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError, get } from "../../lib/api";
-import { loadLocalTimer, queueTimerAction, saveLocalTimer, syncOutbox } from "../../lib/offline";
+import {
+  loadLocalTimer,
+  pendingOutboxCount,
+  queueTimerAction,
+  saveLocalTimer,
+  syncOutbox,
+} from "../../lib/offline";
 import { elapsedSeconds, type TimerSnapshot } from "../../lib/timer";
 
 export function useNowTicking(active: boolean): number {
@@ -24,10 +30,20 @@ export function useActiveSession() {
     retry: false,
   });
   const [local, setLocal] = useState<TimerSnapshot | null>(null);
+  const [hasPending, setHasPending] = useState(false);
+
+  const refreshLocalState = useCallback(async () => {
+    const [loc, count] = await Promise.all([
+      loadLocalTimer().catch(() => null),
+      pendingOutboxCount().catch(() => 0),
+    ]);
+    setLocal(loc);
+    setHasPending(count > 0);
+  }, []);
 
   useEffect(() => {
-    loadLocalTimer().then(setLocal).catch(() => setLocal(null));
-  }, []);
+    void refreshLocalState();
+  }, [refreshLocalState]);
 
   const syncing = useRef(false);
   useEffect(() => {
@@ -35,10 +51,17 @@ export function useActiveSession() {
       if (syncing.current) return;
       syncing.current = true;
       try {
-        const ok = await syncOutbox().catch(() => false);
-        if (ok) {
-          setLocal(null);
-          qc.invalidateQueries({ queryKey: ["active-session"] });
+        const countBefore = await pendingOutboxCount();
+        if (countBefore > 0) {
+          const ok = await syncOutbox().catch(() => false);
+          if (ok) {
+            setLocal(null);
+            setHasPending(false);
+            qc.invalidateQueries({ queryKey: ["active-session"] });
+            qc.invalidateQueries({ queryKey: ["project"] });
+          } else {
+            await refreshLocalState();
+          }
         }
       } finally {
         syncing.current = false;
@@ -47,64 +70,84 @@ export function useActiveSession() {
     const onVisible = () => {
       if (document.visibilityState === "visible") void onOnline();
     };
+    const onLocalChange = () => {
+      void refreshLocalState();
+    };
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("swatch-timer-local", onLocalChange);
     void onOnline();
     return () => {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("swatch-timer-local", onLocalChange);
     };
-  }, [qc]);
+  }, [qc, refreshLocalState]);
 
-  // Успешный ответ сервера источник истины: null означает, что сессии нет,
-  // даже если в IndexedDB остался устаревший локальный снимок.
-  const session: TimerSnapshot | null = server.isSuccess ? server.data ?? null : local;
+  // Если есть неподтверждённые офлайн-действия в очереди — локальное состояние приоритетнее
+  // закешированного ответа сервера, чтобы пауза/продолжение/стоп обновляли UI мгновенно.
+  const session: TimerSnapshot | null = hasPending
+    ? local
+    : server.isSuccess
+      ? server.data ?? null
+      : local;
 
-  const act = useCallback(async (
-    type: "start" | "pause" | "resume" | "complete",
-    payload: Record<string, unknown>,
-    optimistic: TimerSnapshot | null,
-  ) => {
-    const stamped = { ...payload, at: String(payload.at || new Date().toISOString()) };
-    try {
-      let result: TimerSnapshot | null = null;
-      if (type === "start") {
-        result = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
-          method: "POST", body: JSON.stringify(stamped),
-        });
-      } else {
-        result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, {
-          method: "POST", body: JSON.stringify({ at: stamped.at }),
-        });
-      }
-      if (type === "complete") {
-        await saveLocalTimer(null);
-        setLocal(null);
-      } else if (result) {
-        await saveLocalTimer(result);
-        setLocal(result);
-      }
-      qc.invalidateQueries({ queryKey: ["active-session"] });
-      qc.invalidateQueries({ queryKey: ["project"] });
-      return result;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 0) {
-        // Офлайн: действие в outbox (Dexie), UI продолжает работать локально.
-        await queueTimerAction(`timer_${type}` as never, stamped);
-        if (optimistic) {
-          await saveLocalTimer(optimistic);
-          setLocal(optimistic);
+  const act = useCallback(
+    async (
+      type: "start" | "pause" | "resume" | "complete",
+      payload: Record<string, unknown>,
+      optimistic: TimerSnapshot | null,
+    ) => {
+      const stamped = { ...payload, at: String(payload.at || new Date().toISOString()) };
+      try {
+        let result: TimerSnapshot | null = null;
+        if (type === "start") {
+          result = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
+            method: "POST",
+            body: JSON.stringify(stamped),
+            silent: true,
+          });
         } else {
+          result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, {
+            method: "POST",
+            body: JSON.stringify({ at: stamped.at }),
+            silent: true,
+          });
+        }
+        if (type === "complete") {
           await saveLocalTimer(null);
           setLocal(null);
+        } else if (result) {
+          await saveLocalTimer(result);
+          setLocal(result);
         }
-        return optimistic;
+        setHasPending(false);
+        window.dispatchEvent(new Event("swatch-timer-local"));
+        qc.invalidateQueries({ queryKey: ["active-session"] });
+        qc.invalidateQueries({ queryKey: ["project"] });
+        qc.invalidateQueries({ queryKey: ["projects"] });
+        return result;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 0) {
+          await queueTimerAction(`timer_${type}` as never, stamped);
+          if (optimistic) {
+            await saveLocalTimer(optimistic);
+            setLocal(optimistic);
+          } else {
+            await saveLocalTimer(null);
+            setLocal(null);
+          }
+          setHasPending(true);
+          window.dispatchEvent(new Event("swatch-timer-local"));
+          return optimistic;
+        }
+        throw e;
       }
-      throw e;
-    }
-  }, [qc]);
+    },
+    [qc],
+  );
 
-  return { session, server, act, localPending: !!local && !server.data };
+  return { session, server, act, localPending: hasPending };
 }
 
 export function sessionElapsed(s: TimerSnapshot, nowMs: number): number {

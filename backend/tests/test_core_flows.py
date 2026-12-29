@@ -516,3 +516,425 @@ def test_analytics_orders_summary(auth_client):
     assert ana_future["profit"] is None
     assert ana_future["balance_due"] >= 20000
 
+
+def test_patch_project_partial_preserves_fields(auth_client):
+    p = auth_client.post("/api/v1/projects", json={
+        "name": "Пальто базовое", "project_type": "Пальто",
+        "size": "46", "hourly_rate": "4000", "notes": "Важная заметка",
+    }).json()
+    updated = auth_client.patch(f"/api/v1/projects/{p['id']}", json={"status": "in_progress"}).json()
+    assert updated["status"] == "in_progress"
+    assert updated["project_type"] == "Пальто"
+    assert updated["size"] == "46"
+    assert updated["hourly_rate"] == 4000
+    assert updated["notes"] == "Важная заметка"
+
+    rated = auth_client.patch(f"/api/v1/projects/{p['id']}", json={"hourly_rate": "4500"}).json()
+    assert rated["hourly_rate"] == 4500
+    assert rated["project_type"] == "Пальто"
+    assert rated["size"] == "46"
+
+
+def test_archive_restore_and_new_crud_endpoints(auth_client):
+    p = make_project(auth_client, "Архивный тест")
+    arch = auth_client.patch(f"/api/v1/projects/{p['id']}", json={"status": "archived"})
+    assert arch.status_code == 200, arch.text
+    rest = auth_client.patch(f"/api/v1/projects/{p['id']}", json={"status": "in_progress"})
+    assert rest.status_code == 200, rest.text
+    assert rest.json()["status"] == "in_progress"
+    assert rest.json()["archived"] is False
+
+    loc = auth_client.post("/api/v1/storage-locations", json={"name": "Коробка"}).json()
+    assert auth_client.patch(f"/api/v1/storage-locations/{loc['id']}", json={"name": "Ящик"}).json()["name"] == "Ящик"
+    assert auth_client.delete(f"/api/v1/storage-locations/{loc['id']}").status_code == 200
+
+    je = auth_client.post(f"/api/v1/projects/{p['id']}/journal", json={"text": "Примерка"}).json()
+    assert auth_client.delete(f"/api/v1/projects/{p['id']}/journal/{je['id']}").status_code == 200
+
+    pat = auth_client.post("/api/v1/patterns", json={"name": "Юбка PDF"}).json()
+    link = auth_client.post(f"/api/v1/projects/{p['id']}/patterns", json={"pattern_id": pat["id"]}).json()
+    assert auth_client.delete(f"/api/v1/projects/{p['id']}/patterns/{link['id']}").status_code == 200
+
+
+def test_category_tree_order_and_movement_names(auth_client):
+    cats = auth_client.get("/api/v1/categories").json()
+    pos = {c["id"]: i for i, c in enumerate(cats)}
+    for c in cats:
+        if c["parent_id"]:
+            parent_idx = pos[c["parent_id"]]
+            assert pos[c["id"]] > parent_idx
+            # Между родителем и дочерней категорией не должно быть другого родителя
+            between = cats[parent_idx + 1: pos[c["id"]]]
+            assert all(x["parent_id"] == c["parent_id"] for x in between)
+
+    m = make_material(auth_client, name="Вельвет синий", qty="3", unit_cost="2200")
+    mvs = auth_client.get("/api/v1/stock-movements").json()["items"]
+    assert any(mv["material_id"] == m["id"] and mv["material_name"] == "Вельвет синий" for mv in mvs)
+
+
+def test_consume_auto_decrements_single_cut_and_analytics_no_fake_profit(auth_client):
+    m = make_material(auth_client, name="Твид одного отреза", qty="2", unit_cost="3000")
+    p = make_project(auth_client, "Жилет")
+    auth_client.post(f"/api/v1/projects/{p['id']}/consumptions", json={
+        "material_id": m["id"], "actual_qty": "0.5", "unit": "m",
+    })
+    cuts = auth_client.get(f"/api/v1/materials/{m['id']}").json()["all_cuts"]
+    assert cuts[0]["remaining_length_mm"] == 1500
+
+    before_profit = auth_client.get("/api/v1/analytics?period=all").json()["orders"]["profit"]
+    p_empty = make_project(auth_client, "Пустой проект заказа")
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Нулевой клиент", "status": "confirmed",
+        "total_price": "50000", "prepayment": "10000",
+        "project_ids": [p_empty["id"]],
+    })
+    ana = auth_client.get("/api/v1/analytics?period=all").json()["orders"]
+    assert ana["profit"] == before_profit
+
+
+def test_backup_export_valid_zip_with_orders_and_import_works(auth_client):
+    import io
+    import json
+    import uuid
+    import zipfile
+
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Бэкап клиент", "total_price": "12000", "prepayment": "3000",
+    })
+    res = auth_client.get("/api/v1/backup/export")
+    assert res.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(res.content)) as zf:
+        data = json.loads(zf.read("backup.json"))
+        assert "orders" in data["tables"]
+        assert "order_projects" in data["tables"]
+        assert any(o["client_name"] == "Бэкап клиент" for o in data["tables"]["orders"])
+
+    # Импорт новой строки не должен падать с 500 из-за user_id
+    imp = auth_client.post("/api/v1/backup/import", json={
+        "format": "swatch-backup-v1",
+        "tables": {
+            "storage_locations": [{
+                "id": str(uuid.uuid4()), "user_id": str(uuid.uuid4()),
+                "name": "Импортированная полка", "archived": False,
+            }],
+        },
+    })
+    assert imp.status_code == 200, imp.text
+    assert imp.json()["imported"]["storage_locations"] == 1
+
+
+def test_pattern_pdf_media_kind(auth_client):
+    pat = auth_client.post("/api/v1/patterns", json={"name": "Брюки PDF"}).json()
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"
+    up = auth_client.post(
+        f"/api/v1/media/upload?owner_type=pattern&owner_id={pat['id']}",
+        files={"file": ("pattern.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up.status_code == 200, up.text
+    patterns = auth_client.get("/api/v1/patterns").json()
+    found = next(x for x in patterns if x["id"] == pat["id"])
+    assert found["primary_media_kind"] == "pdf"
+    assert found["primary_media_content_url"].endswith("/content")
+
+
+def test_fifo_batch_reservation_price_range_and_profit_split(auth_client):
+    before_ana = auth_client.get("/api/v1/analytics?period=all").json()
+    before_reserved = before_ana["reserved_value"]
+    before_profit_fact = before_ana["orders"]["profit_fact"] or 0.0
+    m = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Лён FIFO тест", "material_type": "fabric", "qty": "4.5",
+        "unit": "m", "unit_cost": "4200", "width_mm": 1500,
+    }).json()
+    b2 = auth_client.post(f"/api/v1/materials/{m['id']}/batches", json={
+        "qty": "2.5", "unit": "m", "unit_cost": "4500",
+    }).json()
+    detail = auth_client.get(f"/api/v1/materials/{m['id']}").json()
+    assert detail["min_unit_cost"] == 4200.0
+    assert detail["max_unit_cost"] == 4500.0
+    assert detail["unit_cost"] == 4200.0
+
+    p = make_project(auth_client, "Платье FIFO тест")
+    pm = auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": m["id"], "planned_qty": "1.7", "unit": "m",
+    }).json()
+    # Резерв без явного batch_id должен привязаться к первой FIFO-партии (4200)
+    res = auth_client.post(f"/api/v1/projects/{p['id']}/reservations", json={
+        "project_id": p["id"], "material_id": m["id"], "project_material_id": pm["id"],
+        "qty": "1.7", "unit": "m",
+    })
+    assert res.status_code == 200, res.text
+    detail2 = auth_client.get(f"/api/v1/materials/{m['id']}").json()
+    first_batch = next(b for b in detail2["batches"] if b["id"] != b2["id"])
+    second_batch = next(b for b in detail2["batches"] if b["id"] == b2["id"])
+    assert first_batch["reserved_qty"] == 1.7
+    assert second_batch["reserved_qty"] == 0.0
+
+    # Себестоимость без planned_unit_cost должна взять цену FIFO-партии из резерва (4200)
+    cost = auth_client.get(f"/api/v1/projects/{p['id']}/cost").json()
+    assert cost["planned_material_lines"][0]["unit_cost"] == 4200.0
+
+    # Аналитика должна оценить резерв по привязанной партии (1.7 * 4200 = 7140)
+    ana = auth_client.get("/api/v1/analytics?period=all").json()
+    assert round(ana["reserved_value"] - before_reserved, 2) == 7140.0
+
+    # Раздельная прибыль по заказам: profit_planned и profit_fact
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент план FIFO", "status": "confirmed",
+        "total_price": "30000", "prepayment": "5000", "project_ids": [p["id"]],
+    })
+    p_done = make_project(auth_client, "Рубашка факт FIFO")
+    auth_client.post(f"/api/v1/projects/{p_done['id']}/complete", json={"consumptions": []})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент факт FIFO", "status": "issued",
+        "total_price": "20000", "prepayment": "20000", "project_ids": [p_done["id"]],
+    })
+    ana2 = auth_client.get("/api/v1/analytics?period=all").json()["orders"]
+    assert ana2["profit_planned"] is not None
+    assert round(ana2["profit_fact"] - before_profit_fact, 2) == 20000.0
+    assert ana2["profit"] == round(ana2["profit_planned"] + ana2["profit_fact"], 2)
+
+
+def test_materials_default_sort_puts_in_stock_first(auth_client):
+    m_in = make_material(auth_client, name="Есть в наличии позже", qty="2", unit_cost="1000")
+    m_zero = make_material(auth_client, name="Нулевой остаток новее", qty="0", unit_cost="1000")
+    items = auth_client.get("/api/v1/materials?page_size=200").json()["items"]
+    idx_in = next(i for i, x in enumerate(items) if x["id"] == m_in["id"])
+    idx_zero = next(i for i, x in enumerate(items) if x["id"] == m_zero["id"])
+    assert idx_in < idx_zero
+
+    b_later = auth_client.post(f"/api/v1/materials/{m_in['id']}/batches", json={
+        "qty": "3", "unit": "m", "unit_cost": "1500",
+    }).json()
+    batches = auth_client.get(f"/api/v1/materials/{m_in['id']}").json()["batches"]
+    assert batches[-1]["id"] == b_later["id"]
+
+
+def test_planned_cost_includes_logged_labor_expenses_and_pure_fabric_analytics(auth_client):
+    before_ana = auth_client.get("/api/v1/analytics?period=all").json()
+    before_fabric = before_ana["fabric_metres"]
+    before_reserved = before_ana["fabric_reserved_metres"]
+    before_free = before_ana["fabric_free_metres"]
+
+    # Ткань (2 м) и прокладка (1.5 м): в fabric_metres должна попасть только ткань
+    fabric = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Хлопок R6 тест", "material_type": "fabric", "qty": "2",
+        "unit": "m", "unit_cost": "3000", "width_mm": 1500,
+    }).json()
+    auth_client.post("/api/v1/materials/quick", json={
+        "name": "Дублерин R6 тест", "material_type": "interfacing", "qty": "1.5",
+        "unit": "m", "unit_cost": "1000",
+    })
+
+    p = auth_client.post("/api/v1/projects", json={
+        "name": "Юбка R6 тест", "project_type": "Юбка", "hourly_rate": "3000",
+    }).json()
+    pm = auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": fabric["id"], "planned_qty": "2", "unit": "m",
+        "planned_unit_cost": "3000",
+    }).json()
+    auth_client.post(f"/api/v1/projects/{p['id']}/reservations", json={
+        "project_id": p["id"], "material_id": fabric["id"],
+        "project_material_id": pm["id"], "qty": "0.5", "unit": "m",
+    })
+    auth_client.post("/api/v1/work-sessions/manual", json={
+        "project_id": p["id"], "duration_seconds": 3600, "comment": "Пошив",
+    })
+    auth_client.post(f"/api/v1/projects/{p['id']}/expenses", json={
+        "name": "Доставка", "amount": "500",
+    })
+
+    cost = auth_client.get(f"/api/v1/projects/{p['id']}/cost").json()
+    assert cost["planned_labor"] is None
+    assert cost["planned_labor_source"] == "actual"
+    assert cost["planned_materials"] == 6000.0
+    assert cost["labor_cost"] == 3000.0
+    assert cost["expenses_total"] == 500.0
+    # 6000 материалы + 3000 учтённая работа + 500 доставка
+    assert cost["planned_total"] == 9500.0
+
+    # Завершённое изделие и выданный заказ для summary
+    p_done = auth_client.post("/api/v1/projects", json={
+        "name": "Топ R6 готов", "project_type": "Блузка", "hourly_rate": "2000",
+    }).json()
+    auth_client.post("/api/v1/work-sessions/manual", json={
+        "project_id": p_done["id"], "duration_seconds": 3600, "comment": "Пошив",
+    })
+    auth_client.post(f"/api/v1/projects/{p_done['id']}/complete", json={"consumptions": []})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент R6 выдан", "status": "issued",
+        "total_price": "15000", "prepayment": "15000", "project_ids": [p_done["id"]],
+    })
+
+    ana = auth_client.get("/api/v1/analytics?period=all").json()
+    assert round(ana["fabric_metres"] - before_fabric, 2) == 2.0
+    assert round(ana["fabric_reserved_metres"] - before_reserved, 2) == 0.5
+    assert round(ana["fabric_free_metres"] - before_free, 2) == 1.5
+    assert any(x["name"] == "Топ R6 готов" and x["total_cost"] == 2000.0 for x in ana["completed_projects_summary"])
+    assert any(x["client_name"] == "Клиент R6 выдан" and x["profit"] == 13000.0 for x in ana["orders"]["issued_orders_summary"])
+
+
+def test_round7_reserved_cost_batch_projects_and_project_order_meta(auth_client):
+    before_ana = auth_client.get("/api/v1/analytics?period=all").json()
+    before_active_rev = before_ana["orders"]["active_revenue"]
+    before_out = before_ana["out_of_stock_count"]
+
+    fabric = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Лён R7 тест", "material_type": "fabric", "qty": "4",
+        "unit": "m", "unit_cost": "4200", "width_mm": 1500,
+    }).json()
+    auth_client.post("/api/v1/materials/quick", json={
+        "name": "Пустой R7 тест", "material_type": "accessory", "qty": "0",
+        "unit": "pcs", "unit_cost": "100",
+    })
+    p = auth_client.post("/api/v1/projects", json={
+        "name": "Платье R7 тест", "project_type": "Платье", "hourly_rate": "3000",
+    }).json()
+    pm = auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": fabric["id"], "planned_qty": "2", "unit": "m",
+    }).json()
+    auth_client.post(f"/api/v1/projects/{p['id']}/reservations", json={
+        "project_id": p["id"], "material_id": fabric["id"],
+        "project_material_id": pm["id"], "qty": "1.5", "unit": "m",
+    })
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент R7", "status": "in_work",
+        "deadline": "2027-01-15T12:00:00Z", "total_price": "40000",
+        "prepayment": "10000", "project_ids": [p["id"]],
+    })
+
+    cost = auth_client.get(f"/api/v1/projects/{p['id']}/cost").json()
+    assert cost["reserved_materials_value"] == 6300.0
+
+    mat = auth_client.get(f"/api/v1/materials/{fabric['id']}").json()
+    rp = mat["batches"][0]["reserved_projects"]
+    assert len(rp) == 1 and rp[0]["project_id"] == p["id"] and rp[0]["project_name"] == "Платье R7 тест" and rp[0]["qty"] == 1.5
+
+    projects = auth_client.get("/api/v1/projects?page_size=200").json()["items"]
+    found_p = next(x for x in projects if x["id"] == p["id"])
+    assert found_p["order_client_name"] == "Клиент R7"
+    assert found_p["order_deadline"].startswith("2027-01-15")
+
+    ana = auth_client.get("/api/v1/analytics?period=all").json()
+    assert ana["free_inventory_value"] == round(max(0.0, ana["inventory_value"] - ana["reserved_value"]), 2)
+    assert ana["out_of_stock_count"] == before_out + 1
+    assert round(ana["orders"]["active_revenue"] - before_active_rev, 2) == 40000.0
+
+
+def test_multi_account_registration_isolation_and_password_reset(auth_client, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api import routes
+    from app.core.config import get_settings
+    from app.main import app
+
+    # 1. Владелец создаёт личные данные
+    mat_a = make_material(auth_client, name="Ткань Владельца А")
+    proj_a = make_project(auth_client, name="Изделие Владельца А")
+    ord_a = auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент А", "total_price": "15000", "status": "confirmed"
+    }).json()
+
+    # 2. Проверка ALLOW_REGISTRATION=false
+    monkeypatch.setenv("ALLOW_REGISTRATION", "false")
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as client_b:
+            r_dis = client_b.post("/api/v1/auth/register", json={
+                "username": "blocked_user", "password": "password123"
+            })
+            assert r_dis.status_code == 403
+            assert r_dis.json()["error"]["code"] == "registration_disabled"
+    finally:
+        monkeypatch.setenv("ALLOW_REGISTRATION", "true")
+        get_settings.cache_clear()
+
+    # 3. Регистрация второго аккаунта и строгая изоляция данных
+    with TestClient(app) as client_b:
+        r_reg = client_b.post("/api/v1/auth/register", json={
+            "username": "atelier_b",
+            "password": "password123",
+            "email": "atelier_b@example.com",
+            "display_name": "Ателье Б",
+        })
+        assert r_reg.status_code == 200, r_reg.text
+        client_b.headers.update({"X-CSRF-Token": client_b.cookies.get("swatch_csrf")})
+
+        assert client_b.get("/api/v1/materials").json()["total"] == 0
+        assert client_b.get("/api/v1/projects").json()["total"] == 0
+        assert client_b.get("/api/v1/orders").json()["total"] == 0
+        assert client_b.get(f"/api/v1/materials/{mat_a['id']}").status_code == 404
+        assert client_b.get(f"/api/v1/projects/{proj_a['id']}").status_code == 404
+        assert client_b.get(f"/api/v1/orders/{ord_a['id']}").status_code == 404
+
+        # Дубликат логина/email отклонён
+        with TestClient(app) as client_c:
+            assert client_c.post("/api/v1/auth/register", json={
+                "username": "atelier_b", "password": "password123"
+            }).status_code == 409
+            assert client_c.post("/api/v1/auth/register", json={
+                "username": "other_c", "password": "password123", "email": "ATELIER_B@example.com"
+            }).status_code == 409
+
+        # Смена пароля
+        assert client_b.post("/api/v1/auth/change-password", json={
+            "current_password": "wrong", "new_password": "newpassword123"
+        }).status_code == 401
+        r_cp = client_b.post("/api/v1/auth/change-password", json={
+            "current_password": "password123", "new_password": "newpassword123"
+        })
+        assert r_cp.status_code == 200, r_cp.text
+        client_b.headers.update({"X-CSRF-Token": client_b.cookies.get("swatch_csrf")})
+
+        # Сброс пароля через перехваченный send_email
+        captured: dict[str, str] = {}
+
+        def fake_send(to: str, subject: str, body: str) -> bool:
+            captured["to"] = to
+            captured["body"] = body
+            return True
+
+        monkeypatch.setenv("SMTP_ENABLED", "true")
+        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+        get_settings.cache_clear()
+        monkeypatch.setattr(routes, "send_email", fake_send)
+        try:
+            st = client_b.get("/api/v1/auth/state").json()
+            assert st["password_reset_enabled"] is True
+            old_cookie = client_b.cookies.get("swatch_session")
+            r_req = client_b.post("/api/v1/auth/password-reset/request",
+                                  json={"identifier": "atelier_b@example.com"})
+            assert r_req.status_code == 200
+            assert captured["to"] == "atelier_b@example.com"
+            token = captured["body"].split(": ")[1].splitlines()[0].strip()
+
+            r_conf = client_b.post("/api/v1/auth/password-reset/confirm", json={
+                "token": token, "new_password": "resetpassword123"
+            })
+            assert r_conf.status_code == 200, r_conf.text
+
+            # Старая сессия отозвана
+            with TestClient(app) as stale:
+                stale.cookies.set("swatch_session", old_cookie)
+                assert stale.get("/api/v1/auth/me").status_code == 401
+
+            # Вход по email + новому паролю
+            with TestClient(app) as fresh:
+                r_login = fresh.post("/api/v1/auth/login", json={
+                    "username": "atelier_b@example.com", "password": "resetpassword123"
+                })
+                assert r_login.status_code == 200, r_login.text
+                assert fresh.get("/api/v1/auth/me").json()["username"] == "atelier_b"
+        finally:
+            monkeypatch.setenv("SMTP_ENABLED", "false")
+            monkeypatch.setenv("SMTP_HOST", "")
+            get_settings.cache_clear()
+
+    # 4. Статус хранилища и автобэкапа
+    bs = auth_client.get("/api/v1/backup/status")
+    assert bs.status_code == 200
+    assert bs.json()["storage_engine"] in ("sqlite", "postgresql")
+    assert "media_dir" in bs.json()
+
+
+
+

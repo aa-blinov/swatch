@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { orderRows } from "./offline";
+import { ApiError } from "./api";
+import { orderRows, processMutationQueue, type QueuedMutation } from "./offline";
 
 type Row = Parameters<typeof orderRows>[0][number];
 
 function row(type: Row["type"], created_at: number, payload: Record<string, unknown> = {}): Row {
   return { id: String(created_at), type, payload, created_at };
+}
+
+function mut(id: string, created_at: number, status: QueuedMutation["status"] = "pending"): QueuedMutation {
+  return { id, method: "POST", path: `/api/v1/shopping`, body: { name: id }, label: id, created_at, status };
 }
 
 describe("orderRows", () => {
@@ -40,5 +45,48 @@ describe("orderRows", () => {
       "timer_pause:local-id",
       "timer_resume:local-id",
     ]);
+  });
+});
+
+describe("processMutationQueue", () => {
+  it("синхронизирует операции строго FIFO и удаляет успешные", async () => {
+    const sent: string[] = [];
+    const removed: string[] = [];
+    const result = await processMutationQueue([mut("second", 20), mut("first", 10)], {
+      send: async (r) => { sent.push(r.id); },
+      remove: async (id) => { removed.push(id); },
+      markConflict: vi.fn(),
+    });
+    expect(sent).toEqual(["first", "second"]);
+    expect(removed).toEqual(["first", "second"]);
+    expect(result).toEqual({ synced: 2, conflicts: 0, remaining: 0 });
+  });
+
+  it("сохраняет 409 Conflict и продолжает синхронизацию остальных", async () => {
+    const conflicts: string[] = [];
+    const removed: string[] = [];
+    const result = await processMutationQueue([mut("bad", 10), mut("ok", 20)], {
+      send: async (r) => {
+        if (r.id === "bad") throw new ApiError(409, "conflict", "Недостаточно остатка");
+      },
+      remove: async (id) => { removed.push(id); },
+      markConflict: async (r, msg) => { conflicts.push(`${r.id}:${msg}`); },
+    });
+    expect(conflicts).toEqual(["bad:Недостаточно остатка"]);
+    expect(removed).toEqual(["ok"]);
+    expect(result).toEqual({ synced: 1, conflicts: 1, remaining: 1 });
+  });
+
+  it("останавливается при отсутствии сети и не теряет очередь", async () => {
+    const removed: string[] = [];
+    const result = await processMutationQueue([mut("a", 10), mut("b", 20)], {
+      send: async (r) => {
+        if (r.id === "b") throw new ApiError(0, "offline", "Нет соединения");
+      },
+      remove: async (id) => { removed.push(id); },
+      markConflict: vi.fn(),
+    });
+    expect(removed).toEqual(["a"]);
+    expect(result).toEqual({ synced: 1, conflicts: 0, remaining: 1 });
   });
 });

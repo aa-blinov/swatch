@@ -2,9 +2,15 @@
 -- Количества ткани в отрезах — миллиметры (INT); прочие количества — REAL в базовой единице.
 
 CREATE TABLE users (
-  id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+  id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT, password_hash TEXT NOT NULL,
   display_name TEXT DEFAULT '', created_at TEXT, version INTEGER DEFAULT 1
 );
+CREATE UNIQUE INDEX idx_users_email ON users(email) WHERE email IS NOT NULL;
+CREATE TABLE password_reset_tokens (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  token_hash TEXT UNIQUE NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT
+);
+CREATE INDEX idx_password_reset_tokens_user ON password_reset_tokens(user_id);
 CREATE TABLE user_sessions (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
   token_hash TEXT UNIQUE NOT NULL, csrf_hash TEXT NOT NULL, created_at TEXT, expires_at TEXT NOT NULL

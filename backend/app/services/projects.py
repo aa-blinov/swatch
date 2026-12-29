@@ -19,7 +19,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "in_progress": {"paused", "completed", "cancelled", "archived"},
     "paused": {"in_progress", "completed", "cancelled", "archived"},
     "completed": {"archived", "in_progress"},
-    "archived": {"idea"},
+    "archived": {"idea", "planned", "in_progress"},
     "cancelled": {"idea", "archived"},
 }
 

@@ -1,3 +1,4 @@
+import { apiUrl, downloadBlob } from "../platform";
 import i18n from "./i18n";
 
 export class ApiError extends Error {
@@ -10,31 +11,37 @@ export class ApiError extends Error {
   }
 }
 
+export interface ApiRequestInit extends RequestInit {
+  silent?: boolean;
+}
+
 function csrfToken(): string {
   const m = document.cookie.match(/(?:^|;\s*)swatch_csrf=([^;]*)/);
   return m ? decodeURIComponent(m[1]) : "";
 }
 
-/** Ошибки мутаций показываются централизованно, даже если вызывающий код не ловит Promise. */
 function notifyError(message: string) {
   window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && typeof init.body === "string") headers.set("Content-Type", "application/json");
-  const method = (init.method || "GET").toUpperCase();
-  if (!["GET", "HEAD"].includes(method)) {
+export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const { silent = false, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
+  if (fetchInit.body && typeof fetchInit.body === "string") {
+    headers.set("Content-Type", "application/json");
+  }
+  const method = (fetchInit.method || "GET").toUpperCase();
+  const mutating = !["GET", "HEAD"].includes(method);
+  if (mutating) {
     const token = csrfToken();
     if (token) headers.set("X-CSRF-Token", token);
   }
-  const mutating = !["GET", "HEAD"].includes(method);
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers, credentials: "same-origin" });
+    res = await fetch(apiUrl(path), { ...fetchInit, headers, credentials: "same-origin" });
   } catch {
     const error = new ApiError(0, "offline", i18n.t("Нет соединения с сервером"));
-    if (mutating) notifyError(error.message);
+    if (mutating && !silent) notifyError(error.message);
     throw error;
   }
   if (!res.ok) {
@@ -44,9 +51,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       const data = await res.json();
       code = data?.error?.code || code;
       message = data?.error?.message || message;
-    } catch { /* не JSON */ }
-    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) window.dispatchEvent(new Event("swatch-unauthorized"));
-    if (mutating) notifyError(message);
+    } catch {
+      /* не JSON */
+    }
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      window.dispatchEvent(new Event("swatch-unauthorized"));
+    }
+    if (mutating && !silent) notifyError(message);
     throw new ApiError(res.status, code, message);
   }
   if (res.status === 204) return undefined as T;
@@ -54,8 +65,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-/** Пользователь вводит десятичную запятую («1,5») — backend ждёт точку. */
-function normalizeDecimals(value: unknown): unknown {
+/** Пользователь может вводить десятичную запятую («1,5») — backend ждёт точку. */
+export function normalizeDecimals(value: unknown): unknown {
   if (typeof value === "string" && /^-?\d+,\d+$/.test(value.trim())) {
     return value.trim().replace(",", ".");
   }
@@ -66,12 +77,13 @@ function normalizeDecimals(value: unknown): unknown {
   return value;
 }
 
-export const get = <T>(path: string) => api<T>(path);
-export const post = <T>(path: string, body: unknown) =>
-  api<T>(path, { method: "POST", body: JSON.stringify(normalizeDecimals(body)) });
-export const patch = <T>(path: string, body: unknown) =>
-  api<T>(path, { method: "PATCH", body: JSON.stringify(normalizeDecimals(body)) });
-export const del = <T>(path: string) => api<T>(path, { method: "DELETE" });
+export const get = <T>(path: string, init?: ApiRequestInit) => api<T>(path, init);
+export const post = <T>(path: string, body: unknown, init?: ApiRequestInit) =>
+  api<T>(path, { ...init, method: "POST", body: JSON.stringify(normalizeDecimals(body)) });
+export const patch = <T>(path: string, body: unknown, init?: ApiRequestInit) =>
+  api<T>(path, { ...init, method: "PATCH", body: JSON.stringify(normalizeDecimals(body)) });
+export const del = <T>(path: string, init?: ApiRequestInit) =>
+  api<T>(path, { ...init, method: "DELETE" });
 
 export async function uploadMedia(file: File, ownerType?: string, ownerId?: string) {
   const form = new FormData();
@@ -83,7 +95,7 @@ export async function uploadMedia(file: File, ownerType?: string, ownerId?: stri
   const headers = new Headers();
   const token = csrfToken();
   if (token) headers.set("X-CSRF-Token", token);
-  const res = await fetch(path, { method: "POST", body: form, headers, credentials: "same-origin" });
+  const res = await fetch(apiUrl(path), { method: "POST", body: form, headers, credentials: "same-origin" });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     const message = data?.error?.message || i18n.t("Не удалось загрузить файл");
@@ -91,6 +103,17 @@ export async function uploadMedia(file: File, ownerType?: string, ownerId?: stri
     throw new ApiError(res.status, data?.error?.code || "upload_failed", message);
   }
   return res.json();
+}
+
+export async function downloadWithAuth(path: string, filename: string): Promise<boolean> {
+  const res = await fetch(apiUrl(path), { credentials: "same-origin" });
+  if (!res.ok) {
+    notifyError(i18n.t("Не удалось скачать файл"));
+    return false;
+  }
+  const blob = await res.blob();
+  downloadBlob(blob, filename);
+  return true;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

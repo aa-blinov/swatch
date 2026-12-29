@@ -12,7 +12,11 @@ class Settings:
         self.max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
         self.max_image_pixels: int = int(os.getenv("MAX_IMAGE_PIXELS", "40000000"))
         self.cors_origins: list[str] = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
-        # SMTP (необязательно): нужна будет для регистрации/восстановления пароля публичной версии
+        self.allow_registration: bool = os.getenv("ALLOW_REGISTRATION", "true").lower() in ("1", "true", "yes")
+        self.app_base_url: str = os.getenv("APP_BASE_URL", "").rstrip("/")
+        _auto_backup = os.getenv("AUTO_BACKUP_DIR", "").strip()
+        self.auto_backup_dir: Path | None = Path(_auto_backup) if _auto_backup else None
+        # SMTP (необязательно): нужна для восстановления пароля / тестовой почты
         self.smtp_enabled: bool = os.getenv("SMTP_ENABLED", "false").lower() in ("1", "true", "yes")
         self.smtp_host: str = os.getenv("SMTP_HOST", "")
         self.smtp_port: int = int(os.getenv("SMTP_PORT", "465"))

@@ -6,6 +6,7 @@ type Bindings = {
   MEDIA: R2Bucket;
   IMAGES: ImagesBinding;
   ASSETS: Fetcher;
+  ALLOW_REGISTRATION?: string;
 };
 type Ctx = { Bindings: Bindings; Variables: { userId: string; user: any } };
 
@@ -143,7 +144,15 @@ async function issueSession(c: any, db: D1Database, userId: string) {
 
 app.use("/api/*", async (c, next) => {
   const path = c.req.path;
-  const pub = ["/api/v1/health", "/api/v1/auth/state", "/api/v1/auth/bootstrap", "/api/v1/auth/login"];
+  const pub = [
+    "/api/v1/health",
+    "/api/v1/auth/state",
+    "/api/v1/auth/bootstrap",
+    "/api/v1/auth/login",
+    "/api/v1/auth/register",
+    "/api/v1/auth/password-reset/request",
+    "/api/v1/auth/password-reset/confirm",
+  ];
   if (pub.includes(path)) return next();
   const token = getCookie(c, "swatch_session");
   if (!token) throw err("unauthorized", "Требуется вход", 401);
@@ -250,13 +259,17 @@ async function receiveBatch(db: D1Database, userId: string, material: any, body:
   }
   return one(db, "SELECT * FROM material_batches WHERE id = ?", batch.id);
 }
-async function pickBatch(db: D1Database, userId: string, materialId: string, qty: number, batchId?: string | null) {
+async function pickBatch(db: D1Database, userId: string, materialId: string, qty: number, batchId?: string | null, projectId?: string | null) {
   if (batchId) return own(db, "material_batches", userId, batchId, "Партия");
   const batches = await all(db, "SELECT * FROM material_batches WHERE user_id=? AND material_id=? ORDER BY purchased_at, created_at", userId, materialId);
+  let bestBatch: any = null;
+  let bestAvail = -1;
   for (const b of batches) {
-    if ((await freeStock(db, userId, materialId, b.id)) >= qty) return b;
+    const avail = (await actualStock(db, userId, materialId, b.id)) - (await reservedStock(db, userId, materialId, b.id, projectId || undefined));
+    if (avail >= qty) return b;
+    if (avail > bestAvail) { bestAvail = avail; bestBatch = b; }
   }
-  return batches[0] || null;
+  return bestBatch || batches[0] || null;
 }
 async function createReservation(db: D1Database, userId: string, body: any) {
   const material = await getMaterial(db, userId, body.material_id);
@@ -266,6 +279,20 @@ async function createReservation(db: D1Database, userId: string, body: any) {
   if (body.batch_id) await own(db, "material_batches", userId, body.batch_id, "Партия");
   const free = await freeStock(db, userId, material.id, body.batch_id || null);
   if (qty > free) throw err("insufficient_free_stock", `Свободного остатка недостаточно: доступно ${free} ${body.unit}`);
+  let resolvedBatchId: string | null = body.batch_id || null;
+  if (!resolvedBatchId) {
+    const fifoBatches = await all(
+      db,
+      "SELECT * FROM material_batches WHERE user_id=? AND material_id=? ORDER BY purchased_at, created_at",
+      userId, material.id,
+    );
+    for (const b of fifoBatches) {
+      if ((await freeStock(db, userId, material.id, b.id)) >= qty) {
+        resolvedBatchId = b.id;
+        break;
+      }
+    }
+  }
   if (body.cut_id) {
     const cut = await own(db, "fabric_cuts", userId, body.cut_id, "Отрез");
     if (body.unit === "m" && Math.round(qty * 1000) > cut.remaining_length_mm) {
@@ -273,13 +300,13 @@ async function createReservation(db: D1Database, userId: string, body: any) {
     }
   }
   const res = await insert(db, "stock_reservations", {
-    id: uuid(), user_id: userId, material_id: material.id, batch_id: body.batch_id || null,
+    id: uuid(), user_id: userId, material_id: material.id, batch_id: resolvedBatchId,
     cut_id: body.cut_id || null, project_id: body.project_id,
     project_material_id: body.project_material_id || null, qty, unit: body.unit,
     status: "active", created_at: nowISO(), updated_at: nowISO(),
   });
   await addMovement(db, {
-    user_id: userId, material_id: material.id, batch_id: body.batch_id || null,
+    user_id: userId, material_id: material.id, batch_id: resolvedBatchId,
     cut_id: body.cut_id || null, project_id: body.project_id, type: "reserve",
     qty, unit: body.unit, comment: "Резервирование",
   });
@@ -304,13 +331,14 @@ async function consumeMaterial(db: D1Database, userId: string, project: any, bod
     const ex = await one(db, "SELECT * FROM material_consumptions WHERE user_id=? AND idempotency_key=?", userId, body.idempotency_key);
     if (ex) return ex;
   }
-  const batch = await pickBatch(db, userId, material.id, qty, body.batch_id || null);
+  const batch = await pickBatch(db, userId, material.id, qty, body.batch_id || null, project.id);
   const actual = await actualStock(db, userId, material.id, batch?.id || null);
   if (qty > actual) throw err("insufficient_stock", `Фактического остатка недостаточно: доступно ${actual} ${unit}`);
   const reservedOther = await reservedStock(db, userId, material.id, batch?.id || null, project.id);
   if (qty > actual - reservedOther) throw err("insufficient_free_stock", "Часть материала зарезервирована под другое изделие");
-  if (body.cut_id) {
-    const cut = await own(db, "fabric_cuts", userId, body.cut_id, "Отрез");
+  let usedCutId = body.cut_id || null;
+  if (usedCutId) {
+    const cut = await own(db, "fabric_cuts", userId, usedCutId, "Отрез");
     if (unit === "m") {
       const needMm = Math.round(qty * 1000);
       if (needMm > cut.remaining_length_mm) throw err("invalid_fabric_cut", "Расход превышает длину выбранного отреза");
@@ -320,18 +348,30 @@ async function consumeMaterial(db: D1Database, userId: string, project: any, bod
         status: remaining <= 0 ? "consumed" : "active", version: Number(cut.version || 1) + 1,
       });
     }
+  } else if (material.material_type === "fabric" && unit === "m") {
+    const needMm = Math.round(qty * 1000);
+    const activeCuts = await all(db, "SELECT * FROM fabric_cuts WHERE user_id=? AND material_id=? AND status='active'", userId, material.id);
+    if (activeCuts.length === 1 && Number(activeCuts[0].remaining_length_mm) >= needMm) {
+      const cut = activeCuts[0];
+      const remaining = cut.remaining_length_mm - needMm;
+      usedCutId = cut.id;
+      await updateById(db, "fabric_cuts", cut.id, {
+        remaining_length_mm: Math.max(0, remaining),
+        status: remaining <= 0 ? "consumed" : "active", version: Number(cut.version || 1) + 1,
+      });
+    }
   }
   const cons = await insert(db, "material_consumptions", {
     id: uuid(), user_id: userId, project_id: project.id,
     project_material_id: body.project_material_id || null, material_id: material.id,
-    batch_id: batch?.id || null, cut_id: body.cut_id || null, actual_qty: qty,
+    batch_id: batch?.id || null, cut_id: usedCutId, actual_qty: qty,
     waste_qty: Number(body.waste_qty || 0), unit,
     unit_cost_snapshot: batch?.unit_cost ?? null, currency: batch?.currency || "KZT",
     idempotency_key: body.idempotency_key || null, created_at: nowISO(),
   });
   await addMovement(db, {
     user_id: userId, material_id: material.id, batch_id: batch?.id || null,
-    cut_id: body.cut_id || null, project_id: project.id, type: "consumption", qty, unit,
+    cut_id: usedCutId, project_id: project.id, type: "consumption", qty, unit,
     unit_cost_snapshot: batch?.unit_cost ?? null, currency: batch?.currency || "KZT",
     comment: "Фактический расход",
     idempotency_key: body.idempotency_key ? `cons:${body.idempotency_key}` : null,
@@ -379,6 +419,25 @@ async function projectCost(db: D1Database, userId: string, project: any): Promis
       const b = await one(db, "SELECT * FROM material_batches WHERE id=?", pm.batch_id);
       unitCost = b?.unit_cost ?? null;
     }
+    if (unitCost === null && pm.material_id) {
+      const activeRes = await one(
+        db,
+        "SELECT batch_id FROM stock_reservations WHERE user_id=? AND project_material_id=? AND status='active' AND batch_id IS NOT NULL LIMIT 1",
+        userId, pm.id,
+      );
+      if (activeRes?.batch_id) {
+        const b = await one(db, "SELECT unit_cost FROM material_batches WHERE id=?", activeRes.batch_id);
+        unitCost = b?.unit_cost ?? null;
+      }
+    }
+    if (unitCost === null && pm.material_id) {
+      const fifo = await one(
+        db,
+        "SELECT unit_cost FROM material_batches WHERE user_id=? AND material_id=? AND unit_cost IS NOT NULL ORDER BY purchased_at, created_at LIMIT 1",
+        userId, pm.material_id,
+      );
+      unitCost = fifo?.unit_cost ?? null;
+    }
     const qty = Number(pm.planned_qty || 0);
     const total = unitCost === null ? null : round2(qty * Number(unitCost));
     if (total === null) unknown = true; else plannedMaterials += total;
@@ -410,15 +469,37 @@ async function projectCost(db: D1Database, userId: string, project: any): Promis
     .reduce((sum, e) => sum + Number(e.amount || 0), 0);
   const patternShare = (await all(db, "SELECT * FROM project_patterns WHERE project_id=?", project.id))
     .reduce((sum, p) => sum + Number(p.cost_share || 0), 0);
+  let reservedMaterialsValue = 0;
+  for (const res of await all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND project_id=? AND status='active'", userId, project.id)) {
+    let unitC: number | null = null;
+    if (res.batch_id) {
+      const b = await one(db, "SELECT unit_cost FROM material_batches WHERE id=?", res.batch_id);
+      unitC = b?.unit_cost ?? null;
+    }
+    if (unitC === null && res.material_id) {
+      const fifo = await one(
+        db,
+        "SELECT unit_cost FROM material_batches WHERE user_id=? AND material_id=? AND unit_cost IS NOT NULL ORDER BY purchased_at, created_at LIMIT 1",
+        userId, res.material_id,
+      );
+      unitC = fifo?.unit_cost ?? null;
+    }
+    if (unitC !== null) reservedMaterialsValue += Number(res.qty || 0) * Number(unitC);
+  }
+  const plannedLaborEff = plannedLabor !== null ? plannedLabor : labor;
+  const plannedLaborSource = plannedLabor !== null ? "planned" : (labor > 0 ? "actual" : null);
   const actualTotal = round2(actualMaterials + labor + expenses + patternShare);
-  const plannedTotal = round2(plannedMaterials + (plannedLabor || 0) + patternShare);
+  const plannedTotal = round2(plannedMaterials + plannedLaborEff + expenses + patternShare);
   return {
     currency: settings?.currency || "KZT",
     has_unknown_costs: unknown,
     planned_materials: round2(plannedMaterials), planned_material_lines: plannedLines,
-    planned_labor: plannedLabor, planned_duration_seconds: project.planned_duration_seconds ?? null,
+    planned_labor: plannedLabor, planned_labor_source: plannedLaborSource,
+    planned_duration_seconds: project.planned_duration_seconds ?? null,
     planned_total: plannedTotal,
-    actual_materials: round2(actualMaterials), actual_material_lines: actualLines,
+    actual_materials: round2(actualMaterials),
+    reserved_materials_value: round2(reservedMaterialsValue),
+    actual_material_lines: actualLines,
     actual_duration_seconds: actualSeconds, labor_cost: round2(labor),
     expenses_total: round2(expenses), pattern_cost_share: round2(patternShare),
     actual_total: actualTotal, delta_total: round2(actualTotal - plannedTotal),
@@ -431,7 +512,7 @@ const TRANSITIONS: Record<string, string[]> = {
   in_progress: ["paused", "completed", "cancelled", "archived"],
   paused: ["in_progress", "completed", "cancelled", "archived"],
   completed: ["archived", "in_progress"],
-  archived: ["idea"],
+  archived: ["idea", "planned", "in_progress"],
   cancelled: ["idea", "archived"],
 };
 async function completeProject(db: D1Database, userId: string, project: any, consumptions: any[]) {
@@ -464,33 +545,44 @@ async function completeProject(db: D1Database, userId: string, project: any, con
 async function materialExtra(db: D1Database, m: any) {
   // Запросы независимы: идут параллельно, задержка D1 платится один раз, а не восемь
   const [batches, lastUsed, cuts, media, actual, reserved] = await Promise.all([
-    all(db, "SELECT * FROM material_batches WHERE material_id=?", m.id),
+    all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at, created_at", m.id),
     one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=? AND type='consumption'", m.id),
     all(db, "SELECT * FROM fabric_cuts WHERE material_id=? AND status='active'", m.id),
     m.primary_media_id ? one(db, "SELECT width, height FROM media_assets WHERE id=?", m.primary_media_id) : Promise.resolve(null),
     actualStock(db, m.user_id, m.id),
     reservedStock(db, m.user_id, m.id),
   ]);
-  const unitCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost ?? null;
+  const batchStocks = await Promise.all(batches.map((b: any) => actualStock(db, m.user_id, m.id, b.id)));
+  const pricedInStock = batches
+    .filter((b: any, i: number) => b.unit_cost !== null && batchStocks[i] > 0)
+    .map((b: any) => Number(b.unit_cost));
+  const pricedAll = batches.filter((b: any) => b.unit_cost !== null).map((b: any) => Number(b.unit_cost));
+  const priced = pricedInStock.length ? pricedInStock : pricedAll;
+  const unitCost = priced.length ? priced[0] : null;
+  const minUnitCost = priced.length ? Math.min(...priced) : null;
+  const maxUnitCost = priced.length ? Math.max(...priced) : null;
   const dims: any = media ? { primary_media_width: media.width, primary_media_height: media.height } : {};
   return {
     actual_qty: actual,
     reserved_qty: reserved,
     free_qty: actual - reserved,
-    unit_cost: unitCost, ...dims,
+    unit_cost: unitCost,
+    min_unit_cost: minUnitCost,
+    max_unit_cost: maxUnitCost, ...dims,
     primary_media_url: mediaUrl(m.primary_media_id),
     cuts, last_used_at: lastUsed?.d || null, batches_count: batches.length,
   };
 }
-// То же, что materialExtra, но для списка: 6 запросов на весь каталог вместо 6 на каждый материал
+// То же, что materialExtra, но для списка: 7 запросов на весь каталог вместо 6 на каждый материал
 async function materialExtrasBulk(db: D1Database, userId: string, rows: any[]): Promise<Map<string, any>> {
-  const [batches, lastUsed, cuts, media, moves, reserved] = await Promise.all([
-    all(db, "SELECT * FROM material_batches WHERE user_id=?", userId),
+  const [batches, lastUsed, cuts, media, moves, reserved, batchMoves] = await Promise.all([
+    all(db, "SELECT * FROM material_batches WHERE user_id=? ORDER BY purchased_at, created_at", userId),
     all(db, "SELECT material_id, MAX(created_at) AS d FROM stock_movements WHERE user_id=? AND type='consumption' GROUP BY material_id", userId),
     all(db, "SELECT * FROM fabric_cuts WHERE user_id=? AND status='active'", userId),
     all(db, "SELECT a.id, a.width, a.height FROM media_assets a JOIN materials m ON m.primary_media_id=a.id WHERE m.user_id=?", userId),
     all(db, "SELECT material_id, type, SUM(qty) AS q FROM stock_movements WHERE user_id=? AND type NOT IN ('reserve','release_reserve') GROUP BY material_id, type", userId),
     all(db, "SELECT material_id, SUM(qty) AS q FROM stock_reservations WHERE user_id=? AND status='active' GROUP BY material_id", userId),
+    all(db, "SELECT batch_id, type, SUM(qty) AS q FROM stock_movements WHERE user_id=? AND batch_id IS NOT NULL AND type NOT IN ('reserve','release_reserve') GROUP BY batch_id, type", userId),
   ]);
   const group = (list: any[]) => {
     const g = new Map<string, any[]>();
@@ -501,6 +593,11 @@ async function materialExtrasBulk(db: D1Database, userId: string, rows: any[]): 
   const lastBy = new Map(lastUsed.map((r: any) => [r.material_id, r.d]));
   const resBy = new Map(reserved.map((r: any) => [r.material_id, Number(r.q || 0)]));
   const mediaBy = new Map(media.map((r: any) => [r.id, r]));
+  const batchActual = new Map<string, number>();
+  for (const r of batchMoves) {
+    const sign = ["receipt", "return", "adjustment"].includes(r.type) ? 1 : -1;
+    batchActual.set(r.batch_id, (batchActual.get(r.batch_id) || 0) + sign * Number(r.q || 0));
+  }
   const out = new Map<string, any>();
   for (const m of rows) {
     const mb = bBy.get(m.id) || [];
@@ -510,9 +607,14 @@ async function materialExtrasBulk(db: D1Database, userId: string, rows: any[]): 
     }
     const res = resBy.get(m.id) || 0;
     const md = m.primary_media_id ? mediaBy.get(m.primary_media_id) : null;
+    const pricedInStock = mb.filter((b: any) => b.unit_cost !== null && (batchActual.get(b.id) || 0) > 0).map((b: any) => Number(b.unit_cost));
+    const pricedAll = mb.filter((b: any) => b.unit_cost !== null).map((b: any) => Number(b.unit_cost));
+    const priced = pricedInStock.length ? pricedInStock : pricedAll;
     out.set(m.id, {
       actual_qty: actual, reserved_qty: res, free_qty: actual - res,
-      unit_cost: mb.find((b: any) => b.unit_cost !== null)?.unit_cost ?? null,
+      unit_cost: priced.length ? priced[0] : null,
+      min_unit_cost: priced.length ? Math.min(...priced) : null,
+      max_unit_cost: priced.length ? Math.max(...priced) : null,
       ...(md ? { primary_media_width: md.width, primary_media_height: md.height } : {}),
       primary_media_url: mediaUrl(m.primary_media_id),
       cuts: cBy.get(m.id) || [], last_used_at: lastBy.get(m.id) || null, batches_count: mb.length,
@@ -524,9 +626,20 @@ async function projectExtra(db: D1Database, p: any) {
   const sessions = await all(db, "SELECT * FROM work_sessions WHERE project_id=?", p.id);
   const spent = sessions.reduce((sum, s) => sum + elapsedSeconds(s), 0);
   const countRow = await one(db, "SELECT COUNT(*) AS c FROM project_materials WHERE project_id=?", p.id);
+  let orderClientName: string | null = null;
+  let orderDeadline: string | null = null;
+  const link = await one(db, "SELECT order_id FROM order_projects WHERE project_id=?", p.id);
+  if (link?.order_id) {
+    const ord = await one(db, "SELECT client_name, deadline, archived, status FROM orders WHERE id=? AND user_id=?", link.order_id, p.user_id);
+    if (ord && !ord.archived && ord.status !== "cancelled") {
+      orderClientName = ord.client_name || null;
+      orderDeadline = ord.deadline || null;
+    }
+  }
   return {
     primary_media_url: mediaUrl(p.primary_media_id),
     total_work_seconds: spent, materials_count: Number(countRow?.c || 0),
+    order_client_name: orderClientName, order_deadline: orderDeadline,
   };
 }
 async function sessionSer(c: any, s: any, userId: string) {
@@ -566,30 +679,81 @@ function descendantIds(cats: any[], root: string): Set<string> {
 
 /* ---------------- auth ---------------- */
 app.get("/api/v1/health", (c) => c.json({ status: "ok" }));
+function normalizeEmail(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const val = String(raw).trim().toLowerCase();
+  if (!val) return null;
+  if (!val.includes("@") || !val.split("@").pop()?.includes(".")) {
+    throw err("invalid_email", "Некорректный адрес электронной почты");
+  }
+  return val;
+}
 app.get("/api/v1/auth/state", async (c) => {
   const row = await one(c.env.DB, "SELECT COUNT(*) AS c FROM users");
-  return c.json({ needs_setup: Number(row?.c || 0) === 0 });
+  const allowReg = String(c.env.ALLOW_REGISTRATION ?? "true").toLowerCase() !== "false";
+  return c.json({
+    needs_setup: Number(row?.c || 0) === 0,
+    allow_registration: allowReg,
+    password_reset_enabled: false,
+  });
 });
-async function registerOrLogin(c: any, isBootstrap: boolean) {
+async function registerOrLogin(c: any, mode: "bootstrap" | "register" | "login") {
   const body = await c.req.json();
   const username = String(body.username || "").trim();
   const password = String(body.password || "");
   if (!username || !password) throw err("validation_error", "Укажите логин и пароль", 422);
   const db = c.env.DB as D1Database;
-  if (isBootstrap) {
+  if (mode === "bootstrap") {
     const count = await one(db, "SELECT COUNT(*) AS c FROM users");
     if (Number(count?.c || 0) > 0) throw err("bootstrap_disabled", "Владелец уже создан", 409);
     if (password.length < 8) throw err("weak_password", "Пароль должен содержать не менее 8 символов");
-    const user = await insert(db, "users", { id: uuid(), username, password_hash: await hashPassword(password), display_name: "", created_at: nowISO() });
+    const email = normalizeEmail(body.email);
+    const user = await insert(db, "users", { id: uuid(), username, email, password_hash: await hashPassword(password), display_name: "", created_at: nowISO() });
     const fresh = await one(db, "SELECT * FROM users WHERE id=?", user.id);
     await seedDefaults(db, fresh.id);
     await issueSession(c, db, fresh.id);
-    return c.json({ username, needs_setup: false });
+    return c.json({ username, email, needs_setup: false });
+  }
+  if (mode === "register") {
+    const allowReg = String(c.env.ALLOW_REGISTRATION ?? "true").toLowerCase() !== "false";
+    if (!allowReg) throw err("registration_disabled", "Регистрация отключена администратором", 403);
+    if (username.length < 2) throw err("invalid_username", "Логин должен содержать не менее 2 символов");
+    if (password.length < 8) throw err("weak_password", "Пароль должен содержать не менее 8 символов");
+    const key = `reg:${c.req.raw.headers.get("cf-connecting-ip") || "local"}`;
+    const recent = (loginAttempts.get(key) || []).filter((t) => Date.now() - t < 5 * 60_000);
+    if (recent.length >= 10) throw err("too_many_attempts", "Слишком много попыток. Попробуйте позже", 429);
+    const email = normalizeEmail(body.email);
+    if (await one(db, "SELECT id FROM users WHERE username=?", username)) {
+      recent.push(Date.now());
+      loginAttempts.set(key, recent);
+      throw err("username_taken", "Этот логин уже занят", 409);
+    }
+    if (email && await one(db, "SELECT id FROM users WHERE email=?", email)) {
+      recent.push(Date.now());
+      loginAttempts.set(key, recent);
+      throw err("email_taken", "Этот email уже используется", 409);
+    }
+    const user = await insert(db, "users", {
+      id: uuid(),
+      username,
+      email,
+      password_hash: await hashPassword(password),
+      display_name: String(body.display_name || "").trim(),
+      created_at: nowISO(),
+    });
+    const fresh = await one(db, "SELECT * FROM users WHERE id=?", user.id);
+    await seedDefaults(db, fresh.id);
+    await issueSession(c, db, fresh.id);
+    loginAttempts.delete(key);
+    return c.json({ username, email });
   }
   const key = `${c.req.raw.headers.get("cf-connecting-ip") || "local"}:${username}`;
   const recent = (loginAttempts.get(key) || []).filter((t) => Date.now() - t < 5 * 60_000);
   if (recent.length >= 10) throw err("too_many_attempts", "Слишком много попыток входа. Попробуйте позже", 429);
-  const user = await one(db, "SELECT * FROM users WHERE username=?", username);
+  let user = await one(db, "SELECT * FROM users WHERE username=?", username);
+  if (!user && username.includes("@")) {
+    user = await one(db, "SELECT * FROM users WHERE email=?", username.toLowerCase());
+  }
   if (!user || !(await verifyPassword(user.password_hash, password))) {
     recent.push(Date.now());
     loginAttempts.set(key, recent);
@@ -597,10 +761,48 @@ async function registerOrLogin(c: any, isBootstrap: boolean) {
   }
   loginAttempts.delete(key);
   await issueSession(c, db, user.id);
-  return c.json({ username });
+  return c.json({ username: user.username });
 }
-app.post("/api/v1/auth/bootstrap", (c) => registerOrLogin(c, true));
-app.post("/api/v1/auth/login", (c) => registerOrLogin(c, false));
+app.post("/api/v1/auth/bootstrap", (c) => registerOrLogin(c, "bootstrap"));
+app.post("/api/v1/auth/register", (c) => registerOrLogin(c, "register"));
+app.post("/api/v1/auth/login", (c) => registerOrLogin(c, "login"));
+app.post("/api/v1/auth/password-reset/request", async () => {
+  throw err("smtp_disabled", "Сброс пароля по почте недоступен (SMTP не настроен)", 503);
+});
+app.post("/api/v1/auth/password-reset/confirm", async (c) => {
+  const b = await c.req.json();
+  const newPassword = String(b.new_password || "");
+  if (newPassword.length < 8) throw err("weak_password", "Пароль должен содержать не менее 8 символов");
+  const th = await sha256hex(String(b.token || "").trim());
+  const db = c.env.DB as D1Database;
+  const rec = await one(db, "SELECT * FROM password_reset_tokens WHERE token_hash=?", th);
+  const now = nowISO();
+  if (!rec || rec.used_at || rec.expires_at < now) {
+    throw err("invalid_token", "Код сброса недействителен или истёк", 400);
+  }
+  const user = await one(db, "SELECT * FROM users WHERE id=?", rec.user_id);
+  if (!user) throw err("not_found", "Пользователь не найден", 404);
+  await updateById(db, "users", user.id, { password_hash: await hashPassword(newPassword), version: Number(user.version || 1) + 1 });
+  await updateById(db, "password_reset_tokens", rec.id, { used_at: now });
+  await run(db, "DELETE FROM user_sessions WHERE user_id=?", user.id);
+  await issueSession(c, db, user.id);
+  return c.json({ ok: true, username: user.username });
+});
+app.post("/api/v1/auth/change-password", async (c) => {
+  const db = c.env.DB as D1Database;
+  const userId = uid(c);
+  const b = await c.req.json();
+  const user = await one(db, "SELECT * FROM users WHERE id=?", userId);
+  if (!user || !(await verifyPassword(user.password_hash, String(b.current_password || "")))) {
+    throw err("invalid_credentials", "Текущий пароль неверен", 401);
+  }
+  const newPassword = String(b.new_password || "");
+  if (newPassword.length < 8) throw err("weak_password", "Пароль должен содержать не менее 8 символов");
+  await updateById(db, "users", userId, { password_hash: await hashPassword(newPassword), version: Number(user.version || 1) + 1 });
+  await run(db, "DELETE FROM user_sessions WHERE user_id=?", userId);
+  await issueSession(c, db, userId);
+  return c.json({ ok: true });
+});
 app.post("/api/v1/auth/logout", async (c) => {
   const db = c.env.DB as D1Database;
   const token = getCookie(c, "swatch_session");
@@ -613,7 +815,7 @@ app.get("/api/v1/auth/me", async (c) => {
   const userId = uid(c);
   const user = await one(c.env.DB, "SELECT * FROM users WHERE id=?", userId);
   const settings = await one(c.env.DB, "SELECT * FROM user_settings WHERE user_id=?", userId);
-  return c.json({ id: user.id, username: user.username, display_name: user.display_name, settings: settings || {} });
+  return c.json({ id: user.id, username: user.username, email: user.email || null, display_name: user.display_name, settings: settings || {} });
 });
 app.get("/api/v1/settings", async (c) => c.json(await one(c.env.DB, "SELECT * FROM user_settings WHERE user_id=?", uid(c))));
 app.patch("/api/v1/settings", async (c) => {
@@ -624,7 +826,17 @@ app.patch("/api/v1/settings", async (c) => {
   for (const k of ["currency", "timezone", "hourly_rate", "theme", "length_unit", "width_unit", "project_types", "long_session_warn_hours"]) {
     if (body[k] !== undefined) settingsPatch[k] = body[k];
   }
-  if (body.display_name !== undefined) await updateById(db, "users", userId, { display_name: body.display_name });
+  const userPatch: any = {};
+  if (body.display_name !== undefined) userPatch.display_name = body.display_name;
+  if (body.email !== undefined) {
+    const newEmail = normalizeEmail(body.email);
+    if (newEmail) {
+      const exists = await one(db, "SELECT id FROM users WHERE email=? AND id<>?", newEmail, userId);
+      if (exists) throw err("email_taken", "Этот email уже используется", 409);
+    }
+    userPatch.email = newEmail;
+  }
+  if (Object.keys(userPatch).length) await updateById(db, "users", userId, userPatch);
   if (Object.keys(settingsPatch).length) {
     const current = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
     await updateById(db, "user_settings", current.id, { ...settingsPatch, version: Number(current.version || 1) + 1 });
@@ -635,8 +847,21 @@ app.patch("/api/v1/settings", async (c) => {
 /* ---------------- словари ---------------- */
 app.get("/api/v1/categories", async (c) => {
   const include = c.req.query("include_archived") === "true";
-  return c.json(await all(c.env.DB,
-    `SELECT * FROM categories WHERE user_id=? ${include ? "" : "AND archived=0"} ORDER BY sort_order, name`, uid(c)));
+  const rows = await all(c.env.DB,
+    `SELECT * FROM categories WHERE user_id=? ${include ? "" : "AND archived=0"} ORDER BY sort_order, name`, uid(c));
+  const ids = new Set(rows.map((r: any) => r.id));
+  const byParent = new Map<string | null, any[]>();
+  for (const r of rows) {
+    const key = r.parent_id && ids.has(r.parent_id) ? r.parent_id : null;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key)!.push(r);
+  }
+  const ordered: any[] = [];
+  const walk = (pid: string | null) => {
+    for (const cat of byParent.get(pid) || []) { ordered.push(cat); walk(cat.id); }
+  };
+  walk(null);
+  return c.json(ordered);
 });
 app.post("/api/v1/categories", async (c) => {
   const b = await c.req.json();
@@ -660,6 +885,17 @@ app.post("/api/v1/storage-locations", async (c) => {
   const b = await c.req.json();
   const row = await insert(c.env.DB, "storage_locations", { id: uuid(), user_id: uid(c), name: String(b.name || "").trim() });
   return c.json(await one(c.env.DB, "SELECT * FROM storage_locations WHERE id=?", row.id));
+});
+app.patch("/api/v1/storage-locations/:id", async (c) => {
+  const row = await own(c.env.DB, "storage_locations", uid(c), c.req.param("id"), "Место хранения");
+  const b = await c.req.json();
+  await updateById(c.env.DB, "storage_locations", row.id, { name: String(b.name || row.name).trim() });
+  return c.json(await one(c.env.DB, "SELECT * FROM storage_locations WHERE id=?", row.id));
+});
+app.delete("/api/v1/storage-locations/:id", async (c) => {
+  const row = await own(c.env.DB, "storage_locations", uid(c), c.req.param("id"), "Место хранения");
+  await updateById(c.env.DB, "storage_locations", row.id, { archived: 1 });
+  return c.json({ ok: true });
 });
 app.get("/api/v1/tags", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
@@ -700,20 +936,30 @@ app.get("/api/v1/materials", async (c) => {
   const needsExtras = ["has_stock", "min_cut_length_mm", "min_price", "max_price"].some((k) => c.req.query(k))
     || !["created_desc", "name"].includes(sortKey);
   if (!needsExtras) {
-    // Быстрый путь: остатки считаем только для нужной страницы, а не для всего каталога
     const tagQ = c.req.query("tag");
     const list = rows.filter((m) => {
       const hay = [m.name, m.composition, m.fabric_type, m.manufacturer, ...(m.colors || []), ...(m.tags || [])].join(" ").toLowerCase();
       return (!q || hay.includes(q)) && (!tagQ || (m.tags || []).includes(tagQ));
     });
-    list.sort((a, b) => sortKey === "name"
-      ? a.name.toLowerCase().localeCompare(b.name.toLowerCase())
-      : String(b.created_at).localeCompare(String(a.created_at)));
+    if (sortKey === "name") {
+      list.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      const { page, size } = pageParams(c);
+      const slice = list.slice((page - 1) * size, page * size);
+      const ex = await materialExtrasBulk(db, userId, slice);
+      const items = slice.map((m) => ({ ...m, ...ex.get(m.id) }));
+      return c.json({ items, total: list.length, page, page_size: size });
+    }
+    const exMap = await materialExtrasBulk(db, userId, list);
+    const merged = list.map((m) => ({ ...m, ...exMap.get(m.id) }));
+    merged.sort((a, b) => {
+      const stockDiff = (b.actual_qty > 0 ? 1 : 0) - (a.actual_qty > 0 ? 1 : 0);
+      if (stockDiff !== 0) return stockDiff;
+      const photoDiff = (b.primary_media_id ? 1 : 0) - (a.primary_media_id ? 1 : 0);
+      if (photoDiff !== 0) return photoDiff;
+      return String(b.created_at).localeCompare(String(a.created_at));
+    });
     const { page, size } = pageParams(c);
-    const slice = list.slice((page - 1) * size, page * size);
-    const ex = await materialExtrasBulk(db, userId, slice);
-    const items = slice.map((m) => ({ ...m, ...ex.get(m.id) }));
-    return c.json({ items, total: list.length, page, page_size: size });
+    return c.json({ items: merged.slice((page - 1) * size, page * size), total: merged.length, page, page_size: size });
   }
   const out: any[] = [];
   const exMap = await materialExtrasBulk(db, userId, rows);
@@ -735,6 +981,13 @@ app.get("/api/v1/materials", async (c) => {
     price: (x) => x.unit_cost ?? -1, qty: (x) => x.actual_qty, last_used: (x) => x.last_used_at || "",
   };
   out.sort((a, b) => {
+    if (sort === "created_desc") {
+      const stockDiff = (b.actual_qty > 0 ? 1 : 0) - (a.actual_qty > 0 ? 1 : 0);
+      if (stockDiff !== 0) return stockDiff;
+      const photoDiff = (b.primary_media_id ? 1 : 0) - (a.primary_media_id ? 1 : 0);
+      if (photoDiff !== 0) return photoDiff;
+      return String(b.created_at).localeCompare(String(a.created_at));
+    }
     const ka = keys[sort] ? keys[sort](a) : keys.created_desc(a);
     const kb = keys[sort] ? keys[sort](b) : keys.created_desc(b);
     const cmp = typeof ka === "string" ? ka.localeCompare(String(kb)) : Number(ka) - Number(kb);
@@ -758,7 +1011,7 @@ app.post("/api/v1/materials/quick", async (c) => {
   const fresh = await one(db, "SELECT * FROM materials WHERE id=?", material.id);
   if (Number(b.qty) > 0) {
     let cuts = b.cuts || [];
-    if (b.material_type === "fabric" && !cuts.length && b.width_mm) {
+    if (b.material_type === "fabric" && (b.unit || "m") === "m" && !cuts.length && b.width_mm) {
       cuts = [{ length_mm: Math.round(Number(b.qty) * 1000), width_mm: b.width_mm }];
     }
     await receiveBatch(db, userId, fresh, { qty: b.qty, unit: b.unit || "m", unit_cost: unitCost, cuts });
@@ -783,7 +1036,30 @@ app.post("/api/v1/materials", async (c) => {
 app.get("/api/v1/materials/:id", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
   const m = await getMaterial(db, userId, c.req.param("id"));
-  const batches = await all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id);
+  const batchesRaw = await all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at, created_at", m.id);
+  const activeRes = await all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND material_id=? AND status='active' AND batch_id IS NOT NULL", userId, m.id);
+  const projNameMap = new Map<string, string>();
+  const batchResMap = new Map<string, Map<string, number>>();
+  for (const r of activeRes) {
+    if (!r.batch_id || !r.project_id) continue;
+    if (!projNameMap.has(r.project_id)) {
+      const pr = await one(db, "SELECT name FROM projects WHERE id=?", r.project_id);
+      projNameMap.set(r.project_id, pr?.name || "");
+    }
+    const pm = batchResMap.get(r.batch_id) || new Map<string, number>();
+    pm.set(r.project_id, (pm.get(r.project_id) || 0) + Number(r.qty || 0));
+    batchResMap.set(r.batch_id, pm);
+  }
+  const batches = await Promise.all(batchesRaw.map(async (b: any) => ({
+    ...b,
+    remaining_qty: await actualStock(db, userId, m.id, b.id),
+    reserved_qty: await reservedStock(db, userId, m.id, b.id),
+    reserved_projects: Array.from((batchResMap.get(b.id) || new Map()).entries()).map(([project_id, qty]) => ({
+      project_id,
+      project_name: projNameMap.get(project_id) || "",
+      qty,
+    })),
+  })));
   const cuts = await all(db, "SELECT * FROM fabric_cuts WHERE material_id=?", m.id);
   const media = await all(db, "SELECT * FROM media_assets WHERE user_id=? AND owner_type='material' AND owner_id=? ORDER BY sort_order", userId, m.id);
   const usage = await all(db, "SELECT * FROM stock_movements WHERE material_id=? AND type='consumption' ORDER BY created_at DESC LIMIT 50", m.id);
@@ -860,7 +1136,12 @@ app.get("/api/v1/stock-movements", async (c) => {
   if (c.req.query("project_id")) { sql += " AND project_id=?"; params.push(c.req.query("project_id")); }
   sql += " ORDER BY created_at DESC";
   const rows = await all(db, sql, ...params);
-  return paged(c, rows, rows.length);
+  const enriched = await Promise.all(rows.map(async (r: any) => {
+    const mat = r.material_id ? await one(db, "SELECT name FROM materials WHERE id=?", r.material_id) : null;
+    const proj = r.project_id ? await one(db, "SELECT name FROM projects WHERE id=?", r.project_id) : null;
+    return { ...r, material_name: mat?.name || "", project_name: proj?.name || "" };
+  }));
+  return paged(c, enriched, enriched.length);
 });
 app.post("/api/v1/reservations", async (c) => {
   const res = await createReservation(c.env.DB, uid(c), await c.req.json());
@@ -946,6 +1227,7 @@ app.get("/api/v1/projects/:id", async (c) => {
         Object.assign(extra, {
           material_name: material.name, actual_qty: me.actual_qty, free_qty: me.free_qty,
           reserved_qty: me.reserved_qty, unit_cost: me.unit_cost,
+          min_unit_cost: me.min_unit_cost, max_unit_cost: me.max_unit_cost,
           primary_media_url: me.primary_media_url,
         });
       }
@@ -1115,6 +1397,14 @@ app.get("/api/v1/projects/:id/journal", async (c) => {
   const p = await getProject(c.env.DB, uid(c), c.req.param("id"));
   return c.json(await all(c.env.DB, "SELECT * FROM journal_entries WHERE project_id=? ORDER BY created_at", p.id));
 });
+app.delete("/api/v1/projects/:id/journal/:entryId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const entry = await own(db, "journal_entries", userId, c.req.param("entryId"), "Запись дневника");
+  if (entry.project_id !== p.id) throw err("not_found", "Запись дневника не найдена", 404);
+  await run(db, "DELETE FROM journal_entries WHERE id=?", entry.id);
+  return c.json({ ok: true });
+});
 app.post("/api/v1/projects/:id/patterns", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
   const p = await getProject(db, userId, c.req.param("id"));
@@ -1125,6 +1415,14 @@ app.post("/api/v1/projects/:id/patterns", async (c) => {
     cost_share: b.cost_share !== undefined && b.cost_share !== null ? Number(b.cost_share) : null,
   });
   return c.json(await one(db, "SELECT * FROM project_patterns WHERE id=?", row.id));
+});
+app.delete("/api/v1/projects/:id/patterns/:linkId", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const p = await getProject(db, userId, c.req.param("id"));
+  const link = await own(db, "project_patterns", userId, c.req.param("linkId"), "Привязка выкройки");
+  if (link.project_id !== p.id) throw err("not_found", "Привязка выкройки не найдена", 404);
+  await run(db, "DELETE FROM project_patterns WHERE id=?", link.id);
+  return c.json({ ok: true });
 });
 
 /* ---------------- заказы клиентов ---------------- */
@@ -1575,7 +1873,15 @@ app.get("/api/v1/patterns", async (c) => {
   const params: any[] = [userId];
   if (c.req.query("project_type")) { sql += " AND project_type=?"; params.push(c.req.query("project_type")); }
   const rows = await all(db, sql, ...params);
-  return c.json(rows.map((p: any) => ({ ...p, primary_media_url: mediaUrl(p.primary_media_id) })));
+  return c.json(await Promise.all(rows.map(async (p: any) => {
+    const asset = p.primary_media_id ? await one(db, "SELECT kind FROM media_assets WHERE id=?", p.primary_media_id) : null;
+    return {
+      ...p,
+      primary_media_url: mediaUrl(p.primary_media_id),
+      primary_media_kind: asset?.kind || null,
+      primary_media_content_url: p.primary_media_id ? `/api/v1/media/${p.primary_media_id}/content` : null,
+    };
+  })));
 });
 app.post("/api/v1/patterns", async (c) => {
   const db = c.env.DB as D1Database;
@@ -1731,7 +2037,7 @@ app.get("/api/v1/media/:id/content", async (c) => {
   const key = isThumb ? asset.thumb_filename : asset.filename;
   const obj = await c.env.MEDIA.get(`${userId}/${key}`);
   if (!obj) throw err("not_found", "Файл не найден в хранилище", 404);
-  return new Response(obj.body, { headers: { "Content-Type": isThumb ? "image/webp" : asset.mime, "Cache-Control": "private, max-age=86400", ...(dbg ? { "X-Thumb-Error": dbg } : {}) } });
+  return new Response(obj.body, { headers: { "Content-Type": isThumb ? "image/webp" : asset.mime, "Cache-Control": "private, max-age=31536000, immutable", ...(dbg ? { "X-Thumb-Error": dbg } : {}) } });
 });
 app.delete("/api/v1/media/:id", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
@@ -1932,41 +2238,88 @@ app.get("/api/v1/analytics", async (c) => {
     return (start === null || t >= start.getTime()) && (end === null || t <= end.getTime());
   };
   const materials = await all(db, "SELECT * FROM materials WHERE user_id=? AND archived=0", userId);
-  let inventoryValue = 0, reservedValue = 0, fabricMetres = 0;
+  let inventoryValue = 0, reservedValue = 0, fabricMetres = 0, fabricReservedMetres = 0, fabricFreeMetres = 0, outOfStockCount = 0;
   const byCategory: Record<string, number> = {};
   const staleDays = Number(c.req.query("stale_days") || 180);
   const stale: any[] = [];
   const perMaterial = await Promise.all(materials.map(async (m: any) => {
-    const [cat, batches, actual, reserved, lastUseRow] = await Promise.all([
+    const [cat, batches, actual, matReservations, lastUseRow] = await Promise.all([
       m.category_id ? one(db, "SELECT name FROM categories WHERE id=?", m.category_id) : Promise.resolve(null),
-      all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at DESC", m.id),
+      all(db, "SELECT * FROM material_batches WHERE material_id=? ORDER BY purchased_at, created_at", m.id),
       actualStock(db, userId, m.id),
-      reservedStock(db, userId, m.id),
+      all(db, "SELECT * FROM stock_reservations WHERE user_id=? AND material_id=? AND status='active'", userId, m.id),
       one(db, "SELECT MAX(created_at) AS d FROM stock_movements WHERE material_id=?", m.id),
     ]);
     const batchQty = await Promise.all(batches.map((b: any) => actualStock(db, userId, m.id, b.id)));
-    return { m, cat, batches, batchQty, actual, reserved, lastUseRow };
+    return { m, cat, batches, batchQty, actual, matReservations, lastUseRow };
   }));
-  for (const { m, cat, batches, batchQty, actual, reserved, lastUseRow } of perMaterial) {
+  for (const { m, cat, batches, batchQty, actual, matReservations, lastUseRow } of perMaterial) {
     const catName = cat?.name || "Без категории";
     byCategory[catName] = (byCategory[catName] || 0) + 1;
+    const batchCostMap = new Map<string, number>();
     batches.forEach((b: any, i: number) => {
-      if (b.unit_cost !== null && batchQty[i] > 0) inventoryValue += batchQty[i] * Number(b.unit_cost);
+      if (b.unit_cost !== null) {
+        batchCostMap.set(b.id, Number(b.unit_cost));
+        if (batchQty[i] > 0) inventoryValue += batchQty[i] * Number(b.unit_cost);
+      }
     });
-    const lastCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost;
-    if (lastCost !== undefined && lastCost !== null) reservedValue += reserved * Number(lastCost);
-    if (m.base_unit === "m") fabricMetres += actual;
+    const fifoCost = batches.find((b: any) => b.unit_cost !== null)?.unit_cost;
+    let matReserved = 0;
+    for (const r of matReservations) {
+      matReserved += Number(r.qty || 0);
+      const unitC = (r.batch_id && batchCostMap.has(r.batch_id))
+        ? batchCostMap.get(r.batch_id)!
+        : (fifoCost !== undefined && fifoCost !== null ? Number(fifoCost) : null);
+      if (unitC !== null) reservedValue += Number(r.qty) * unitC;
+    }
+    if (actual <= 0) outOfStockCount += 1;
+    if (m.material_type === "fabric" && m.base_unit === "m") {
+      fabricMetres += actual;
+      fabricReservedMetres += matReserved;
+      fabricFreeMetres += Math.max(0, actual - matReserved);
+    }
     const ref = lastUseRow?.d || m.created_at;
     if (actual > 0 && ref && (Date.now() - Date.parse(ref)) / 86400000 > staleDays) {
       stale.push({ ...m, primary_media_url: mediaUrl(m.primary_media_id), days_unused: Math.floor((Date.now() - Date.parse(ref)) / 86400000) });
     }
   }
   const projects = await all(db, "SELECT * FROM projects WHERE user_id=?", userId);
-  const completed = projects.filter((p: any) => p.status === "completed");
-  const snaps = await all(db, "SELECT * FROM project_cost_snapshots WHERE user_id=?", userId);
+  const completed = projects.filter((p: any) => p.status === "completed" && inPeriod(p.completed_at || p.created_at));
+  const completedIds = new Set(completed.map((p: any) => p.id));
+  const allSnaps = await all(db, "SELECT * FROM project_cost_snapshots WHERE user_id=?", userId);
+  const snaps = allSnaps.filter((s: any) => completedIds.has(s.project_id));
+  const snapByProj = new Map<string, any>(snaps.map((s: any) => [s.project_id, s]));
   const avgCost = snaps.length ? snaps.reduce((s: number, x: any) => s + Number(x.total_cost || 0), 0) / snaps.length : null;
-  const sessions = (await all(db, "SELECT * FROM work_sessions WHERE user_id=?", userId)).filter((s: any) => inPeriod(s.created_at));
+  const completedSorted = [...completed].sort(
+    (a: any, b: any) => Date.parse(b.completed_at || b.created_at || "") - Date.parse(a.completed_at || a.created_at || ""),
+  );
+  const completedProjectsSummary: any[] = [];
+  for (const p of completedSorted.slice(0, 3)) {
+    const snap = snapByProj.get(p.id);
+    if (snap) {
+      const bd = typeof snap.breakdown === "string" ? JSON.parse(snap.breakdown || "{}") : (snap.breakdown || {});
+      completedProjectsSummary.push({
+        id: p.id,
+        name: p.name,
+        total_cost: round2(Number(snap.total_cost || 0)),
+        material_cost: round2(Number(bd.actual_materials || 0)),
+        labor_cost: round2(Number(bd.labor_cost || 0)),
+      });
+    } else {
+      const pc = await projectCost(db, userId, p);
+      completedProjectsSummary.push({
+        id: p.id,
+        name: p.name,
+        total_cost: round2(Number(pc.actual_total || 0)),
+        material_cost: round2(Number(pc.actual_materials || 0)),
+        labor_cost: round2(Number(pc.labor_cost || 0)),
+      });
+    }
+  }
+  const allSessions = await all(db, "SELECT * FROM work_sessions WHERE user_id=?", userId);
+  const sessions = allSessions.filter((s: any) => inPeriod(s.created_at));
   const totalSeconds = sessions.reduce((s: number, x: any) => s + elapsedSeconds(x), 0);
+  const completedSeconds = allSessions.filter((s: any) => completedIds.has(s.project_id)).reduce((s: number, x: any) => s + elapsedSeconds(x), 0);
   const byStage: Record<string, number> = {};
   for (const s of sessions) byStage[s.stage_name || "Без этапа"] = (byStage[s.stage_name || "Без этапа"] || 0) + elapsedSeconds(s);
   const purchasesByMonth: Record<string, number> = {};
@@ -1986,6 +2339,7 @@ app.get("/api/v1/analytics", async (c) => {
   const nonArchivedOrders = await all(db, "SELECT * FROM orders WHERE user_id=? AND archived=0", userId);
   const nonCancelledOrders = nonArchivedOrders.filter((o: any) => o.status !== "cancelled");
   const activeOrders = nonArchivedOrders.filter((o: any) => activeOrderStatuses.has(o.status));
+  const activeRevenue = activeOrders.reduce((s: number, o: any) => s + (o.total_price !== null && o.total_price !== undefined ? Number(o.total_price) : 0), 0);
   const overdueOrders = activeOrders.filter((o: any) => {
     if (!o.deadline) return false;
     const d = new Date(o.deadline);
@@ -2004,37 +2358,73 @@ app.get("/api/v1/analytics", async (c) => {
   let ordersPaid = 0;
   let ordersProfitSum = 0;
   let ordersHasProfit = false;
+  let ordersProfitFact = 0;
+  let ordersHasProfitFact = false;
+  let ordersProfitPlanned = 0;
+  let ordersHasProfitPlanned = false;
+  const issuedOrdersSummary: any[] = [];
+  const orderExtras = new Map<string, any>();
   for (const o of periodOrders) {
     if (o.total_price !== null && o.total_price !== undefined) ordersRevenue += Number(o.total_price);
     if (o.prepayment !== null && o.prepayment !== undefined) ordersPaid += Number(o.prepayment);
     const ex = await orderExtra(db, userId, o);
-    if (ex.profit !== null && ex.profit !== undefined) {
-      ordersProfitSum += Number(ex.profit);
+    orderExtras.set(String(o.id), ex);
+    const hasCostBasis = ex.profit_basis === "snapshot" || Number(ex.planned_cost || 0) > 0;
+    if (ex.profit !== null && ex.profit !== undefined && hasCostBasis) {
+      const pv = Number(ex.profit);
+      ordersProfitSum += pv;
       ordersHasProfit = true;
+      if (ex.profit_basis === "snapshot") { ordersProfitFact += pv; ordersHasProfitFact = true; }
+      else { ordersProfitPlanned += pv; ordersHasProfitPlanned = true; }
     }
+    if (o.status === "issued" && issuedOrdersSummary.length < 3) {
+      issuedOrdersSummary.push({
+        id: o.id,
+        client_name: o.client_name,
+        total_price: o.total_price !== null && o.total_price !== undefined ? round2(Number(o.total_price)) : null,
+        profit: ex.profit !== null && ex.profit !== undefined && hasCostBasis ? round2(Number(ex.profit)) : null,
+      });
+    }
+  }
+  let unplannedActiveOrders = 0;
+  for (const o of activeOrders) {
+    const ex = orderExtras.get(String(o.id)) || (await orderExtra(db, userId, o));
+    const hasCostBasis = ex.profit_basis === "snapshot" || Number(ex.planned_cost || 0) > 0;
+    if (!hasCostBasis) unplannedActiveOrders += 1;
   }
   const settings = await one(db, "SELECT * FROM user_settings WHERE user_id=?", userId);
   return c.json({
     currency: settings?.currency || "KZT",
     inventory_value: round2(inventoryValue), reserved_value: round2(reservedValue),
-    fabric_metres: fabricMetres, materials_total: materials.length, by_category: byCategory,
+    free_inventory_value: round2(Math.max(0, inventoryValue - reservedValue)),
+    out_of_stock_count: outOfStockCount,
+    fabric_metres: round2(fabricMetres),
+    fabric_free_metres: round2(fabricFreeMetres),
+    fabric_reserved_metres: round2(fabricReservedMetres),
+    materials_total: materials.length, by_category: byCategory,
     active_projects: projects.filter((p: any) => ["in_progress", "planned", "waiting_materials", "paused"].includes(p.status)).length,
     completed_projects: completed.length,
+    completed_projects_summary: completedProjectsSummary,
     avg_project_cost: avgCost === null ? null : round2(avgCost),
     total_work_seconds: totalSeconds,
-    avg_project_seconds: completed.length ? Math.floor(totalSeconds / completed.length) : 0,
+    avg_project_seconds: completed.length ? Math.floor(completedSeconds / completed.length) : 0,
     by_stage: byStage, purchases_by_month: purchasesByMonth,
     consumed_material_value: round2(consumedValue), labor_value: round2(laborValue),
     stale_materials: stale,
     orders: {
       total: nonCancelledOrders.length,
       active: activeOrders.length,
+      active_revenue: round2(activeRevenue),
       overdue: overdueOrders.length,
+      unplanned_active_orders: unplannedActiveOrders,
       issued: ordersIssued,
       revenue: round2(ordersRevenue),
       paid: round2(ordersPaid),
       balance_due: round2(ordersBalanceDue),
       profit: ordersHasProfit ? round2(ordersProfitSum) : null,
+      profit_fact: ordersHasProfitFact ? round2(ordersProfitFact) : null,
+      profit_planned: ordersHasProfitPlanned ? round2(ordersProfitPlanned) : null,
+      issued_orders_summary: issuedOrdersSummary,
     },
   });
 });
@@ -2086,6 +2476,15 @@ const BACKUP_TABLES = [
   "material_consumptions", "project_cost_snapshots", "collections", "collection_items",
   "patterns", "project_patterns", "journal_entries", "shopping_items", "orders", "order_projects",
 ];
+app.get("/api/v1/backup/status", async (c) => {
+  return c.json({
+    storage_engine: "d1",
+    media_dir: "R2 bucket (swatch-media)",
+    auto_backup_enabled: false,
+    last_auto_backup_at: null,
+    backup_count: 0,
+  });
+});
 app.get("/api/v1/backup/export", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
   const tables: Record<string, any[]> = {};

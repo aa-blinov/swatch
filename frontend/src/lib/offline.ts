@@ -1,6 +1,4 @@
-import Dexie, { type Table } from "dexie";
-
-import { api, ApiError } from "./api";
+import { api, ApiError, normalizeDecimals } from "./api";
 import type { TimerSnapshot } from "./timer";
 
 interface OutboxRow {
@@ -10,58 +8,139 @@ interface OutboxRow {
   created_at: number;
 }
 
-interface LocalTimerRow {
-  key: string;
-  value: TimerSnapshot;
+export interface QueuedMutation {
+  id: string;
+  method: "POST" | "PATCH" | "DELETE";
+  path: string;
+  body?: unknown;
+  label: string;
+  created_at: number;
+  status: "pending" | "conflict";
+  errorMessage?: string;
 }
 
-class SwatchDb extends Dexie {
-  outbox!: Table<OutboxRow, string>;
-  localTimer!: Table<LocalTimerRow, string>;
-  constructor() {
-    super("swatch");
-    this.version(1).stores({ outbox: "id,created_at", localTimer: "key" });
+export interface SyncQueueResult {
+  synced: number;
+  conflicts: number;
+  remaining: number;
+}
+
+const DB_NAME = "swatch";
+const DB_VERSION = 2;
+const STORE_OUTBOX = "outbox";
+const STORE_TIMER = "localTimer";
+const STORE_MUTATIONS = "mutationQueue";
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === "undefined") {
+    return Promise.reject(new Error("indexedDB unavailable"));
   }
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const database = req.result;
+      if (!database.objectStoreNames.contains(STORE_OUTBOX)) {
+        const store = database.createObjectStore(STORE_OUTBOX, { keyPath: "id" });
+        store.createIndex("created_at", "created_at", { unique: false });
+      }
+      if (!database.objectStoreNames.contains(STORE_TIMER)) {
+        database.createObjectStore(STORE_TIMER, { keyPath: "key" });
+      }
+      if (!database.objectStoreNames.contains(STORE_MUTATIONS)) {
+        const store = database.createObjectStore(STORE_MUTATIONS, { keyPath: "id" });
+        store.createIndex("created_at", "created_at", { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error || new Error("indexedDB open failed"));
+    };
+  });
+  return dbPromise;
 }
 
-export const db = new SwatchDb();
-
-export async function saveLocalTimer(s: TimerSnapshot | null) {
-  if (s) await db.localTimer.put({ key: "active", value: s });
-  else await db.localTimer.delete("active");
-}
-
-export async function loadLocalTimer(): Promise<TimerSnapshot | null> {
-  const row = await db.localTimer.get("active");
-  return row?.value ?? null;
-}
-
-export async function queueTimerAction(type: OutboxRow["type"], payload: Record<string, unknown>) {
-  await db.outbox.add({
-    id: crypto.randomUUID(), type, payload, created_at: Date.now(),
+function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("indexedDB request failed"));
   });
 }
 
-// StrictMode монтирует хуки дважды: без общего замка два слушателя 'online'
-// отправляли одну и ту же очередь параллельно (тройные complete и 409 на start).
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("indexedDB tx failed"));
+    tx.onabort = () => reject(tx.error || new Error("indexedDB tx aborted"));
+  });
+}
+
+function emitQueueChange() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("swatch-offline-queue-change"));
+  }
+}
+
+export async function saveLocalTimer(s: TimerSnapshot | null) {
+  const database = await openDb();
+  const tx = database.transaction(STORE_TIMER, "readwrite");
+  const store = tx.objectStore(STORE_TIMER);
+  if (s) store.put({ key: "active", value: s });
+  else store.delete("active");
+  await txDone(tx);
+}
+
+export async function loadLocalTimer(): Promise<TimerSnapshot | null> {
+  const database = await openDb();
+  const tx = database.transaction(STORE_TIMER, "readonly");
+  const row = await reqToPromise<{ key: string; value: TimerSnapshot } | undefined>(
+    tx.objectStore(STORE_TIMER).get("active"),
+  );
+  return row?.value ?? null;
+}
+
+export async function pendingOutboxCount(): Promise<number> {
+  try {
+    const database = await openDb();
+    const tx = database.transaction(STORE_OUTBOX, "readonly");
+    return await reqToPromise(tx.objectStore(STORE_OUTBOX).count());
+  } catch {
+    return 0;
+  }
+}
+
+export async function queueTimerAction(type: OutboxRow["type"], payload: Record<string, unknown>) {
+  const database = await openDb();
+  const tx = database.transaction(STORE_OUTBOX, "readwrite");
+  tx.objectStore(STORE_OUTBOX).add({
+    id: crypto.randomUUID(),
+    type,
+    payload,
+    created_at: Date.now(),
+  } satisfies OutboxRow);
+  await txDone(tx);
+}
+
 let inFlight: Promise<boolean> | null = null;
 
 type SortedRow = { row: OutboxRow; phase: number; order: number };
 
-/**
- * Порядок фаз зависит от того, какой id несёт complete:
- * - complete реальной сессии должен уйти до start, иначе start получит 409;
- * - complete локальной сессии — после start, чтобы locals id успел стать реальным.
- */
 export function orderRows(rows: OutboxRow[]): OutboxRow[] {
-  const localIds = new Set(rows.filter((r) => r.type === "timer_start")
-    .map((r) => String(r.payload.__local_id || "")).filter(Boolean));
+  const localIds = new Set(
+    rows
+      .filter((r) => r.type === "timer_start")
+      .map((r) => String(r.payload.__local_id || ""))
+      .filter(Boolean),
+  );
   const sorted: SortedRow[] = rows.map((row, order) => {
     const referencesLocal = localIds.has(String(row.payload.session_id || ""));
     let phase: number;
     if (row.type === "timer_start") phase = 1;
     else if (referencesLocal) phase = 2;
-    else phase = 0; // действия над реальной сессией до запуска новой
+    else phase = 0;
     return { row, phase, order };
   });
   return sorted
@@ -69,20 +148,30 @@ export function orderRows(rows: OutboxRow[]): OutboxRow[] {
     .map((s) => s.row);
 }
 
-/**
- * Синхронизация офлайн-действий таймера при появлении сети.
- * Действия над реальной сессией уходят до start, а действия над локальной —
- * после, с подстановкой серверного id из `__local_id`. Idempotent: серверные
- * ошибки валидации не останавливают остальные действия.
- */
 export function syncOutbox(): Promise<boolean> {
   if (inFlight) return inFlight;
-  inFlight = runSyncOutbox().finally(() => { inFlight = null; });
+  inFlight = runSyncOutbox().finally(() => {
+    inFlight = null;
+  });
   return inFlight;
 }
 
+async function listOutboxRows(): Promise<OutboxRow[]> {
+  const database = await openDb();
+  const tx = database.transaction(STORE_OUTBOX, "readonly");
+  const idx = tx.objectStore(STORE_OUTBOX).index("created_at");
+  return reqToPromise<OutboxRow[]>(idx.getAll());
+}
+
+async function deleteOutboxRow(id: string): Promise<void> {
+  const database = await openDb();
+  const tx = database.transaction(STORE_OUTBOX, "readwrite");
+  tx.objectStore(STORE_OUTBOX).delete(id);
+  await txDone(tx);
+}
+
 async function runSyncOutbox(): Promise<boolean> {
-  const rows = orderRows(await db.outbox.orderBy("created_at").toArray());
+  const rows = orderRows(await listOutboxRows());
   if (!rows.length) return true;
 
   const idMap = new Map<string, string>();
@@ -90,7 +179,9 @@ async function runSyncOutbox(): Promise<boolean> {
     try {
       if (row.type === "timer_start") {
         const s = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
-          method: "POST", body: JSON.stringify(row.payload),
+          method: "POST",
+          body: JSON.stringify(row.payload),
+          silent: true,
         });
         const localId = String(row.payload.__local_id || "");
         if (localId) idMap.set(localId, s.id);
@@ -98,18 +189,18 @@ async function runSyncOutbox(): Promise<boolean> {
         const sid = String(row.payload.session_id || "");
         const realId = idMap.get(sid) || sid;
         const action = row.type.replace("timer_", "");
-        // Время действия фиксируется в момент офлайн-нажатия, а не в момент синхронизации.
         const at = String(row.payload.at || new Date(row.created_at).toISOString());
         await api(`/api/v1/work-sessions/${realId}/${action}`, {
-          method: "POST", body: JSON.stringify({ at }),
+          method: "POST",
+          body: JSON.stringify({ at }),
+          silent: true,
         });
       }
-      await db.outbox.delete(row.id);
+      await deleteOutboxRow(row.id);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 0) return false; // ещё офлайн
-      // 400/404/409: сессия уже завершена/заменена или активна — не блокируем очередь.
+      if (e instanceof ApiError && e.status === 0) return false;
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-        await db.outbox.delete(row.id);
+        await deleteOutboxRow(row.id);
         continue;
       }
       return false;
@@ -117,4 +208,162 @@ async function runSyncOutbox(): Promise<boolean> {
   }
   await saveLocalTimer(null);
   return true;
+}
+
+/* ---------------- Офлайн-очередь мутаций (покупки, резервы, списания, оплаты) ---------------- */
+
+export async function enqueueMutation(
+  entry: Omit<QueuedMutation, "id" | "created_at" | "status">,
+): Promise<QueuedMutation> {
+  const row: QueuedMutation = {
+    id: crypto.randomUUID(),
+    method: entry.method,
+    path: entry.path,
+    body: entry.body,
+    label: entry.label,
+    created_at: Date.now(),
+    status: "pending",
+  };
+  const database = await openDb();
+  const tx = database.transaction(STORE_MUTATIONS, "readwrite");
+  tx.objectStore(STORE_MUTATIONS).add(row);
+  await txDone(tx);
+  emitQueueChange();
+  return row;
+}
+
+export async function listQueuedMutations(): Promise<QueuedMutation[]> {
+  try {
+    const database = await openDb();
+    const tx = database.transaction(STORE_MUTATIONS, "readonly");
+    const idx = tx.objectStore(STORE_MUTATIONS).index("created_at");
+    const rows = await reqToPromise<QueuedMutation[]>(idx.getAll());
+    return rows.sort((a, b) => a.created_at - b.created_at);
+  } catch {
+    return [];
+  }
+}
+
+export async function pendingMutationsCount(): Promise<{ total: number; conflicts: number }> {
+  const rows = await listQueuedMutations();
+  return {
+    total: rows.length,
+    conflicts: rows.filter((r) => r.status === "conflict").length,
+  };
+}
+
+export async function removeQueuedMutation(id: string): Promise<void> {
+  const database = await openDb();
+  const tx = database.transaction(STORE_MUTATIONS, "readwrite");
+  tx.objectStore(STORE_MUTATIONS).delete(id);
+  await txDone(tx);
+  emitQueueChange();
+}
+
+async function putQueuedMutation(row: QueuedMutation): Promise<void> {
+  const database = await openDb();
+  const tx = database.transaction(STORE_MUTATIONS, "readwrite");
+  tx.objectStore(STORE_MUTATIONS).put(row);
+  await txDone(tx);
+}
+
+/** Чистая функция для обработки FIFO-очереди (тестируется в Vitest без браузерного IndexedDB). */
+export async function processMutationQueue(
+  rows: QueuedMutation[],
+  deps: {
+    send: (row: QueuedMutation) => Promise<unknown>;
+    remove: (id: string) => Promise<void>;
+    markConflict: (row: QueuedMutation, message: string) => Promise<void>;
+  },
+): Promise<SyncQueueResult> {
+  const sorted = [...rows].sort((a, b) => a.created_at - b.created_at);
+  let synced = 0;
+  let conflicts = 0;
+  let stopped = false;
+
+  for (let i = 0; i < sorted.length; i++) {
+    const row = sorted[i];
+    if (row.status === "conflict") {
+      conflicts += 1;
+      continue;
+    }
+    try {
+      await deps.send(row);
+      await deps.remove(row.id);
+      synced += 1;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        stopped = true;
+        break;
+      }
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+        await deps.markConflict(row, e.message);
+        conflicts += 1;
+        continue;
+      }
+      stopped = true;
+      break;
+    }
+  }
+  const remaining = stopped ? sorted.length - synced : conflicts;
+  return { synced, conflicts, remaining };
+}
+
+let mutationSyncInFlight: Promise<SyncQueueResult> | null = null;
+
+export function syncMutationQueue(includeConflicts = false): Promise<SyncQueueResult> {
+  if (mutationSyncInFlight) return mutationSyncInFlight;
+  mutationSyncInFlight = (async () => {
+    const rows = await listQueuedMutations();
+    if (!rows.length) return { synced: 0, conflicts: 0, remaining: 0 };
+    const runnable = includeConflicts
+      ? rows.map((r) => ({ ...r, status: "pending" as const, errorMessage: undefined }))
+      : rows;
+    const result = await processMutationQueue(runnable, {
+      send: (row) =>
+        api(row.path, {
+          method: row.method,
+          body: row.body !== undefined ? JSON.stringify(row.body) : undefined,
+          silent: true,
+        }),
+      remove: async (id) => {
+        const database = await openDb();
+        const tx = database.transaction(STORE_MUTATIONS, "readwrite");
+        tx.objectStore(STORE_MUTATIONS).delete(id);
+        await txDone(tx);
+      },
+      markConflict: async (row, message) => {
+        await putQueuedMutation({ ...row, status: "conflict", errorMessage: message });
+      },
+    });
+    if (result.synced > 0 || result.conflicts > 0) emitQueueChange();
+    return result;
+  })().finally(() => {
+    mutationSyncInFlight = null;
+  });
+  return mutationSyncInFlight;
+}
+
+/** Выполняет мутацию; при отсутствии сети (ApiError status=0) кладёт в офлайн-очередь и не теряет данные. */
+export async function mutateOfflineSafe<T = unknown>(
+  method: "POST" | "PATCH" | "DELETE",
+  path: string,
+  body: unknown,
+  label: string,
+): Promise<{ queued: true; data: null } | { queued: false; data: T }> {
+  const normalized = body !== undefined ? normalizeDecimals(body) : undefined;
+  try {
+    const data = await api<T>(path, {
+      method,
+      body: normalized !== undefined ? JSON.stringify(normalized) : undefined,
+      silent: true,
+    });
+    return { queued: false, data };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 0) {
+      await enqueueMutation({ method, path, body: normalized, label });
+      return { queued: true, data: null };
+    }
+    throw e;
+  }
 }

@@ -1,5 +1,12 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, keepPreviousData } from "@tanstack/react-query";
 
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30000, refetchOnWindowFocus: true } },
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      gcTime: 10 * 60_000,
+      placeholderData: keepPreviousData,
+      refetchOnWindowFocus: false,
+    },
+  },
 });

@@ -10,9 +10,13 @@
     <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Моя мастерская — швейный дневник</title>
+    <style>
+      .sw-s{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#F6F2F3;color:#22191C;font:500 18px/1.2 system-ui,-apple-system,Roboto,sans-serif}
+      @media(prefers-color-scheme:dark){.sw-s{background:#191113;color:#F0DFE2}}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="sw-s" aria-label="Моя мастерская"><svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="5" fill="#9B405E"/><path d="M9 16h14" stroke="#FFF8F8" stroke-width="2" stroke-dasharray="3 2.5" stroke-linecap="round"/></svg><span>Моя мастерская</span></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -8,15 +8,14 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel("Логин").fill(USERNAME);
   await page.getByLabel("Пароль", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Войти" }).click();
-  // У нового пользователя при первом входе открывается гид: закрываем его
-  const guide = page.getByRole("dialog", { name: "Начнём с основ" });
+  const guide = page.getByRole("dialog", { name: "Быстрый старт" });
   await guide.waitFor({ timeout: 3000 }).then(() => guide.getByRole("button", { name: "Пропустить" }).click(), () => {});
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
 });
 
 test("каталог материалов открывается, горизонтального скролла нет", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Добавить/ }).first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "Профиль" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Профиль" })).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,
   );
@@ -24,12 +23,13 @@ test("каталог материалов открывается, горизон
 });
 
 test("раздел изделий открывается", async ({ page }) => {
-  await page.getByRole("link", { name: "Изделия" }).click();
-  await expect(page.getByRole("heading", { name: "Изделия" })).toBeVisible();
+  await page.getByRole("button", { name: "Изделия" }).click();
+  await expect(page.getByRole("button", { name: "Изделия" }).first()).toBeVisible();
+  await expect(page.getByPlaceholder("Поиск изделий…")).toBeVisible();
 });
 
 test("профиль и статистика открываются", async ({ page }) => {
-  await page.getByRole("link", { name: "Профиль" }).click();
+  await page.getByRole("button", { name: "Профиль" }).click();
   await expect(page.getByRole("heading", { name: "Профиль" })).toBeVisible();
   await expect(page.getByText("Стоимость запасов")).toBeVisible();
 });

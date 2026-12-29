@@ -1,4 +1,3 @@
-import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -6,7 +5,6 @@ import { VitePWA } from "vite-plugin-pwa";
 export default defineConfig({
   plugins: [
     react(),
-    tailwindcss(),
     VitePWA({
       registerType: "prompt",
       includeAssets: ["icon-192.png", "icon-512.png", "icon-maskable-512.png"],
@@ -15,8 +13,8 @@ export default defineConfig({
         short_name: "Мастерская",
         description: "Каждый отрез на счету: ткани, изделия, время и себестоимость пошива",
         lang: "ru",
-        theme_color: "#FFF8F8",
-        background_color: "#FFF8F8",
+        theme_color: "#F6F2F3",
+        background_color: "#F6F2F3",
         display: "standalone",
         orientation: "portrait",
         start_url: "/",
@@ -30,11 +28,16 @@ export default defineConfig({
         clientsClaim: false,
         skipWaiting: false,
         navigateFallback: "/index.html",
+        globIgnores: ["**/i18n-en-*.js", "**/color-utils-*.js", "**/dynamicPalette-*.js"],
         runtimeCaching: [
           {
-            // Приватные API не кешируем в общем кеше SW (ТЗ §22)
             urlPattern: ({ url }) => url.pathname.startsWith("/api/"),
             handler: "NetworkOnly",
+          },
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith("/assets/"),
+            handler: "CacheFirst",
+            options: { cacheName: "swatch-assets", expiration: { maxEntries: 60, maxAgeSeconds: 86400 * 365 } },
           },
           {
             urlPattern: ({ request }) => request.destination === "image",
@@ -49,12 +52,37 @@ export default defineConfig({
     port: 5173,
     proxy: { "/api": "http://localhost:8000" },
   },
+  preview: {
+    port: 5173,
+    proxy: { "/api": "http://localhost:8000" },
+  },
   build: {
     rollupOptions: {
       output: {
-        // Графики (recharts) не выносим в общий чанк: иначе он preload-ится на каждой странице, а нужен только в профиле
-        manualChunks: {
-          "react-vendor": ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-query"],
+        manualChunks(id) {
+          if (id.includes("node_modules/@material/material-color-utilities")) {
+            return "color-utils";
+          }
+          if (id.includes("/src/features/")) {
+            return "app-pages";
+          }
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/scheduler/") ||
+            id.includes("node_modules/@tanstack/")
+          ) {
+            return "react-vendor";
+          }
+          if (
+            id.includes("node_modules/@mui/") ||
+            id.includes("node_modules/@emotion/") ||
+            id.includes("node_modules/react-transition-group/") ||
+            id.includes("node_modules/stylis/")
+          ) {
+            return "mui-vendor";
+          }
+          return undefined;
         },
       },
     },

@@ -1,0 +1,36 @@
+/* Минимальный базовый CSS: только safe-area, табличные цифры и скрытие скроллбаров.
+   Вся визуальная система и компоненты строятся на MUI Material Design 3. */
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.color-dot {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.color-dot::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-dot::-webkit-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
+
+.color-dot::-moz-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
