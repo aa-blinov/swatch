@@ -69,6 +69,19 @@ jobs:
           workingDirectory: workers/api
           wranglerVersion: "4.173.1"
           command: d1 execute swatch-db --remote --file=migrations/0002_order_projects.sql
+      - name: Ensure users.email column in D1
+        working-directory: workers/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          HAS_EMAIL=$(npx --yes wrangler@4.173.1 d1 execute swatch-db --remote --json --command "PRAGMA table_info(users);" \
+            | node -e 'const raw = require("fs").readFileSync(0, "utf8"); const start = raw.indexOf("["); const data = JSON.parse(raw.slice(start)); const cols = (data[0]?.results || []).map((r) => r.name); process.stdout.write(cols.includes("email") ? "1" : "0");')
+          if [ "$HAS_EMAIL" != "1" ]; then
+            npx --yes wrangler@4.173.1 d1 execute swatch-db --remote --command "ALTER TABLE users ADD COLUMN email TEXT;"
+          else
+            echo "users.email already exists, skipping ALTER TABLE"
+          fi
       - name: Apply D1 migrations (multi-account auth)
         uses: cloudflare/wrangler-action@v3
         with:
