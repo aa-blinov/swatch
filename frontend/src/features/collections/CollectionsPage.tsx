@@ -9,7 +9,9 @@ import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import LinkIcon from "@mui/icons-material/Link";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import NotesIcon from "@mui/icons-material/Notes";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import RefreshIcon from "@mui/icons-material/Refresh";
 import SearchIcon from "@mui/icons-material/Search";
 import TextureOutlinedIcon from "@mui/icons-material/TextureOutlined";
 import Alert from "@mui/material/Alert";
@@ -43,14 +45,15 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { pluralItems } from "../../lib/format";
 import { toast, useCategories, usePersistentState } from "../../lib/hooks";
+import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
+import { PinterestImportSheet } from "./PinterestImportSheet";
 
 const KIND_LABELS: Record<string, string> = {
   material: "Материал",
@@ -69,6 +72,7 @@ export function CollectionsPage() {
   const qc = useQueryClient();
 
   const [open, setOpen] = useState(false);
+  const [pinterestOpen, setPinterestOpen] = useState(false);
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [nameError, setNameError] = useState("");
@@ -120,15 +124,25 @@ export function CollectionsPage() {
             {t("Доски вдохновения — ткани со склада здесь не откладываются")}
           </Typography>
         </Box>
-        <Button
-          variant="contained"
-          size={isDesktop ? "medium" : "small"}
-          startIcon={<AddIcon />}
-          onClick={() => setOpen(true)}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {isDesktop ? t("Новая идея") : t("Идея")}
-        </Button>
+        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+          <Button
+            variant="outlined"
+            size={isDesktop ? "medium" : "small"}
+            onClick={() => setPinterestOpen(true)}
+            sx={{ whiteSpace: "nowrap" }}
+          >
+            {isDesktop ? t("Из Pinterest") : t("Pinterest")}
+          </Button>
+          <Button
+            variant="contained"
+            size={isDesktop ? "medium" : "small"}
+            startIcon={<AddIcon />}
+            onClick={() => setOpen(true)}
+            sx={{ whiteSpace: "nowrap" }}
+          >
+            {isDesktop ? t("Новая идея") : t("Идея")}
+          </Button>
+        </Stack>
       </Stack>
 
       <Stack direction="row" spacing={1.25} alignItems="center">
@@ -296,9 +310,24 @@ export function CollectionsPage() {
                           {c.description}
                         </Typography>
                       )}
-                      <Typography variant="caption" color="text.secondary">
-                        {Number(c.items_count) > 0 ? pluralItems(Number(c.items_count)) : t("Пока пусто")}
-                      </Typography>
+                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.25 }}>
+                        <Typography variant="caption" color="text.secondary">
+                          {Number(c.items_count) > 0 ? pluralItems(Number(c.items_count)) : t("Пока пусто")}
+                        </Typography>
+                        {c.pinterest_url && (
+                          <Chip
+                            size="small"
+                            label="Pinterest"
+                            sx={{
+                              height: 18,
+                              fontSize: "0.625rem",
+                              fontWeight: 600,
+                              bgcolor: theme.md3.surfaceContainer,
+                              color: theme.md3.onSurfaceVariant,
+                            }}
+                          />
+                        )}
+                      </Stack>
                     </CardContent>
                   </CardActionArea>
                 </Card>
@@ -354,6 +383,12 @@ export function CollectionsPage() {
           />
         </Stack>
       </ResponsiveSheet>
+
+      <PinterestImportSheet
+        open={pinterestOpen}
+        onClose={() => setPinterestOpen(false)}
+        onImported={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+      />
     </Stack>
   );
 }
@@ -375,7 +410,9 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
-  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [pinterestOpen, setPinterestOpen] = useState(false);
+  const [pinterestUrlSeed, setPinterestUrlSeed] = useState("");
+  const [pinterestAutoFetch, setPinterestAutoFetch] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [tab, setTab] = useState<"material" | "photo" | "link" | "note">("material");
@@ -386,8 +423,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [noteError, setNoteError] = useState("");
   const [pickerQ, setPickerQ] = useState("");
   const [pickerCat, setPickerCat] = useState("");
-  const [confirmItem, setConfirmItem] = useState<string | null>(null);
-  const [itemMenu, setItemMenu] = useState<{ anchor: HTMLElement; idx: number; id: string } | null>(null);
+  const { isPending: isItemPending, scheduleDelete } = useUndoDelete();
+  const [itemMenu, setItemMenu] = useState<{ anchor: HTMLElement; idx: number; id: string; url?: string; kind?: string } | null>(null);
   const [addingItem, setAddingItem] = useState(false);
   const addingItemRef = useRef(false);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -458,13 +495,42 @@ export function CollectionDetailPage({ id }: { id: string }) {
     );
   }
 
+  const visibleItems: AnyRec[] = (c.items || []).filter((it: AnyRec) => !isItemPending(`item:${it.id}`));
+  const existingPinUrls: string[] = (c.items || [])
+    .filter((it: AnyRec) => it.kind === "media" && it.url)
+    .map((it: AnyRec) => String(it.url));
+
   const moveItem = async (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
-    if (next < 0 || next >= c.items.length) return;
-    const ids = c.items.map((x: AnyRec) => x.id);
+    if (next < 0 || next >= visibleItems.length) return;
+    const ids = visibleItems.map((x: AnyRec) => x.id);
     [ids[idx], ids[next]] = [ids[next], ids[idx]];
     await patch(`/api/v1/collections/${id}/reorder`, { item_ids: ids });
     invalidate();
+  };
+
+  const openPinterest = (seedUrl = "", auto = false) => {
+    setPinterestUrlSeed(seedUrl);
+    setPinterestAutoFetch(auto);
+    setPinterestOpen(true);
+  };
+
+  const archiveIdeaWithUndo = async () => {
+    const savedName = c.name;
+    await del(`/api/v1/collections/${id}`);
+    qc.invalidateQueries({ queryKey: ["collections"] });
+    void navigate({ to: "/collections" });
+    toast(t("Идея «{{name}}» в архиве", { name: savedName }), {
+      actionLabel: t("Отменить"),
+      durationMs: 5000,
+      onAction: () => {
+        void (async () => {
+          await patch(`/api/v1/collections/${id}`, { archived: false });
+          await qc.invalidateQueries({ queryKey: ["collections"] });
+          void navigate({ to: "/collections/$id", params: { id } });
+        })();
+      },
+    });
   };
 
   return (
@@ -491,10 +557,34 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <ListItemText>{t("Редактировать идею")}</ListItemText>
           </MenuItem>
           <MenuItem
+            onClick={() => {
+              setMenuAnchor(null);
+              openPinterest(c.pinterest_url || "", Boolean(c.pinterest_url));
+            }}
+          >
+            <ListItemIcon>
+              <RefreshIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{c.pinterest_url ? t("Обновить из Pinterest") : t("Импорт из Pinterest")}</ListItemText>
+          </MenuItem>
+          {c.pinterest_url && (
+            <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                openExternal(c.pinterest_url);
+              }}
+            >
+              <ListItemIcon>
+                <OpenInNewIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t("Открыть доску в Pinterest")}</ListItemText>
+            </MenuItem>
+          )}
+          <MenuItem
             sx={{ color: "error.main" }}
             onClick={() => {
               setMenuAnchor(null);
-              setConfirmArchive(true);
+              void archiveIdeaWithUndo();
             }}
           >
             <ListItemIcon sx={{ color: "error.main" }}>
@@ -520,6 +610,16 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
         </Box>
         <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
+          {c.pinterest_url && (
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              onClick={() => openPinterest(c.pinterest_url, true)}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {t("Обновить из Pinterest")}
+            </Button>
+          )}
           <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
             {t("Добавить элемент")}
           </Button>
@@ -547,7 +647,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Stack>
       </Stack>
 
-      {(c.items || []).length === 0 ? (
+      {visibleItems.length === 0 ? (
         <EmptyState
           title={t("Пока пусто")}
           text={t("Добавьте ткани из каталога, ссылку на референс или собственное фото.")}
@@ -559,7 +659,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         />
       ) : (
         <Grid container spacing={{ xs: 1.5, md: 2 }}>
-          {c.items.map((it: AnyRec, idx: number) => (
+          {visibleItems.map((it: AnyRec, idx: number) => (
             <Grid key={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
               <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
                 {/* Компактный 40px тулбар — больше НИКАКОГО растягивания на 4:5! */}
@@ -580,7 +680,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   <IconButton
                     size="small"
                     aria-label={t("Действия с элементом")}
-                    onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id })}
+                    onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
                     sx={{ minWidth: 36, minHeight: 36, mr: -0.5 }}
                   >
                     <MoreVertIcon fontSize="small" />
@@ -720,7 +820,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           <ListItemText>{t("Переместить выше")}</ListItemText>
         </MenuItem>
         <MenuItem
-          disabled={!itemMenu || itemMenu.idx >= (c.items || []).length - 1}
+          disabled={!itemMenu || itemMenu.idx >= visibleItems.length - 1}
           onClick={() => {
             const idx = itemMenu?.idx;
             setItemMenu(null);
@@ -732,11 +832,33 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </ListItemIcon>
           <ListItemText>{t("Переместить ниже")}</ListItemText>
         </MenuItem>
+        {itemMenu?.kind === "media" && itemMenu.url && (
+          <MenuItem
+            onClick={() => {
+              const targetUrl = itemMenu.url;
+              setItemMenu(null);
+              if (targetUrl) openExternal(targetUrl);
+            }}
+          >
+            <ListItemIcon>
+              <OpenInNewIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Открыть в Pinterest")}</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem
           onClick={() => {
             const targetId = itemMenu?.id;
             setItemMenu(null);
-            if (targetId) setConfirmItem(targetId);
+            if (!targetId) return;
+            scheduleDelete({
+              key: `item:${targetId}`,
+              message: t("Элемент убран из идеи"),
+              commit: async () => {
+                await del(`/api/v1/collections/${id}/items/${targetId}`);
+                invalidate();
+              },
+            });
           }}
         >
           <ListItemIcon>
@@ -954,6 +1076,27 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 helperText={linkError}
                 fullWidth
               />
+              {/pinterest\.|pin\.it/i.test(linkUrl) && (
+                <Alert
+                  severity="info"
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={() => {
+                        const url = linkUrl.trim();
+                        setAddOpen(false);
+                        setLinkUrl("");
+                        openPinterest(url, true);
+                      }}
+                    >
+                      {t("Импортировать фото из Pinterest")}
+                    </Button>
+                  }
+                >
+                  {t("Обнаружена ссылка Pinterest — можно сразу загрузить изображения.")}
+                </Alert>
+              )}
               <TextField label={t("Подпись")} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} fullWidth />
               <Button
                 variant="contained"
@@ -1053,33 +1196,13 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Stack>
       </ResponsiveSheet>
 
-      <ConfirmDialog
-        open={!!confirmItem}
-        title={t("Удалить элемент идеи")}
-        text={t("Элемент будет убран из идеи.")}
-        onCancel={() => setConfirmItem(null)}
-        onConfirm={async () => {
-          const itemId = confirmItem;
-          setConfirmItem(null);
-          if (!itemId) return;
-          await del(`/api/v1/collections/${id}/items/${itemId}`);
-          invalidate();
-        }}
-      />
-
-      <ConfirmDialog
-        open={confirmArchive}
-        title={t("Архивировать идею")}
-        text={t("Идея скроется из списка, материалы в каталоге не изменятся.")}
-        confirmLabel={t("Архивировать")}
-        onCancel={() => setConfirmArchive(false)}
-        onConfirm={async () => {
-          setConfirmArchive(false);
-          await del(`/api/v1/collections/${id}`);
-          qc.invalidateQueries({ queryKey: ["collections"] });
-          toast(t("Идея архивирована"));
-          void navigate({ to: "/collections" });
-        }}
+      <PinterestImportSheet
+        open={pinterestOpen}
+        onClose={() => setPinterestOpen(false)}
+        collectionId={id}
+        initialUrl={pinterestUrlSeed}
+        autoFetch={pinterestAutoFetch}
+        existingPinUrls={existingPinUrls}
       />
     </Stack>
   );

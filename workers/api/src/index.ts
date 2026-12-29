@@ -687,7 +687,9 @@ async function collectionExtra(db: D1Database, col: any) {
     }
     if (mid) thumbs.push(mediaUrl(mid)!);
   }
-  return { items_count: items.length, thumb_urls: thumbs, cover_url: mediaUrl(col.cover_media_id) || thumbs[0] || null };
+  const pinterestTag = Array.isArray(col.tags) ? col.tags.find((t: any) => typeof t === "string" && t.startsWith("pinterest:")) : null;
+  const pinterestUrl = pinterestTag ? String(pinterestTag).slice("pinterest:".length) : null;
+  return { items_count: items.length, thumb_urls: thumbs, pinterest_url: pinterestUrl, cover_url: mediaUrl(col.cover_media_id) || thumbs[0] || null };
 }
 function descendantIds(cats: any[], root: string): Set<string> {
   const ids = new Set([root]);
@@ -1878,9 +1880,15 @@ app.get("/api/v1/collections", async (c) => {
 app.post("/api/v1/collections", async (c) => {
   const db = c.env.DB as D1Database;
   const b = await c.req.json();
+  const baseTags: string[] = Array.isArray(b.tags) ? b.tags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:"))) : [];
+  if (b.pinterest_url && String(b.pinterest_url).trim()) {
+    const pu = String(b.pinterest_url).trim();
+    if (!isAllowedPinterestUrl(pu)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+    baseTags.push(`pinterest:${pu}`);
+  }
   const row = await insert(db, "collections", {
-    id: uuid(), user_id: uid(c), name: String(b.name || "").trim(), description: b.description || "",
-    tags: b.tags || [], cover_media_id: b.cover_media_id || null, created_at: nowISO(), updated_at: nowISO(),
+    id: uuid(), user_id: uid(c), name: String(b.name || "").trim() || "Идея", description: b.description || "",
+    tags: baseTags, cover_media_id: b.cover_media_id || null, created_at: nowISO(), updated_at: nowISO(),
   });
   const saved = await one(db, "SELECT * FROM collections WHERE id=?", row.id);
   return c.json({ ...saved, ...(await collectionExtra(db, saved)) });
@@ -1908,11 +1916,34 @@ app.patch("/api/v1/collections/:id", async (c) => {
   const db = c.env.DB as D1Database;
   const col = await own(db, "collections", uid(c), c.req.param("id"), "Подборка");
   const b = await c.req.json();
-  await updateById(db, "collections", col.id, {
-    name: String(b.name || col.name).trim(), description: b.description ?? col.description,
-    tags: b.tags ?? col.tags, cover_media_id: b.cover_media_id !== undefined ? b.cover_media_id : col.cover_media_id,
-    updated_at: nowISO(), version: Number(col.version || 1) + 1,
-  });
+  const existingTags: string[] = Array.isArray(col.tags) ? col.tags : [];
+  const prevPinTag = existingTags.find((t: any) => typeof t === "string" && t.startsWith("pinterest:"));
+  let nextTags = b.tags !== undefined
+    ? (Array.isArray(b.tags) ? b.tags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:"))) : [])
+    : existingTags.slice();
+  if (b.tags !== undefined && b.pinterest_url === undefined && prevPinTag) {
+    nextTags.push(prevPinTag);
+  }
+  if (b.pinterest_url !== undefined) {
+    nextTags = nextTags.filter((t: any) => !(typeof t === "string" && t.startsWith("pinterest:")));
+    const pu = String(b.pinterest_url || "").trim();
+    if (pu) {
+      if (!isAllowedPinterestUrl(pu)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+      nextTags.push(`pinterest:${pu}`);
+    }
+  }
+  const patchData: any = {
+    name: b.name !== undefined && String(b.name).trim() ? String(b.name).trim() : col.name,
+    description: b.description !== undefined ? b.description : col.description,
+    tags: nextTags,
+    cover_media_id: b.cover_media_id !== undefined ? b.cover_media_id : col.cover_media_id,
+    updated_at: nowISO(),
+    version: Number(col.version || 1) + 1,
+  };
+  if (b.archived !== undefined && b.archived !== null) {
+    patchData.archived = b.archived ? 1 : 0;
+  }
+  await updateById(db, "collections", col.id, patchData);
   const saved = await one(db, "SELECT * FROM collections WHERE id=?", col.id);
   return c.json({ ...saved, ...(await collectionExtra(db, saved)) });
 });
@@ -1960,6 +1991,257 @@ app.delete("/api/v1/collections/:id/items/:itemId", async (c) => {
   await run(db, "DELETE FROM collection_items WHERE id=?", it.id);
   return c.json({ ok: true });
 });
+/* ---------------- Pinterest import helpers ---------------- */
+const PIN_RESERVED_USERS = new Set(["pin", "search", "ideas", "today", "business", "settings", "login", "logout", "about", "categories", "explore", "videos", "shop", "_"]);
+const PIN_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+function isAllowedPinterestUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    return /^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$/i.test(h) || /^pin\.it$/i.test(h);
+  } catch { return false; }
+}
+function isAllowedPinimgUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" && /^[a-z0-9-]+\.pinimg\.com$/i.test(u.hostname.toLowerCase());
+  } catch { return false; }
+}
+function upgradePinimg(url: string): string {
+  return url.replace(/\/(?:236x|474x|564x)\//, "/736x/");
+}
+function decodeEntities(s: string): string {
+  return s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
+}
+function extractXmlTag(block: string, tag: string): string {
+  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
+  return m ? decodeEntities(m[1].trim()) : "";
+}
+async function fetchSafe(url: string, maxBytes = 4 * 1024 * 1024): Promise<{ buf: Uint8Array; ct: string; finalUrl: string }> {
+  let current = url;
+  for (let hop = 0; hop < 5; hop++) {
+    if (!isAllowedPinterestUrl(current) && !isAllowedPinimgUrl(current)) {
+      throw err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400);
+    }
+    const resp = await fetch(current, {
+      redirect: "manual",
+      headers: { "User-Agent": PIN_UA, "Accept-Language": "ru,en;q=0.9" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get("location");
+      if (!loc) break;
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const arr = new Uint8Array(await resp.arrayBuffer());
+    if (arr.length > maxBytes) throw err("file_too_large", "Файл превышает допустимый размер", 400);
+    return { buf: arr, ct: resp.headers.get("content-type") || "", finalUrl: current };
+  }
+  throw err("invalid_pinterest_url", "Слишком много перенаправлений", 400);
+}
+function parsePinterestRss(xml: string, limit = 40) {
+  const chMatch = xml.match(/<channel[^>]*>([\s\S]*?)<\/channel>/i);
+  const channel = chMatch ? chMatch[1] : xml;
+  const firstItemIdx = channel.search(/<item[\s>]/i);
+  const header = firstItemIdx >= 0 ? channel.slice(0, firstItemIdx) : channel;
+  const boardTitle = extractXmlTag(header, "title");
+  const boardDescription = extractXmlTag(header, "description");
+  const seen = new Set<string>();
+  const items: any[] = [];
+  const itemMatches = channel.matchAll(/<item[^>]*>([\s\S]*?)<\/item>/gi);
+  for (const m of itemMatches) {
+    const block = m[1];
+    const link = extractXmlTag(block, "link");
+    const title = extractXmlTag(block, "title");
+    const desc = extractXmlTag(block, "description");
+    const imgMatch = desc.match(/<img[^>]+src="([^"]+)"/i) || desc.match(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x|236x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/i);
+    const thumb = imgMatch ? (imgMatch[1] || imgMatch[0]) : "";
+    if (!thumb || !isAllowedPinimgUrl(thumb)) continue;
+    const image_url = upgradePinimg(thumb);
+    const key = link || image_url;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ pin_url: isAllowedPinterestUrl(link) ? link : "", title: title.slice(0, 200), image_url, thumb_url: thumb });
+    if (items.length >= limit) break;
+  }
+  return { boardTitle, boardDescription, items };
+}
+function parsePinterestBoardHtml(htmlText: string, sourceUrl: string, limit = 30) {
+  const tm = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  let boardTitle = tm ? decodeEntities(tm[1].trim()) : "";
+  if (boardTitle.includes("|")) boardTitle = boardTitle.split("|")[0].trim();
+  const seen = new Set<string>();
+  const items: any[] = [];
+  const matches = htmlText.matchAll(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/gi);
+  for (const m of matches) {
+    const raw = m[0];
+    const upgraded = upgradePinimg(raw);
+    if (seen.has(upgraded) || !isAllowedPinimgUrl(upgraded)) continue;
+    seen.add(upgraded);
+    items.push({ pin_url: isAllowedPinterestUrl(sourceUrl) ? sourceUrl : "", title: "", image_url: upgraded, thumb_url: raw });
+    if (items.length >= limit) break;
+  }
+  return { boardTitle, items };
+}
+async function saveImageBuffer(env: any, userId: string, buf: Uint8Array, originalName: string, mimeHint: string, ownerType: string | null, ownerId: string | null) {
+  const db = env.DB as D1Database;
+  const stem = uuid();
+  const isPdf = buf.length > 5 && String.fromCharCode(...buf.slice(0, 5)) === "%PDF-";
+  let filename: string, thumbFilename: string | null = null, mime: string, kind: string;
+  let width: number | null = null, height: number | null = null, sizeBytes = buf.length;
+  if (isPdf) {
+    filename = `${stem}.pdf`; mime = "application/pdf"; kind = "pdf";
+    await env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
+  } else {
+    const size = imageSize(buf);
+    width = size?.width ?? null; height = size?.height ?? null;
+    filename = `${stem}.webp`; thumbFilename = `${stem}_thumb.webp`;
+    mime = "image/webp"; kind = "image";
+    try {
+      const images = env.IMAGES as any;
+      const toBytes = async (w: number) => {
+        const out = await images.input(new Response(buf).body!).transform({ width: w, fit: "scale-down" }).output({ format: "image/webp", quality: 82 });
+        return new Uint8Array(await out.response().arrayBuffer());
+      };
+      const fullBytes = await toBytes(1600);
+      sizeBytes = fullBytes.length;
+      await env.MEDIA.put(`${userId}/${filename}`, fullBytes, { httpMetadata: { contentType: mime } });
+      const thumbBytes = await toBytes(480);
+      await env.MEDIA.put(`${userId}/${thumbFilename}`, thumbBytes, { httpMetadata: { contentType: mime } });
+    } catch (e) {
+      console.error("images transform failed", String(e));
+      mime = mimeHint || "application/octet-stream";
+      filename = `${stem}_orig`;
+      thumbFilename = null;
+      await env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
+    }
+  }
+  const row = await insert(db, "media_assets", {
+    id: uuid(), user_id: userId, filename, thumb_filename: thumbFilename,
+    original_name: originalName || "upload", mime, kind, width, height,
+    size_bytes: sizeBytes, owner_type: ownerType, owner_id: ownerId,
+    sort_order: 0, created_at: nowISO(),
+  });
+  const asset = await one(db, "SELECT * FROM media_assets WHERE id=?", row.id);
+  const table = ownerType === "material" ? "materials" : ownerType === "project" ? "projects" : ownerType === "pattern" ? "patterns" : ownerType === "collection" ? "collections" : null;
+  if (table && ownerId) {
+    const obj = await one(db, `SELECT * FROM ${table} WHERE id=?`, ownerId);
+    if (obj && obj.user_id === userId && !obj.primary_media_id && "primary_media_id" in obj) {
+      await updateById(db, table, obj.id, { primary_media_id: asset.id });
+    }
+  }
+  return asset;
+}
+
+app.post("/api/v1/pinterest/preview", async (c) => {
+  const b = await c.req.json();
+  let url = String(b.url || "").trim();
+  if (!url) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  if (!isAllowedPinterestUrl(url)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+  const parsed0 = new URL(url);
+  if (/^pin\.it$/i.test(parsed0.hostname.toLowerCase())) {
+    const res = await fetchSafe(url).catch(() => null);
+    if (res?.finalUrl && isAllowedPinterestUrl(res.finalUrl)) url = res.finalUrl;
+  }
+  const parsed = new URL(url);
+  const segs = parsed.pathname.split("/").filter(Boolean);
+  if (!segs.length) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+  const decoder = new TextDecoder("utf-8");
+  if (segs[0].toLowerCase() === "pin" && segs.length >= 2) {
+    const pinUrl = `https://www.pinterest.com/pin/${segs[1]}/`;
+    const res = await fetchSafe(pinUrl).catch(() => null);
+    if (!res) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что ссылка публичная и верная.", 422);
+    const htmlText = decoder.decode(res.buf);
+    const tm = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = tm ? decodeEntities(tm[1].trim()) : "";
+    const candidates = Array.from(htmlText.matchAll(/https:\/\/i\.pinimg\.com\/(?:originals|736x|564x|474x)\/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)/gi)).map((x) => x[0]);
+    const chosen = candidates.find((u) => u.includes("/originals/")) || candidates.find((u) => u.includes("/736x/")) || candidates.find((u) => u.includes("/564x/")) || (candidates[0] ? upgradePinimg(candidates[0]) : "");
+    if (!chosen || !isAllowedPinimgUrl(chosen)) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что пин публичный (не секретный).", 422);
+    return c.json({ kind: "pin", source_url: pinUrl, board_title: title.slice(0, 160) || "Пин Pinterest", board_description: "", items: [{ pin_url: pinUrl, title: title.slice(0, 200), image_url: chosen, thumb_url: chosen }] });
+  }
+  const userSeg = segs[0];
+  if (PIN_RESERVED_USERS.has(userSeg.toLowerCase())) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+  if (segs.length >= 2 && !segs[1].toLowerCase().endsWith(".rss")) {
+    const boardSeg = segs[1];
+    const sourceUrl = `https://www.pinterest.com/${userSeg}/${boardSeg}/`;
+    const rssUrl = `https://www.pinterest.com/${userSeg}/${boardSeg}.rss`;
+    let out = { boardTitle: "", boardDescription: "", items: [] as any[] };
+    try {
+      const r = await fetchSafe(rssUrl);
+      out = parsePinterestRss(decoder.decode(r.buf));
+    } catch { out = { boardTitle: "", boardDescription: "", items: [] }; }
+    if (!out.items.length) {
+      try {
+        const h = await fetchSafe(sourceUrl);
+        const parsedH = parsePinterestBoardHtml(decoder.decode(h.buf), sourceUrl);
+        out = { boardTitle: parsedH.boardTitle, boardDescription: "", items: parsedH.items };
+      } catch {}
+    }
+    if (!out.items.length) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная.", 422);
+    return c.json({ kind: "board", source_url: sourceUrl, board_title: out.boardTitle.slice(0, 160) || decodeURIComponent(boardSeg).replace(/-/g, " "), board_description: out.boardDescription.slice(0, 400), items: out.items });
+  }
+  const sourceUrl = `https://www.pinterest.com/${userSeg}/`;
+  const rssUrl = `https://www.pinterest.com/${userSeg}/feed.rss`;
+  let out = { boardTitle: "", boardDescription: "", items: [] as any[] };
+  try {
+    const r = await fetchSafe(rssUrl);
+    out = parsePinterestRss(decoder.decode(r.buf));
+  } catch {}
+  if (!out.items.length) throw err("pinterest_empty_or_private", "Не удалось получить пины — проверьте, что профиль публичный и ссылка верная.", 422);
+  return c.json({ kind: "profile", source_url: sourceUrl, board_title: out.boardTitle.slice(0, 160) || decodeURIComponent(userSeg), board_description: out.boardDescription.slice(0, 400), items: out.items });
+});
+
+app.post("/api/v1/collections/:id/pinterest-pin", async (c) => {
+  const db = c.env.DB as D1Database; const userId = uid(c);
+  const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
+  const b = await c.req.json();
+  const pinUrl = String(b.pin_url || "").trim();
+  const imageUrl = String(b.image_url || "").trim();
+  const thumbUrl = b.thumb_url ? String(b.thumb_url).trim() : "";
+  if (pinUrl && !isAllowedPinterestUrl(pinUrl)) throw err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400);
+  if (!isAllowedPinimgUrl(imageUrl)) throw err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400);
+  if (thumbUrl && !isAllowedPinimgUrl(thumbUrl)) throw err("invalid_image_url", "Разрешены только изображения с pinimg.com", 400);
+  if (pinUrl) {
+    const existing = await one(db, "SELECT * FROM collection_items WHERE collection_id=? AND url=? LIMIT 1", col.id, pinUrl.slice(0, 500));
+    if (existing) return c.json({ skipped: true, item: existing });
+  }
+  let dl: { buf: Uint8Array; ct: string } | null = null;
+  for (const cand of [imageUrl, ...(thumbUrl && thumbUrl !== imageUrl ? [thumbUrl] : [])]) {
+    try {
+      const r = await fetchSafe(cand, 10 * 1024 * 1024);
+      if (r.ct && !r.ct.toLowerCase().startsWith("image/")) continue;
+      dl = r;
+      break;
+    } catch {}
+  }
+  if (!dl) throw err("pinterest_download_failed", "Не удалось скачать изображение пина", 502);
+  const ext = dl.ct.toLowerCase().includes("png") ? ".png" : dl.ct.toLowerCase().includes("webp") ? ".webp" : ".jpg";
+  const asset = await saveImageBuffer(c.env, userId, dl.buf, `pinterest${ext}`, dl.ct, "collection", col.id);
+  const maxRow = await one(db, "SELECT COALESCE(MAX(sort_order),-1) AS m FROM collection_items WHERE collection_id=?", col.id);
+  const row = await insert(db, "collection_items", {
+    id: uuid(), user_id: userId, collection_id: col.id, kind: "media",
+    ref_id: null, media_id: asset.id, url: pinUrl.slice(0, 500),
+    title: String(b.title || "").slice(0, 200), text: "",
+    sort_order: Number(maxRow?.m ?? -1) + 1,
+  });
+  if (!col.cover_media_id) {
+    await updateById(db, "collections", col.id, { cover_media_id: asset.id });
+  }
+  const saved = await one(db, "SELECT * FROM collection_items WHERE id=?", row.id);
+  return c.json({ skipped: false, item: { ...saved, thumb_url: mediaUrl(asset.id), ref_name: saved.title } });
+});
+
 app.post("/api/v1/collections/:id/to-project", async (c) => {
   const db = c.env.DB as D1Database; const userId = uid(c);
   const col = await own(db, "collections", userId, c.req.param("id"), "Подборка");
@@ -2070,7 +2352,7 @@ function imageSize(buf: Uint8Array): { width: number; height: number } | null {
   return null;
 }
 app.post("/api/v1/media/upload", async (c) => {
-  const db = c.env.DB as D1Database; const userId = uid(c);
+  const userId = uid(c);
   const form = await c.req.formData();
   const file = form.get("file") as File | null;
   if (!file || typeof (file as any).arrayBuffer !== "function") throw err("invalid_file", "Файл не передан");
@@ -2078,54 +2360,7 @@ app.post("/api/v1/media/upload", async (c) => {
   if (buf.length > 20 * 1024 * 1024) throw err("file_too_large", "Файл превышает допустимый размер");
   const ownerType = c.req.query("owner_type") || null;
   const ownerId = c.req.query("owner_id") || null;
-  const stem = uuid();
-  const isPdf = buf.length > 5 && String.fromCharCode(...buf.slice(0, 5)) === "%PDF-";
-  let filename: string, thumbFilename: string | null = null, mime: string, kind: string;
-  let width: number | null = null, height: number | null = null, sizeBytes = buf.length;
-  if (isPdf) {
-    filename = `${stem}.pdf`; mime = "application/pdf"; kind = "pdf";
-    await c.env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
-  } else {
-    const size = imageSize(buf);
-    width = size?.width ?? null; height = size?.height ?? null;
-    filename = `${stem}.webp`; thumbFilename = `${stem}_thumb.webp`;
-    mime = "image/webp"; kind = "image";
-    try {
-      // Images binding принимает ReadableStream, а не байты; результат читается через response()
-      const images = c.env.IMAGES as any;
-      const toBytes = async (width: number) => {
-        const out = await images.input(new Response(buf).body!)
-          .transform({ width, fit: "scale-down" }).output({ format: "image/webp", quality: 82 });
-        return new Uint8Array(await out.response().arrayBuffer());
-      };
-      const fullBytes = await toBytes(1600);
-      sizeBytes = fullBytes.length;
-      await c.env.MEDIA.put(`${userId}/${filename}`, fullBytes, { httpMetadata: { contentType: mime } });
-      const thumbBytes = await toBytes(480);
-      await c.env.MEDIA.put(`${userId}/${thumbFilename}`, thumbBytes, { httpMetadata: { contentType: mime } });
-    } catch (e) {
-      console.error("images transform failed", String(e));
-      // Fallback без Images: оригинальные байты как есть
-      mime = file.type || "application/octet-stream";
-      filename = `${stem}_orig`;
-      thumbFilename = null;
-      await c.env.MEDIA.put(`${userId}/${filename}`, buf, { httpMetadata: { contentType: mime } });
-    }
-  }
-  const row = await insert(db, "media_assets", {
-    id: uuid(), user_id: userId, filename, thumb_filename: thumbFilename,
-    original_name: file.name || "upload", mime, kind, width, height,
-    size_bytes: sizeBytes, owner_type: ownerType, owner_id: ownerId,
-    sort_order: 0, created_at: nowISO(),
-  });
-  const asset = await one(db, "SELECT * FROM media_assets WHERE id=?", row.id);
-  const table = ownerType === "material" ? "materials" : ownerType === "project" ? "projects" : ownerType === "pattern" ? "patterns" : ownerType === "collection" ? "collections" : null;
-  if (table && ownerId) {
-    const obj = await one(db, `SELECT * FROM ${table} WHERE id=?`, ownerId);
-    if (obj && obj.user_id === userId && !obj.primary_media_id && "primary_media_id" in obj) {
-      await updateById(db, table, obj.id, { primary_media_id: asset.id });
-    }
-  }
+  const asset = await saveImageBuffer(c.env, userId, buf, file.name || "upload", file.type || "application/octet-stream", ownerType, ownerId);
   return c.json({ ...asset, url: mediaUrl(asset.id) });
 });
 app.get("/api/v1/media", async (c) => {

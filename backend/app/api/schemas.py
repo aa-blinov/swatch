@@ -232,10 +232,23 @@ class StageChangeIn(BaseModel):
 
 
 class CollectionIn(BaseModel):
-    name: str
+    name: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     cover_media_id: str | None = None
+    pinterest_url: str | None = None
+    archived: bool | None = None
+
+
+class PinterestPreviewIn(BaseModel):
+    url: str
+
+
+class PinterestPinImportIn(BaseModel):
+    pin_url: str = ""
+    image_url: str
+    thumb_url: str | None = None
+    title: str = ""
 
 
 class CollectionItemIn(BaseModel):

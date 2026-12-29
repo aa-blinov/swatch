@@ -373,29 +373,13 @@ export function AppShell() {
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
-            py: 2,
+            py: 2.5,
             gap: 2,
             bgcolor: theme.palette.background.paper,
             borderRight: `1px solid ${theme.md3.outlineVariant}`,
           }}
         >
-          <Box
-            component="button"
-            type="button"
-            onClick={() => void navigate({ to: "/" })}
-            aria-label={t("nav.homeAria")}
-            sx={{
-              border: 0,
-              bgcolor: "transparent",
-              p: 0.5,
-              cursor: "pointer",
-              borderRadius: 2,
-            }}
-          >
-            <Logo size={46} />
-          </Box>
-
-          <Stack spacing={1} sx={{ width: "100%", px: 1, mt: 1 }}>
+          <Stack spacing={1} sx={{ width: "100%", px: 1 }}>
             {railDestinations.map((dest) => {
               const active = navValue === dest.value;
               return (
@@ -517,7 +501,6 @@ export function AppShell() {
                   color: "inherit",
                 }}
               >
-                <Logo size={36} />
                 <Stack spacing={0} sx={{ minWidth: 0, textAlign: "left" }}>
                   <Typography
                     component="span"
@@ -730,7 +713,7 @@ export function AppShell() {
                 flexWrap: "wrap",
               }}
             >
-              <Logo size={36} />
+              <Logo size={48} animated="idle" />
               <Box sx={{ flex: 1, minWidth: 180 }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                   {t("install.title")}

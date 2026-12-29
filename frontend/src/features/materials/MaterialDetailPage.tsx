@@ -48,7 +48,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
@@ -58,6 +57,7 @@ import { cmToMm, formatEditableDecimal, metersToMm, mmToCm, parseDecimal } from 
 import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
 import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { CategorySelectPair } from "./QuickMaterialDialog";
 
@@ -98,8 +98,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const [adjustError, setAdjustError] = useState("");
   const [ideaOpen, setIdeaOpen] = useState(false);
   const [newIdeaName, setNewIdeaName] = useState("");
-  const [confirmArchive, setConfirmArchive] = useState(false);
-  const [confirmPhotoId, setConfirmPhotoId] = useState<string | null>(null);
+  const { isPending: isDeletePending, scheduleDelete } = useUndoDelete();
   const [pendingPhotos, setPendingPhotos] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
 
   const handleUploadMaterialPhotos = async (files: File[]) => {
@@ -296,7 +295,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       ? `${money(m.unit_cost)} / ${unitLabel}`
       : null;
 
-  const handleToggleArchive = async (archived: boolean) => {
+  const handleToggleArchive = async (archived: boolean, withUndo = false) => {
     await patch(`/api/v1/materials/${id}`, {
       name: m.name,
       category_id: m.category_id || null,
@@ -306,9 +305,21 @@ export function MaterialDetailPage({ id }: { id: string }) {
       storage_location_id: m.storage_location_id || null,
       archived,
     });
-    toast(archived ? t("Материал архивирован, история сохранена") : t("Материал восстановлен из архива"));
     invalidate();
+    if (archived && withUndo) {
+      toast(t("Материал «{{name}}» в архиве", { name: m.name }), {
+        actionLabel: t("Отменить"),
+        durationMs: 5000,
+        onAction: () => {
+          void handleToggleArchive(false, false);
+        },
+      });
+    } else {
+      toast(archived ? t("Материал архивирован, история сохранена") : t("Материал восстановлен из архива"));
+    }
   };
+
+  const visibleMedia: AnyRec[] = (m.media || []).filter((x: AnyRec) => !isDeletePending(`photo:${x.id}`));
 
   return (
     <Box sx={{ maxWidth: 1080, mx: "auto" }}>
@@ -365,7 +376,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               <MenuItem
                 onClick={() => {
                   setMenuAnchor(null);
-                  setConfirmArchive(true);
+                  void handleToggleArchive(true, true);
                 }}
                 sx={{ color: "error.main" }}
               >
@@ -440,7 +451,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
               {/* Компактная полоса миниатюр и загрузки фото (удаление безопасно через просмотр фото) */}
               <Stack direction="row" spacing={0.75} sx={{ overflowX: "auto", pb: 0.25 }} alignItems="center">
-                {(m.media || []).map((x: AnyRec, idx: number) => (
+                {visibleMedia.map((x: AnyRec, idx: number) => (
                   <Box key={x.id} sx={{ position: "relative", flexShrink: 0 }}>
                     <Box
                       component="img"
@@ -629,7 +640,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
                 {/* Миниатюры + загрузка (удаление безопасно через просмотр фото) */}
                 <Stack direction="row" spacing={0.75} sx={{ mt: 1, overflowX: "auto", pb: 0.25 }} alignItems="center">
-                  {(m.media || []).map((x: AnyRec, idx: number) => (
+                  {visibleMedia.map((x: AnyRec, idx: number) => (
                     <Box key={x.id} sx={{ position: "relative", flexShrink: 0 }}>
                       <Box
                         component="img"
@@ -1595,7 +1606,26 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 onClick={() => {
                   const pid = m.media[lightbox]?.id;
                   setLightbox(null);
-                  if (pid) setConfirmPhotoId(pid);
+                  if (!pid) return;
+                  scheduleDelete({
+                    key: `photo:${pid}`,
+                    message: t("Фотография удалена"),
+                    commit: async () => {
+                      await del(`/api/v1/media/${pid}`);
+                      if (m.primary_media_id === pid) {
+                        const rest = (m.media || []).filter((x: AnyRec) => x.id !== pid);
+                        await patch(`/api/v1/materials/${id}`, {
+                          name: m.name,
+                          category_id: m.category_id || null,
+                          material_type: m.material_type,
+                          base_unit: m.base_unit,
+                          storage_location_id: m.storage_location_id || null,
+                          primary_media_id: rest[0]?.id || null,
+                        });
+                      }
+                      invalidate();
+                    },
+                  });
                 }}
                 sx={{ color: "#fff", borderColor: "rgba(255,255,255,0.45)", "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.12)" } }}
               >
@@ -1621,43 +1651,6 @@ export function MaterialDetailPage({ id }: { id: string }) {
           </Stack>
         </Lightbox>
       )}
-
-      <ConfirmDialog
-        open={confirmArchive}
-        title={t("Архивировать материал")}
-        text={t("Материал исчезнет из каталога, история сохранится. Его можно вернуть из архива.")}
-        onCancel={() => setConfirmArchive(false)}
-        onConfirm={async () => {
-          setConfirmArchive(false);
-          await handleToggleArchive(true);
-        }}
-      />
-
-      <ConfirmDialog
-        open={!!confirmPhotoId}
-        title={t("Удалить фотографию")}
-        text={t("Фотография будет удалена.")}
-        onCancel={() => setConfirmPhotoId(null)}
-        onConfirm={async () => {
-          const pid = confirmPhotoId;
-          setConfirmPhotoId(null);
-          if (!pid) return;
-          await del(`/api/v1/media/${pid}`);
-          if (m.primary_media_id === pid) {
-            const rest = (m.media || []).filter((x: AnyRec) => x.id !== pid);
-            await patch(`/api/v1/materials/${id}`, {
-              name: m.name,
-              category_id: m.category_id || null,
-              material_type: m.material_type,
-              base_unit: m.base_unit,
-              storage_location_id: m.storage_location_id || null,
-              primary_media_id: rest[0]?.id || null,
-            });
-          }
-          invalidate();
-          toast(t("Фотография удалена"));
-        }}
-      />
     </Box>
   );
 }

@@ -51,10 +51,9 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
@@ -75,6 +74,7 @@ import {
 } from "../../lib/format";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
 
@@ -519,19 +519,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [journalUpload, setJournalUpload] = useState<{ percent: number; phase: "uploading" | "processing" } | null>(null);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => Promise<void> } | null>(null);
-  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
-  const pendingDeletesRef = useRef<Map<string, () => Promise<void>>>(new Map());
-
-  const flushPendingDeletes = () => {
-    const entries = Array.from(pendingDeletesRef.current.values());
-    pendingDeletesRef.current.clear();
-    for (const fn of entries) void fn();
-  };
-
-  useEffect(() => () => {
-    flushPendingDeletes();
-  }, []);
+  const { isPending: isUndoPending, flushAll: flushPendingDeletes, scheduleDelete } = useUndoDelete();
 
   // Загружаем детали выбранного материала при резерве и списании, чтобы дать выбор партии/отреза
   const consumeMatQuery = useQuery({
@@ -659,28 +647,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const deleteMaterialWithUndo = (pm: AnyRec) => {
     const pmId = String(pm.id);
-    if (pendingDeletesRef.current.has(pmId)) return;
     const done = consumedByPm[pmId] || 0;
     const reservedVal = Number(pm.reserved_qty || 0);
     const unitLabel = UNITS[pm.unit] || pm.unit;
     const label = pm.material_name || pm.temp_name || t("Материал");
-
-    setPendingDeleteIds((prev) => (prev.includes(pmId) ? prev : [...prev, pmId]));
-
-    const commitDelete = async () => {
-      pendingDeletesRef.current.delete(pmId);
-      try {
-        await del(`/api/v1/projects/${id}/materials/${pmId}`);
-        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
-        invalidate();
-      } catch (e) {
-        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
-        toastError(e, t("Не удалось удалить материал"));
-      }
-    };
-    pendingDeletesRef.current.set(pmId, commitDelete);
-
-    const msg = done > 0
+    const message = done > 0
       ? t("{{name}} убран — {{qty}} {{unit}} вернутся на склад", {
           name: label,
           qty: num(done),
@@ -689,23 +660,32 @@ export function ProjectDetailPage({ id }: { id: string }) {
       : reservedVal > 0
         ? t("{{name}} убран — отложенное вернётся на склад", { name: label })
         : t("{{name}} убран из изделия", { name: label });
-
-    toast(msg, {
-      actionLabel: t("Отменить"),
-      durationMs: 5000,
-      onAction: () => {
-        pendingDeletesRef.current.delete(pmId);
-        setPendingDeleteIds((prev) => prev.filter((x) => x !== pmId));
-      },
-      onDismiss: () => {
-        const fn = pendingDeletesRef.current.get(pmId);
-        if (fn) void fn();
+    scheduleDelete({
+      key: `mat:${pmId}`,
+      message,
+      onError: t("Не удалось удалить материал"),
+      commit: async () => {
+        await del(`/api/v1/projects/${id}/materials/${pmId}`);
+        invalidate();
       },
     });
   };
 
   const visibleMaterials: AnyRec[] = (p.materials || []).filter(
-    (pm: AnyRec) => !pendingDeleteIds.includes(String(pm.id)),
+    (pm: AnyRec) => !isUndoPending(`mat:${pm.id}`),
+  );
+  const visibleSessions: AnyRec[] = (p.sessions || []).filter(
+    (s: AnyRec) => !isUndoPending(`sess:${s.id}`),
+  );
+  const visibleExpenses: AnyRec[] = (p.expenses || []).filter(
+    (ex: AnyRec) => !isUndoPending(`exp:${ex.id}`),
+  );
+  const visiblePatternLinks: AnyRec[] = (p.pattern_links || []).filter(
+    (l: AnyRec) => !isUndoPending(`pat:${l.id}`),
+  );
+  const visibleGallery: AnyRec[] = gallery.filter((x: AnyRec) => !isUndoPending(`gal:${x.id}`));
+  const visibleJournal: AnyRec[] = (p.journal || []).filter(
+    (j: AnyRec) => !isUndoPending(`jrn:${j.id}`),
   );
 
   // Живой предварительный итог в окне завершения изделия (с учётом введённых значений!)
@@ -1860,59 +1840,78 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </Card>
           )}
 
-          {(p.sessions || []).length > 0 && (
+          {visibleSessions.length > 0 && (
             <Card>
               <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
                 <Typography variant="h4" sx={{ mb: 1 }}>
                   {t("История записей")}
                 </Typography>
-                <List disablePadding>
-                  {p.sessions.map((s: AnyRec, i: number) => (
-                    <ListItem
-                      key={s.id}
-                      divider={i < p.sessions.length - 1}
-                      disableGutters
-                      secondaryAction={
-                        canEdit && s.status === "completed" ? (
-                          <Stack direction="row" spacing={0.5}>
-                            <IconButton
-                              size="small"
-                              aria-label={t("Исправить время")}
-                              onClick={() => {
-                                setEditSid(s.id);
-                                setEditMin(String(Math.max(1, Math.round((s.duration_seconds || 0) / 60))));
-                              }}
-                            >
-                              <EditOutlinedIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                              size="small"
-                              color="default"
-                              aria-label={t("Удалить запись рабочего времени?")}
-                              onClick={() =>
-                                setConfirm({
-                                  title: t("Удалить запись рабочего времени?"),
-                                  text: t("Запись будет удалена без возможности восстановления."),
-                                  action: async () => {
-                                    await del(`/api/v1/work-sessions/${s.id}`);
-                                    invalidate();
-                                  },
-                                })
-                              }
-                            >
-                              <DeleteOutlineIcon fontSize="small" />
-                            </IconButton>
-                          </Stack>
-                        ) : null
-                      }
-                    >
-                      <ListItemText
-                        primary={`${s.stage_name || t("Без этапа")}, ${durationRu(s.elapsed_seconds || s.duration_seconds || 0)}`}
-                        secondary={`${dateRu(s.created_at)}, ${t(SESSION_STATUS[s.status] || s.status)}${s.labor_cost != null ? `, ${money(s.labor_cost)}` : ""}`}
-                      />
-                    </ListItem>
-                  ))}
-                </List>
+                <Stack spacing={0.75}>
+                  {visibleSessions.map((s: AnyRec) => {
+                    const removeSession = () =>
+                      scheduleDelete({
+                        key: `sess:${s.id}`,
+                        message: t("Запись времени удалена"),
+                        commit: async () => {
+                          await del(`/api/v1/work-sessions/${s.id}`);
+                          invalidate();
+                        },
+                      });
+                    return (
+                      <SwipeToDeleteCard
+                        key={s.id}
+                        disabled={!canEdit || s.status !== "completed"}
+                        deleteLabel={t("Удалить")}
+                        borderRadius={12}
+                        onDelete={removeSession}
+                      >
+                        <Box
+                          sx={{
+                            px: 1.25,
+                            py: 1,
+                            borderRadius: "12px",
+                            bgcolor: theme.md3.surfaceContainerLow,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                          }}
+                        >
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                              {`${s.stage_name || t("Без этапа")}, ${durationRu(s.elapsed_seconds || s.duration_seconds || 0)}`}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {`${dateRu(s.created_at)}, ${t(SESSION_STATUS[s.status] || s.status)}${s.labor_cost != null ? `, ${money(s.labor_cost)}` : ""}`}
+                            </Typography>
+                          </Box>
+                          {canEdit && s.status === "completed" && (
+                            <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+                              <IconButton
+                                size="small"
+                                aria-label={t("Исправить время")}
+                                onClick={() => {
+                                  setEditSid(s.id);
+                                  setEditMin(String(Math.max(1, Math.round((s.duration_seconds || 0) / 60))));
+                                }}
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="default"
+                                aria-label={t("Удалить запись рабочего времени?")}
+                                onClick={removeSession}
+                              >
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </Stack>
+                          )}
+                        </Box>
+                      </SwipeToDeleteCard>
+                    );
+                  })}
+                </Stack>
               </CardContent>
             </Card>
           )}
@@ -2095,12 +2094,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <Typography variant="h4" sx={{ mb: 1.5 }}>
                 {t("Дополнительные расходы")}
               </Typography>
-              {(p.expenses || []).length > 0 && (
+              {visibleExpenses.length > 0 && (
                 <List disablePadding sx={{ mb: canEdit ? 1.5 : 0 }}>
-                  {p.expenses.map((ex: AnyRec, i: number) => (
+                  {visibleExpenses.map((ex: AnyRec, i: number) => (
                     <ListItem
                       key={ex.id}
-                      divider={i < p.expenses.length - 1}
+                      divider={i < visibleExpenses.length - 1}
                       disableGutters
                       secondaryAction={
                         canEdit ? (
@@ -2109,13 +2108,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             color="default"
                             aria-label={t("Удалить расход?")}
                             onClick={() =>
-                              setConfirm({
-                                title: t("Удалить расход?"),
-                                text: ex.name,
-                                action: async () => {
+                              scheduleDelete({
+                                key: `exp:${ex.id}`,
+                                message: t("Расход «{{name}}» удалён", { name: ex.name }),
+                                commit: async () => {
                                   await del(`/api/v1/projects/${id}/expenses/${ex.id}`);
                                   invalidate();
-                                  toast(t("Расход удалён"));
                                 },
                               })
                             }
@@ -2177,18 +2175,18 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <Typography variant="h4" sx={{ mb: 1.5 }}>
                 {t("Выкройки")}
               </Typography>
-              {(p.pattern_links || []).length === 0 ? (
+              {visiblePatternLinks.length === 0 ? (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                   {t("Выкройки не привязаны")}
                 </Typography>
               ) : (
                 <List disablePadding sx={{ mb: 1.5 }}>
-                  {p.pattern_links.map((l: AnyRec, i: number) => {
+                  {visiblePatternLinks.map((l: AnyRec, i: number) => {
                     const patName = (patternsQuery.data || []).find((x: AnyRec) => x.id === l.pattern_id)?.name || t("Выкройка");
                     return (
                       <ListItem
                         key={l.id}
-                        divider={i < p.pattern_links.length - 1}
+                        divider={i < visiblePatternLinks.length - 1}
                         disableGutters
                         secondaryAction={
                           canEdit ? (
@@ -2197,13 +2195,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               color="default"
                               aria-label={t("Отвязать выкройку?")}
                               onClick={() =>
-                                setConfirm({
-                                  title: t("Отвязать выкройку?"),
-                                  text: patName,
-                                  action: async () => {
+                                scheduleDelete({
+                                  key: `pat:${l.id}`,
+                                  message: t("Выкройка «{{name}}» отвязана", { name: patName }),
+                                  commit: async () => {
                                     await del(`/api/v1/projects/${id}/patterns/${l.id}`);
                                     invalidate();
-                                    toast(t("Выкройка отвязана"));
                                   },
                                 })
                               }
@@ -2322,7 +2319,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   />
                 </Button>
               </Stack>
-              {gallery.length === 0 && pendingGallery.length === 0 ? (
+              {visibleGallery.length === 0 && pendingGallery.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   {t("Пока нет фото")}
                 </Typography>
@@ -2366,7 +2363,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       </Box>
                     </Grid>
                   ))}
-                  {gallery.map((x, i) => (
+                  {visibleGallery.map((x, i) => (
                     <Grid key={x.id} size={{ xs: 4, sm: 3 }}>
                       <Box sx={{ position: "relative" }}>
                         <Box onClick={() => setGalleryIndex(i)} sx={{ cursor: "pointer" }}>
@@ -2395,10 +2392,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           size="small"
                           aria-label={t("Удалить фотографию")}
                           onClick={() =>
-                            setConfirm({
-                              title: t("Удалить фотографию из галереи?"),
-                              text: t("Фотография будет удалена."),
-                              action: async () => {
+                            scheduleDelete({
+                              key: `gal:${x.id}`,
+                              message: t("Фотография удалена"),
+                              commit: async () => {
                                 await del(`/api/v1/media/${x.id}`);
                                 qc.invalidateQueries({ queryKey: ["project-media", id] });
                                 invalidate();
@@ -2499,13 +2496,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 </Stack>
               </Stack>
 
-              {(p.journal || []).length === 0 ? (
+              {visibleJournal.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   {t("Записей пока нет.")}
                 </Typography>
               ) : (
                 <Stack spacing={1.25}>
-                  {p.journal.map((j: AnyRec) => (
+                  {visibleJournal.map((j: AnyRec) => (
                     <Box key={j.id} sx={{ p: 1.5, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow }}>
                       <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                         <Typography variant="caption" color="text.secondary">
@@ -2516,13 +2513,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           color="default"
                           aria-label={t("Удалить запись дневника?")}
                           onClick={() =>
-                            setConfirm({
-                              title: t("Удалить запись дневника?"),
-                              text: j.text || t("Фотография этапа"),
-                              action: async () => {
+                            scheduleDelete({
+                              key: `jrn:${j.id}`,
+                              message: t("Запись дневника удалена"),
+                              commit: async () => {
                                 await del(`/api/v1/projects/${id}/journal/${j.id}`);
                                 invalidate();
-                                toast(t("Запись удалена"));
                               },
                             })
                           }
@@ -3079,18 +3075,18 @@ export function ProjectDetailPage({ id }: { id: string }) {
         existingMaterialIds={visibleMaterials.map((x: AnyRec) => x.material_id).filter(Boolean)}
       />
 
-      {galleryIndex !== null && gallery.length > 0 && (
+      {galleryIndex !== null && visibleGallery.length > 0 && (
         <Lightbox
-          images={gallery.map((x) => ({ src: `/api/v1/media/${x.id}/content`, alt: p.name }))}
+          images={visibleGallery.map((x) => ({ src: `/api/v1/media/${x.id}/content`, alt: p.name }))}
           index={galleryIndex}
           onClose={() => setGalleryIndex(null)}
           onIndex={setGalleryIndex}
         >
-          {gallery[galleryIndex] && p.primary_media_id !== gallery[galleryIndex].id && (
+          {visibleGallery[galleryIndex] && p.primary_media_id !== visibleGallery[galleryIndex].id && (
             <Button
               variant="contained"
               onClick={async () => {
-                await patch(`/api/v1/projects/${id}`, { primary_media_id: gallery[galleryIndex].id });
+                await patch(`/api/v1/projects/${id}`, { primary_media_id: visibleGallery[galleryIndex].id });
                 qc.invalidateQueries({ queryKey: ["project-media", id] });
                 invalidate();
                 toast(t("Главное фото изделия обновлено"));
@@ -3110,18 +3106,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
           onIndex={setJournalLightbox}
         />
       )}
-
-      <ConfirmDialog
-        open={!!confirm}
-        title={confirm?.title || ""}
-        text={confirm?.text || ""}
-        onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          const act = confirm?.action;
-          setConfirm(null);
-          if (act) await act();
-        }}
-      />
     </Box>
   );
 }

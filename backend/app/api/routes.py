@@ -36,6 +36,8 @@ from app.api.schemas import (
     PasswordResetConfirmIn,
     PasswordResetRequestIn,
     PatternIn,
+    PinterestPinImportIn,
+    PinterestPreviewIn,
     ProjectIn,
     ProjectMaterialIn,
     ProjectPatch,
@@ -92,6 +94,11 @@ from app.services import inventory as inv
 from app.services.costing import money, project_cost
 from app.services.emailer import send_email
 from app.services.media import media_path, process_upload
+from app.services.pinterest import (
+    download_pinimg_image,
+    is_allowed_pinterest_url,
+    preview_pinterest,
+)
 from app.services.projects import (
     change_status,
     complete_project,
@@ -1868,7 +1875,13 @@ def collection_extra(db: Session, c: Collection) -> dict:
             url = primary_media_url(db, pat.primary_media_id) if pat else None
         if url:
             thumb_urls.append(url)
+    pinterest_url = None
+    for tag in (c.tags or []):
+        if isinstance(tag, str) and tag.startswith("pinterest:"):
+            pinterest_url = tag[len("pinterest:"):]
+            break
     return {"items_count": len(items), "thumb_urls": thumb_urls,
+            "pinterest_url": pinterest_url,
             "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None)}
 
 
@@ -1881,8 +1894,14 @@ def list_collections(db: Session = Depends(get_db), user: User = Depends(get_cur
 
 @router.post("/collections")
 def create_collection(body: CollectionIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    c = Collection(user_id=user.id, name=body.name.strip(), description=body.description,
-                   tags=body.tags, cover_media_id=uq(body.cover_media_id))
+    tags = [t for t in (body.tags or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
+    if body.pinterest_url and body.pinterest_url.strip():
+        pu = body.pinterest_url.strip()
+        if not is_allowed_pinterest_url(pu):
+            raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
+        tags.append(f"pinterest:{pu}")
+    c = Collection(user_id=user.id, name=body.name.strip() or "Идея", description=body.description,
+                   tags=tags, cover_media_id=uq(body.cover_media_id))
     db.add(c)
     db.commit()
     return ser(c, collection_extra(db, c))
@@ -1917,11 +1936,29 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
 def patch_collection(item_id: str, body: CollectionIn, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
-    c.name = body.name.strip() or c.name
-    c.description = body.description
-    c.tags = body.tags
-    if body.cover_media_id is not None:
-        c.cover_media_id = uq(body.cover_media_id)
+    data = body.model_dump(exclude_unset=True)
+    if "name" in data and str(data["name"]).strip():
+        c.name = str(data["name"]).strip()
+    if "description" in data:
+        c.description = str(data["description"])
+    if "tags" in data:
+        prev_pin = next((t for t in (c.tags or []) if isinstance(t, str) and t.startswith("pinterest:")), None)
+        next_tags = [t for t in (data["tags"] or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
+        if prev_pin and "pinterest_url" not in data:
+            next_tags.append(prev_pin)
+        c.tags = next_tags
+    if "pinterest_url" in data:
+        next_tags = [t for t in (c.tags or []) if not (isinstance(t, str) and t.startswith("pinterest:"))]
+        pu = (data["pinterest_url"] or "").strip()
+        if pu:
+            if not is_allowed_pinterest_url(pu):
+                raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
+            next_tags.append(f"pinterest:{pu}")
+        c.tags = next_tags
+    if "cover_media_id" in data and data["cover_media_id"] is not None:
+        c.cover_media_id = uq(data["cover_media_id"])
+    if "archived" in data and data["archived"] is not None:
+        c.archived = bool(data["archived"])
     c.version += 1
     db.commit()
     return ser(c, collection_extra(db, c))
@@ -1980,6 +2017,47 @@ def delete_collection_item(item_id: str, it_id: str, db: Session = Depends(get_d
     db.delete(it)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/pinterest/preview")
+def pinterest_preview_ep(body: PinterestPreviewIn, user: User = Depends(get_current_user)):
+    _ = user
+    return preview_pinterest(body.url)
+
+
+@router.post("/collections/{item_id}/pinterest-pin")
+def import_pinterest_pin_ep(item_id: str, body: PinterestPinImportIn,
+                            db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    c = own(db, Collection, user.id, item_id, "Подборка")
+    pin_url = (body.pin_url or "").strip()
+    if pin_url and not is_allowed_pinterest_url(pin_url):
+        raise err("invalid_pinterest_url", "Укажите ссылку на доску, профиль или пин Pinterest", 400)
+    if pin_url:
+        existing = db.execute(select(CollectionItem).where(
+            CollectionItem.collection_id == c.id,
+            CollectionItem.url == pin_url[:500])).scalars().first()
+        if existing:
+            return {"skipped": True, "item": ser(existing)}
+    raw_bytes, filename = download_pinimg_image(body.image_url, body.thumb_url)
+    asset = process_upload(user.id, raw_bytes, filename, owner_type="collection", owner_id=c.id)
+    db.add(asset)
+    db.flush()
+    max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
+        CollectionItem.collection_id == c.id)).scalar_one()
+    it = CollectionItem(
+        user_id=user.id,
+        collection_id=c.id,
+        kind="media",
+        media_id=asset.id,
+        url=pin_url[:500],
+        title=(body.title or "")[:200],
+        sort_order=int(max_order) + 1,
+    )
+    db.add(it)
+    if not c.cover_media_id:
+        c.cover_media_id = asset.id
+    db.commit()
+    return {"skipped": False, "item": ser(it, {"thumb_url": primary_media_url(db, asset.id), "ref_name": it.title})}
 
 
 @router.post("/collections/{item_id}/to-project")

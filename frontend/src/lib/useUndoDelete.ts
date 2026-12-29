@@ -1,0 +1,75 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { toast, toastError } from "./hooks";
+
+export interface ScheduleDeleteOptions {
+  key: string;
+  message: string;
+  commit: () => Promise<void>;
+  onUndo?: () => void;
+  onError?: string;
+  durationMs?: number;
+}
+
+/**
+ * Единый MD3-паттерн удаления: скрываем элемент сразу и показываем Snackbar
+ * с кнопкой «Отменить» (5 секунд). На размонтировании отложенные удаления фиксируются.
+ */
+export function useUndoDelete() {
+  const { t } = useTranslation();
+  const [pendingKeys, setPendingKeys] = useState<string[]>([]);
+  const pendingMapRef = useRef<Map<string, () => Promise<void>>>(new Map());
+
+  const isPending = useCallback(
+    (key: string) => pendingKeys.includes(key),
+    [pendingKeys],
+  );
+
+  const flushAll = useCallback(() => {
+    const runners = Array.from(pendingMapRef.current.values());
+    pendingMapRef.current.clear();
+    for (const run of runners) void run();
+  }, []);
+
+  useEffect(() => () => {
+    flushAll();
+  }, [flushAll]);
+
+  const scheduleDelete = useCallback(
+    ({ key, message, commit, onUndo, onError, durationMs = 5000 }: ScheduleDeleteOptions) => {
+      if (pendingMapRef.current.has(key)) return;
+      setPendingKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+
+      const runner = async () => {
+        pendingMapRef.current.delete(key);
+        try {
+          await commit();
+          setPendingKeys((prev) => prev.filter((k) => k !== key));
+        } catch (e) {
+          setPendingKeys((prev) => prev.filter((k) => k !== key));
+          toastError(e, onError || t("Не удалось удалить"));
+        }
+      };
+
+      pendingMapRef.current.set(key, runner);
+
+      toast(message, {
+        actionLabel: t("Отменить"),
+        durationMs,
+        onAction: () => {
+          pendingMapRef.current.delete(key);
+          setPendingKeys((prev) => prev.filter((k) => k !== key));
+          onUndo?.();
+        },
+        onDismiss: () => {
+          const fn = pendingMapRef.current.get(key);
+          if (fn) void fn();
+        },
+      });
+    },
+    [t],
+  );
+
+  return { pendingKeys, isPending, flushAll, scheduleDelete };
+}

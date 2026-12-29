@@ -34,3 +34,52 @@
   border: 0;
   border-radius: 9999px;
 }
+
+@keyframes swLogoEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes swLogoBreathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.038);
+  }
+}
+
+@keyframes swStitchSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes swGoldSheen {
+  0%, 72% {
+    transform: translateX(-160%) skewX(-22deg);
+    opacity: 0;
+  }
+  82% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(180%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-logo-anim,
+  .sw-logo-sheen,
+  .sw-logo-ring {
+    animation: none !important;
+    transition: none !important;
+  }
+}

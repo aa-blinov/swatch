@@ -181,7 +181,7 @@ export function LoginPage() {
 
       <Box sx={{ width: "100%", maxWidth: 420 }}>
         <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 2, sm: 3 }, textAlign: "center" }}>
-          <Logo size={isSmUp ? 116 : 92} />
+          <Logo size={isSmUp ? 132 : 104} animated="idle" />
           <Typography variant="h1" sx={{ fontSize: { xs: "1.375rem", sm: "1.75rem" }, lineHeight: 1.18 }}>
             {t("brand.name")}
           </Typography>

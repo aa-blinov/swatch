@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 
 import { AppShell } from "../components/AppShell";
+import { BrandLoader } from "../components/BrandLoader";
 import { LoginPage } from "../features/auth/LoginPage";
 import { CollectionDetailPage, CollectionsPage } from "../features/collections/CollectionsPage";
 import { MaterialDetailPage } from "../features/materials/MaterialDetailPage";
@@ -187,7 +188,12 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 // Без defaultViewTransition: исключает AbortError «Transition was skipped» при быстрой навигации.
-export const router = createRouter({ routeTree, defaultPreload: "intent" });
+export const router = createRouter({
+  routeTree,
+  defaultPreload: "intent",
+  defaultPendingComponent: BrandLoader,
+  defaultPendingMs: 120,
+});
 
 window.addEventListener("swatch-unauthorized", () => {
   queryClient.removeQueries({ queryKey: ["me"] });

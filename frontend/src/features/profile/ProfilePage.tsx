@@ -53,15 +53,16 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
+import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { changeLanguage } from "../../lib/i18n";
 import { queryClient } from "../../lib/query-client";
 import { apiUrl, openExternal } from "../../platform";
@@ -784,7 +785,7 @@ function ShoppingTab() {
   const [cost, setCost] = useState("");
   const [nameErr, setNameErr] = useState("");
   const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
-  const [confirmItem, setConfirmItem] = useState<{ id: string; name: string } | null>(null);
+  const { isPending: isDeletePending, scheduleDelete } = useUndoDelete();
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["shopping"] });
@@ -795,7 +796,7 @@ function ShoppingTab() {
   if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
 
   const deficits: AnyRec[] = q.data?.deficit || [];
-  const manualItems: AnyRec[] = q.data?.items || [];
+  const manualItems: AnyRec[] = (q.data?.items || []).filter((i: AnyRec) => !isDeletePending(`shop:${i.id}`));
 
   return (
     <Stack spacing={2.5}>
@@ -994,84 +995,92 @@ function ShoppingTab() {
           </Grid>
 
           {manualItems.length > 0 && (
-            <List disablePadding>
-              {manualItems.map((i, idx) => (
-                <ListItem
-                  key={i.id}
-                  divider={idx < manualItems.length - 1}
-                  disableGutters
-                  secondaryAction={
-                    <Stack direction="row" spacing={0.5} alignItems="center">
-                      {i.status !== "purchased" && (
-                        <Button
+            <Stack spacing={0.75}>
+              {manualItems.map((i) => {
+                const removeShopItem = () =>
+                  scheduleDelete({
+                    key: `shop:${i.id}`,
+                    message: t("Покупка «{{name}}» удалена", { name: i.name }),
+                    commit: async () => {
+                      await del(`/api/v1/shopping/${i.id}`);
+                      invalidate();
+                    },
+                  });
+                return (
+                  <SwipeToDeleteCard key={i.id} deleteLabel={t("Удалить")} borderRadius={12} onDelete={removeShopItem}>
+                    <Box
+                      sx={{
+                        px: 1.25,
+                        py: 1,
+                        borderRadius: "12px",
+                        bgcolor: "background.paper",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
+                          {i.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" noWrap>
+                          {[
+                            i.qty ? `${num(i.qty)} ${UNITS[i.unit] || i.unit}` : "",
+                            i.estimated_cost ? `~${money(i.estimated_cost)}` : "",
+                            i.status === "purchased" ? t("куплено") : t("нужно купить"),
+                          ]
+                            .filter(Boolean)
+                            .join(", ")}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                        {i.status !== "purchased" && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={async () => {
+                              try {
+                                const res = await mutateOfflineSafe(
+                                  "POST",
+                                  `/api/v1/shopping/${i.id}/purchase`,
+                                  {
+                                    name: i.name,
+                                    qty: String(i.qty || 1),
+                                    unit: i.unit,
+                                    unit_cost: i.estimated_cost != null ? String(i.estimated_cost) : null,
+                                    project_id: i.project_id || null,
+                                    material_type: i.unit === "m" ? "fabric" : "accessory",
+                                  },
+                                  t("queue.buyMaterial", { name: i.name }),
+                                );
+                                toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
+                                invalidate();
+                              } catch (e) {
+                                toastError(e, t("common.error"));
+                              }
+                            }}
+                          >
+                            {t("Купил(а)")}
+                          </Button>
+                        )}
+                        <IconButton
                           size="small"
-                          variant="outlined"
-                          onClick={async () => {
-                            try {
-                              const res = await mutateOfflineSafe(
-                                "POST",
-                                `/api/v1/shopping/${i.id}/purchase`,
-                                {
-                                  name: i.name,
-                                  qty: String(i.qty || 1),
-                                  unit: i.unit,
-                                  unit_cost: i.estimated_cost != null ? String(i.estimated_cost) : null,
-                                  project_id: i.project_id || null,
-                                  material_type: i.unit === "m" ? "fabric" : "accessory",
-                                },
-                                t("queue.buyMaterial", { name: i.name }),
-                              );
-                              toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
-                              invalidate();
-                            } catch (e) {
-                              toastError(e, t("common.error"));
-                            }
-                          }}
+                          color="default"
+                          aria-label={t("Удалить покупку {{name}}", { name: i.name })}
+                          onClick={removeShopItem}
                         >
-                          {t("Купил(а)")}
-                        </Button>
-                      )}
-                      <IconButton
-                        size="small"
-                        color="default"
-                        aria-label={t("Удалить покупку {{name}}", { name: i.name })}
-                        onClick={() => setConfirmItem({ id: i.id, name: i.name })}
-                      >
-                        <DeleteOutlineIcon fontSize="small" />
-                      </IconButton>
-                    </Stack>
-                  }
-                >
-                  <ListItemText
-                    primary={i.name}
-                    secondary={[
-                      i.qty ? `${num(i.qty)} ${UNITS[i.unit] || i.unit}` : "",
-                      i.estimated_cost ? `~${money(i.estimated_cost)}` : "",
-                      i.status === "purchased" ? t("куплено") : t("нужно купить"),
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                  />
-                </ListItem>
-              ))}
-            </List>
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    </Box>
+                  </SwipeToDeleteCard>
+                );
+              })}
+            </Stack>
           )}
         </CardContent>
       </Card>
-
-      <ConfirmDialog
-        open={!!confirmItem}
-        title={t("Удалить покупку {{name}}", { name: confirmItem?.name || "" })}
-        text={t("Позиция будет убрана из списка покупок.")}
-        onCancel={() => setConfirmItem(null)}
-        onConfirm={async () => {
-          const id = confirmItem?.id;
-          setConfirmItem(null);
-          if (!id) return;
-          await del(`/api/v1/shopping/${id}`);
-          invalidate();
-        }}
-      />
     </Stack>
   );
 }
@@ -1084,7 +1093,7 @@ function PatternsTab() {
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<AnyRec | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const { isPending: isPatternPending, scheduleDelete: schedulePatternDelete } = useUndoDelete();
   const [file, setFile] = useState<File | null>(null);
   const [form, setForm] = useState({
     name: "",
@@ -1172,7 +1181,7 @@ function PatternsTab() {
         </Button>
       </Stack>
 
-      {(q.data || []).length === 0 ? (
+      {(q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`)).length === 0 ? (
         <Card>
           <CardContent>
             <Typography variant="body2" color="text.secondary">
@@ -1182,7 +1191,7 @@ function PatternsTab() {
         </Card>
       ) : (
         <Grid container spacing={1.5}>
-          {(q.data || []).map((p) => {
+          {(q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`)).map((p) => {
             const isPdf = p.primary_media_kind === "pdf";
             return (
               <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
@@ -1221,7 +1230,21 @@ function PatternsTab() {
                       <IconButton size="small" aria-label={t("Редактировать выкройку")} onClick={() => openEdit(p)}>
                         <EditOutlinedIcon fontSize="small" />
                       </IconButton>
-                      <IconButton size="small" color="default" aria-label={t("Архивировать")} onClick={() => setConfirmId(p.id)}>
+                      <IconButton
+                        size="small"
+                        color="default"
+                        aria-label={t("Архивировать")}
+                        onClick={() =>
+                          schedulePatternDelete({
+                            key: `pat:${p.id}`,
+                            message: t("Выкройка «{{name}}» в архиве", { name: p.name }),
+                            commit: async () => {
+                              await del(`/api/v1/patterns/${p.id}`);
+                              qc.invalidateQueries({ queryKey: ["patterns"] });
+                            },
+                          })
+                        }
+                      >
                         <DeleteOutlineIcon fontSize="small" />
                       </IconButton>
                     </Stack>
@@ -1265,22 +1288,6 @@ function PatternsTab() {
           </Button>
         </Stack>
       </ResponsiveSheet>
-
-      <ConfirmDialog
-        open={!!confirmId}
-        title={t("Архивировать выкройку?")}
-        text={t("Выкройка будет удалена из списка.")}
-        confirmLabel={t("Архивировать")}
-        onCancel={() => setConfirmId(null)}
-        onConfirm={async () => {
-          const id = confirmId;
-          setConfirmId(null);
-          if (id) {
-            await del(`/api/v1/patterns/${id}`);
-            qc.invalidateQueries({ queryKey: ["patterns"] });
-          }
-        }}
-      />
     </Stack>
   );
 }
@@ -1394,7 +1401,10 @@ function SettingsTab() {
   const [catParent, setCatParent] = useState("");
   const [newStage, setNewStage] = useState("");
   const [newLoc, setNewLoc] = useState("");
-  const [confirmDel, setConfirmDel] = useState<{ kind: "category" | "stage" | "storage"; id: string; name: string } | null>(null);
+  const { isPending: isSettingPending, scheduleDelete: scheduleSettingDelete } = useUndoDelete();
+  const visibleCats = (categories.data || []).filter((c: AnyRec) => !isSettingPending(`category:${c.id}`));
+  const visibleStages = (stages.data || []).filter((st: AnyRec) => !isSettingPending(`stage:${st.id}`));
+  const visibleStorage = (storage.data || []).filter((l: AnyRec) => !isSettingPending(`storage:${l.id}`));
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
     try {
       return localStorage.getItem("swatch.backup.lastExportedAt");
@@ -1895,10 +1905,10 @@ function SettingsTab() {
         </AccordionSummary>
         <AccordionDetails>
           <List disablePadding sx={{ mb: 2 }}>
-            {(categories.data || []).map((c: AnyRec, i: number) => (
+            {visibleCats.map((c: AnyRec, i: number) => (
               <ListItem
                 key={c.id}
-                divider={i < (categories.data || []).length - 1}
+                divider={i < visibleCats.length - 1}
                 disableGutters
                 sx={{ pl: c.parent_id ? 3 : 0 }}
                 secondaryAction={
@@ -1906,7 +1916,16 @@ function SettingsTab() {
                     size="small"
                     color="default"
                     aria-label={t("Архивировать категорию {{name}}", { name: c.name })}
-                    onClick={() => setConfirmDel({ kind: "category", id: c.id, name: c.name })}
+                    onClick={() =>
+                      scheduleSettingDelete({
+                        key: `category:${c.id}`,
+                        message: t("«{{name}}» удалено", { name: c.name }),
+                        commit: async () => {
+                          await del(`/api/v1/categories/${c.id}`);
+                          invalidateAll();
+                        },
+                      })
+                    }
                   >
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
@@ -1962,17 +1981,26 @@ function SettingsTab() {
         </AccordionSummary>
         <AccordionDetails>
           <List disablePadding sx={{ mb: 2 }}>
-            {(stages.data || []).map((st: AnyRec, i: number) => (
+            {visibleStages.map((st: AnyRec, i: number) => (
               <ListItem
                 key={st.id}
-                divider={i < (stages.data || []).length - 1}
+                divider={i < visibleStages.length - 1}
                 disableGutters
                 secondaryAction={
                   <IconButton
                     size="small"
                     color="default"
                     aria-label={t("Удалить этап {{name}}", { name: st.name })}
-                    onClick={() => setConfirmDel({ kind: "stage", id: st.id, name: st.name })}
+                    onClick={() =>
+                      scheduleSettingDelete({
+                        key: `stage:${st.id}`,
+                        message: t("«{{name}}» удалено", { name: st.name }),
+                        commit: async () => {
+                          await del(`/api/v1/work-stages/${st.id}`);
+                          invalidateAll();
+                        },
+                      })
+                    }
                   >
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
@@ -2007,17 +2035,26 @@ function SettingsTab() {
         </AccordionSummary>
         <AccordionDetails>
           <List disablePadding sx={{ mb: 2 }}>
-            {(storage.data || []).map((l: AnyRec, i: number) => (
+            {visibleStorage.map((l: AnyRec, i: number) => (
               <ListItem
                 key={l.id}
-                divider={i < (storage.data || []).length - 1}
+                divider={i < visibleStorage.length - 1}
                 disableGutters
                 secondaryAction={
                   <IconButton
                     size="small"
                     color="default"
                     aria-label={t("Удалить место хранения {{name}}?", { name: l.name })}
-                    onClick={() => setConfirmDel({ kind: "storage", id: l.id, name: l.name })}
+                    onClick={() =>
+                      scheduleSettingDelete({
+                        key: `storage:${l.id}`,
+                        message: t("«{{name}}» удалено", { name: l.name }),
+                        commit: async () => {
+                          await del(`/api/v1/storage-locations/${l.id}`);
+                          invalidateAll();
+                        },
+                      })
+                    }
                   >
                     <DeleteOutlineIcon fontSize="small" />
                   </IconButton>
@@ -2065,26 +2102,6 @@ function SettingsTab() {
           </Stack>
         </AccordionDetails>
       </Accordion>
-
-      <ConfirmDialog
-        open={!!confirmDel}
-        title={confirmDel?.name || ""}
-        text={t("Запись будет удалена из настроек.")}
-        onCancel={() => setConfirmDel(null)}
-        onConfirm={async () => {
-          const target = confirmDel;
-          setConfirmDel(null);
-          if (!target) return;
-          const url =
-            target.kind === "category"
-              ? `/api/v1/categories/${target.id}`
-              : target.kind === "stage"
-                ? `/api/v1/work-stages/${target.id}`
-                : `/api/v1/storage-locations/${target.id}`;
-          await del(url);
-          invalidateAll();
-        }}
-      />
     </Stack>
   );
 }
