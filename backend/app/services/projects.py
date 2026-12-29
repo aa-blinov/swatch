@@ -91,6 +91,35 @@ def complete_project(db: Session, *, user_id, project: Project, consumptions: li
     return project
 
 
+def refresh_cost_snapshot_if_completed(
+    db: Session, *, user_id: uuid.UUID, project: Project
+) -> ProjectCostSnapshot | None:
+    """Пересчитывает снимок себестоимости, если изделие завершено или снимок уже существует."""
+    existing = db.execute(select(ProjectCostSnapshot).where(
+        ProjectCostSnapshot.project_id == project.id)).scalar_one_or_none()
+    if project.status != "completed" and existing is None:
+        return None
+    cost = project_cost(db, user_id, project)
+    settings = db.execute(select(UserSettings).where(UserSettings.user_id == user_id)).scalar_one_or_none()
+    currency = cost["currency"] or (settings.currency if settings else "KZT")
+    if existing is not None:
+        existing.breakdown = cost
+        existing.total_cost = Decimal(str(cost["actual_total"]))
+        existing.has_unknown_costs = bool(cost["has_unknown_costs"])
+        existing.currency = currency
+        existing.version_no = int(existing.version_no or 1) + 1
+        snap = existing
+    else:
+        snap = ProjectCostSnapshot(
+            user_id=user_id, project_id=project.id, version_no=1,
+            currency=currency, breakdown=cost,
+            total_cost=Decimal(str(cost["actual_total"])),
+            has_unknown_costs=bool(cost["has_unknown_costs"]))
+        db.add(snap)
+    db.flush()
+    return snap
+
+
 def duplicate_project(db: Session, *, user_id, project: Project) -> Project:
     from app.database.models import ProjectMaterial
     new = Project(

@@ -24,6 +24,7 @@ import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import InputLabel from "@mui/material/InputLabel";
+import LinearProgress from "@mui/material/LinearProgress";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
@@ -39,7 +40,7 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -387,6 +388,19 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [pickerCat, setPickerCat] = useState("");
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const [itemMenu, setItemMenu] = useState<{ anchor: HTMLElement; idx: number; id: string } | null>(null);
+  const [addingItem, setAddingItem] = useState(false);
+  const addingItemRef = useRef(false);
+  const [creatingProject, setCreatingProject] = useState(false);
+  const creatingProjectRef = useRef(false);
+  const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
+
+  const existingMaterialIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const it of (c?.items || []) as AnyRec[]) {
+      if (it.kind === "material" && it.ref_id) ids.add(String(it.ref_id));
+    }
+    return ids;
+  }, [c]);
 
   const materials = useQuery({
     queryKey: ["materials-picker-all"],
@@ -511,15 +525,24 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </Button>
           <Button
             variant="contained"
+            disabled={creatingProject}
             sx={{ whiteSpace: "nowrap" }}
             onClick={async () => {
-              const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
-              qc.invalidateQueries({ queryKey: ["projects"] });
-              toast(t("Изделие создано из идеи"));
-              void navigate({ to: "/projects/$id", params: { id: p.id } });
+              if (creatingProjectRef.current) return;
+              creatingProjectRef.current = true;
+              setCreatingProject(true);
+              try {
+                const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
+                qc.invalidateQueries({ queryKey: ["projects"] });
+                toast(t("Изделие создано из идеи"));
+                void navigate({ to: "/projects/$id", params: { id: p.id } });
+              } finally {
+                creatingProjectRef.current = false;
+                setCreatingProject(false);
+              }
             }}
           >
-            {t("Создать изделие")}
+            {creatingProject ? t("Сохранение…") : t("Создать изделие")}
           </Button>
         </Stack>
       </Stack>
@@ -782,26 +805,56 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 </Box>
               )}
               <Grid container spacing={1} sx={{ maxHeight: "48dvh", overflowY: "auto" }}>
-                {filteredMaterials.map((m: AnyRec) => (
-                  <Grid key={m.id} size={{ xs: 4 }}>
-                    <Card>
-                      <CardActionArea
-                        onClick={async () => {
-                          await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
-                          setAddOpen(false);
-                          invalidate();
-                        }}
-                      >
-                        <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="4 / 5" />
-                        <Box sx={{ p: 0.75 }}>
-                          <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
-                            {m.name}
-                          </Typography>
-                        </Box>
-                      </CardActionArea>
-                    </Card>
-                  </Grid>
-                ))}
+                {filteredMaterials.map((m: AnyRec) => {
+                  const alreadyAdded = existingMaterialIds.has(String(m.id));
+                  return (
+                    <Grid key={m.id} size={{ xs: 4 }}>
+                      <Card sx={{ height: "100%", opacity: alreadyAdded ? 0.65 : 1 }}>
+                        <CardActionArea
+                          disabled={alreadyAdded || addingItem}
+                          onClick={async () => {
+                            if (addingItemRef.current || alreadyAdded) return;
+                            addingItemRef.current = true;
+                            setAddingItem(true);
+                            try {
+                              await post(`/api/v1/collections/${id}/items`, { kind: "material", ref_id: m.id });
+                              setAddOpen(false);
+                              invalidate();
+                            } finally {
+                              addingItemRef.current = false;
+                              setAddingItem(false);
+                            }
+                          }}
+                        >
+                          <Box sx={{ position: "relative" }}>
+                            <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="4 / 5" />
+                            {alreadyAdded && (
+                              <Chip
+                                size="small"
+                                label={t("Уже в идее")}
+                                sx={{
+                                  position: "absolute",
+                                  top: 4,
+                                  left: 4,
+                                  height: 20,
+                                  fontSize: "0.625rem",
+                                  fontWeight: 600,
+                                  bgcolor: theme.md3.primaryContainer,
+                                  color: theme.md3.onPrimaryContainer,
+                                }}
+                              />
+                            )}
+                          </Box>
+                          <Box sx={{ p: 0.75 }}>
+                            <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                              {m.name}
+                            </Typography>
+                          </Box>
+                        </CardActionArea>
+                      </Card>
+                    </Grid>
+                  );
+                })}
                 {filteredMaterials.length === 0 && (
                   <Grid size={{ xs: 12 }}>
                     <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 3 }}>
@@ -814,31 +867,77 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
 
           {tab === "photo" && (
-            <Button
-              component="label"
-              variant="outlined"
-              startIcon={<PhotoCameraOutlinedIcon />}
-              sx={{ py: 4, borderStyle: "dashed" }}
-            >
-              {t("Загрузить фото референса")}
-              <input
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  const media = await uploadMedia(f, "collection", id);
-                  await post(`/api/v1/collections/${id}/items`, {
-                    kind: "media",
-                    media_id: media.id,
-                    title: f.name,
-                  });
-                  setAddOpen(false);
-                  invalidate();
+            photoUpload ? (
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: "16px",
+                  border: `1px dashed ${theme.palette.primary.main}`,
+                  bgcolor: theme.md3.surfaceContainerLow,
                 }}
-              />
-            </Button>
+              >
+                <Stack spacing={1.5} alignItems="center">
+                  <Box
+                    component="img"
+                    src={photoUpload.url}
+                    alt=""
+                    sx={{ width: "100%", maxHeight: 220, borderRadius: "12px", objectFit: "cover" }}
+                  />
+                  <Stack spacing={0.75} sx={{ width: "100%" }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600, textAlign: "center" }}>
+                      {photoUpload.phase === "processing"
+                        ? t("Обработка…")
+                        : `${t("Загрузка иллюстрации…")} ${photoUpload.percent}%`}
+                    </Typography>
+                    <LinearProgress
+                      variant={photoUpload.phase === "processing" ? "indeterminate" : "determinate"}
+                      value={photoUpload.percent}
+                      sx={{ height: 6, borderRadius: 99 }}
+                    />
+                  </Stack>
+                </Stack>
+              </Box>
+            ) : (
+              <Button
+                component="label"
+                variant="outlined"
+                startIcon={<PhotoCameraOutlinedIcon />}
+                sx={{ py: 4, borderStyle: "dashed" }}
+              >
+                {t("Загрузить фото референса")}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    const previewUrl = URL.createObjectURL(f);
+                    setPhotoUpload({ url: previewUrl, percent: 0, phase: "uploading" });
+                    try {
+                      const media = await uploadMedia(f, "collection", id, (prog) => {
+                        setPhotoUpload((prev) => (prev ? { ...prev, ...prog } : null));
+                      });
+                      await post(`/api/v1/collections/${id}/items`, {
+                        kind: "media",
+                        media_id: media.id,
+                        title: f.name,
+                      });
+                      setAddOpen(false);
+                      invalidate();
+                    } finally {
+                      setPhotoUpload(null);
+                      try {
+                        URL.revokeObjectURL(previewUrl);
+                      } catch {
+                        /* noop */
+                      }
+                    }
+                  }}
+                />
+              </Button>
+            )
           )}
 
           {tab === "link" && (

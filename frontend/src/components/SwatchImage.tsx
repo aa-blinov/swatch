@@ -1,6 +1,7 @@
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import TextureOutlinedIcon from "@mui/icons-material/TextureOutlined";
 import Box from "@mui/material/Box";
+import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import { useEffect, useRef, useState } from "react";
@@ -82,6 +83,13 @@ export function SwatchImage({
           bgcolor: theme.md3.surfaceContainer,
         }}
       >
+        {!loaded && (
+          <Skeleton
+            variant="rectangular"
+            animation="wave"
+            sx={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+          />
+        )}
         <Box
           ref={imgRef}
           component="img"
@@ -95,11 +103,12 @@ export function SwatchImage({
           sx={{
             position: "absolute",
             inset: 0,
+            zIndex: 1,
             width: "100%",
             height: "100%",
             objectFit: "cover",
             opacity: priority || loaded ? 1 : 0,
-            transition: priority ? "none" : "opacity 120ms ease",
+            transition: priority ? "none" : "opacity 160ms ease",
           }}
         />
       </Box>

@@ -59,6 +59,7 @@ import { Logo } from "./Logo";
 import { OnboardingDialog } from "./OnboardingDialog";
 import { ResponsiveSheet } from "./ResponsiveSheet";
 import { ToastHost } from "./ToastHost";
+import { UploadProgressHost } from "./UploadProgressHost";
 
 const RAIL_WIDTH = 88;
 
@@ -391,7 +392,7 @@ export function AppShell() {
               borderRadius: 2,
             }}
           >
-            <Logo size={38} />
+            <Logo size={46} />
           </Box>
 
           <Stack spacing={1} sx={{ width: "100%", px: 1, mt: 1 }}>
@@ -516,15 +517,24 @@ export function AppShell() {
                   color: "inherit",
                 }}
               >
-                <Logo size={30} />
-                <Typography
-                  variant="h4"
-                  component="span"
-                  noWrap
-                  sx={{ fontWeight: 700, letterSpacing: "-0.01em", whiteSpace: "nowrap" }}
-                >
-                  {t("brand.name")}
-                </Typography>
+                <Logo size={36} />
+                <Stack spacing={0} sx={{ minWidth: 0, textAlign: "left" }}>
+                  <Typography
+                    component="span"
+                    noWrap
+                    sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.15, letterSpacing: "-0.01em", whiteSpace: "nowrap" }}
+                  >
+                    {t("brand.shortName")}
+                  </Typography>
+                  <Typography
+                    component="span"
+                    noWrap
+                    color="text.secondary"
+                    sx={{ fontSize: "0.6875rem", fontWeight: 500, lineHeight: 1.15, whiteSpace: "nowrap" }}
+                  >
+                    {t("brand.subtitle")}
+                  </Typography>
+                </Stack>
               </Box>
             )}
             {isDesktop && (
@@ -1157,6 +1167,7 @@ export function AppShell() {
         onOpenTimer={() => setTimerSheetOpen(true)}
       />
 
+      <UploadProgressHost bottomOffset={session ? 156 : 88} />
       <ToastHost bottomOffset={session ? 156 : 88} />
     </Box>
   );

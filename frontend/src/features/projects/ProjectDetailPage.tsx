@@ -24,6 +24,7 @@ import CardActionArea from "@mui/material/CardActionArea";
 import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -57,6 +58,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
+import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { formatEditableDecimal, mmToCm, parseDecimal } from "../../lib/decimal";
@@ -86,10 +88,14 @@ function AddMaterialDialog({
   projectId,
   open,
   onClose,
+  projectCompleted = false,
+  existingMaterialIds = [],
 }: {
   projectId: string;
   open: boolean;
   onClose: () => void;
+  projectCompleted?: boolean;
+  existingMaterialIds?: string[];
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -111,6 +117,9 @@ function AddMaterialDialog({
   const [tempName, setTempName] = useState("");
   const [tempCost, setTempCost] = useState("");
   const [tempUnit, setTempUnit] = useState("m");
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const existingSet = useMemo(() => new Set(existingMaterialIds.map(String)), [existingMaterialIds]);
 
   const reset = () => {
     setSelected(null);
@@ -123,8 +132,12 @@ function AddMaterialDialog({
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["project", projectId] });
+    qc.invalidateQueries({ queryKey: ["projects"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["materials-picker-all"] });
+    qc.invalidateQueries({ queryKey: ["orders"] });
+    qc.invalidateQueries({ queryKey: ["analytics"] });
   };
 
   const filteredItems = useMemo(() => {
@@ -198,18 +211,36 @@ function AddMaterialDialog({
               <Grid container spacing={1} sx={{ maxHeight: "48dvh", overflowY: "auto" }}>
                 {filteredItems.map((m) => {
                   const empty = Number(m.free_qty || 0) <= 0;
+                  const alreadyIn = existingSet.has(String(m.id));
                   return (
                     <Grid key={m.id} size={{ xs: 4 }}>
-                      <Card sx={{ height: "100%" }}>
+                      <Card sx={{ height: "100%", opacity: alreadyIn ? 0.6 : 1 }}>
                         <CardActionArea
+                          disabled={alreadyIn}
                           onClick={() => {
+                            if (alreadyIn) return;
                             setSelected(m);
                             setReserve(Number(m.free_qty || 0) > 0);
                           }}
                         >
                           <Box sx={{ position: "relative" }}>
                             <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="4 / 5" />
-                            {empty && (
+                            {alreadyIn ? (
+                              <Chip
+                                size="small"
+                                label={t("Уже в изделии")}
+                                sx={{
+                                  position: "absolute",
+                                  top: 4,
+                                  left: 4,
+                                  height: 20,
+                                  fontSize: "0.625rem",
+                                  fontWeight: 600,
+                                  bgcolor: theme.md3.primaryContainer,
+                                  color: theme.md3.onPrimaryContainer,
+                                }}
+                              />
+                            ) : empty ? (
                               <Chip
                                 size="small"
                                 label={t("нет в наличии")}
@@ -223,7 +254,7 @@ function AddMaterialDialog({
                                   color: theme.md3.onErrorContainer,
                                 }}
                               />
-                            )}
+                            ) : null}
                           </Box>
                           <Box sx={{ p: 0.75 }}>
                             <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
@@ -280,7 +311,7 @@ function AddMaterialDialog({
                     onChange={(e) => setReserve(e.target.checked)}
                   />
                 }
-                label={t("Зарезервировать под это изделие")}
+                label={projectCompleted ? t("Сразу списать со склада в расход") : t("Зарезервировать под это изделие")}
               />
               <Stack direction="row" spacing={1.25}>
                 <Button variant="outlined" fullWidth onClick={() => setSelected(null)}>
@@ -289,32 +320,51 @@ function AddMaterialDialog({
                 <Button
                   variant="contained"
                   fullWidth
-                  disabled={!parseDecimal(qty)}
+                  disabled={submitting || !parseDecimal(qty)}
                   onClick={async () => {
+                    if (submittingRef.current) return;
                     const qVal = parseDecimal(qty);
                     if (qVal === null || qVal <= 0) return;
-                    const pm = await post<AnyRec>(`/api/v1/projects/${projectId}/materials`, {
-                      material_id: selected.id,
-                      planned_qty: String(qVal),
-                      unit: selected.base_unit,
-                      planned_unit_cost: selected.unit_cost || null,
-                    });
-                    if (reserve && Number(selected.free_qty || 0) > 0) {
-                      const reserveQty = Math.min(qVal, Number(selected.free_qty));
-                      await post("/api/v1/reservations", {
-                        project_id: projectId,
+                    submittingRef.current = true;
+                    setSubmitting(true);
+                    try {
+                      const pm = await post<AnyRec>(`/api/v1/projects/${projectId}/materials`, {
                         material_id: selected.id,
-                        qty: String(reserveQty),
+                        planned_qty: String(qVal),
                         unit: selected.base_unit,
-                        project_material_id: pm.id,
-                      }).catch((err: Error) => toast(err.message, "error"));
+                        planned_unit_cost: selected.unit_cost || null,
+                      });
+                      if (reserve && Number(selected.free_qty || 0) > 0) {
+                        const takeQty = Math.min(qVal, Number(selected.free_qty));
+                        if (projectCompleted) {
+                          await post(`/api/v1/projects/${projectId}/consumptions`, {
+                            material_id: selected.id,
+                            project_material_id: pm.id,
+                            actual_qty: String(takeQty),
+                            unit: selected.base_unit,
+                            idempotency_key: crypto.randomUUID(),
+                          }).catch((err: Error) => toast(err.message, "error"));
+                        } else {
+                          await post("/api/v1/reservations", {
+                            project_id: projectId,
+                            material_id: selected.id,
+                            qty: String(takeQty),
+                            unit: selected.base_unit,
+                            project_material_id: pm.id,
+                          }).catch((err: Error) => toast(err.message, "error"));
+                        }
+                      }
+                      reset();
+                      invalidate();
+                      onClose();
+                      toast(projectCompleted ? t("Материал добавлен, себестоимость обновлена") : t("Материал добавлен в изделие"));
+                    } finally {
+                      submittingRef.current = false;
+                      setSubmitting(false);
                     }
-                    reset();
-                    invalidate();
-                    toast(t("Материал добавлен в изделие"));
                   }}
                 >
-                  {t("Добавить")}
+                  {submitting ? t("Сохранение…") : t("Добавить")}
                 </Button>
               </Stack>
             </Stack>
@@ -362,23 +412,31 @@ function AddMaterialDialog({
             <Button
               variant="contained"
               fullWidth
-              disabled={!tempName.trim()}
+              disabled={submitting || !tempName.trim()}
               onClick={async () => {
-                const qVal = parseDecimal(qty) ?? 0;
-                const cVal = parseDecimal(tempCost);
-                await post(`/api/v1/projects/${projectId}/materials`, {
-                  temp_name: tempName.trim(),
-                  planned_qty: String(qVal),
-                  unit: tempUnit,
-                  planned_unit_cost: cVal !== null && cVal >= 0 ? String(cVal) : null,
-                });
-                reset();
-                invalidate();
-                onClose();
-                toast(t("Временная позиция добавлена и попадёт в список покупок"));
+                if (submittingRef.current) return;
+                submittingRef.current = true;
+                setSubmitting(true);
+                try {
+                  const qVal = parseDecimal(qty) ?? 0;
+                  const cVal = parseDecimal(tempCost);
+                  await post(`/api/v1/projects/${projectId}/materials`, {
+                    temp_name: tempName.trim(),
+                    planned_qty: String(qVal),
+                    unit: tempUnit,
+                    planned_unit_cost: cVal !== null && cVal >= 0 ? String(cVal) : null,
+                  });
+                  reset();
+                  invalidate();
+                  onClose();
+                  toast(t("Временная позиция добавлена и попадёт в список покупок"));
+                } finally {
+                  submittingRef.current = false;
+                  setSubmitting(false);
+                }
               }}
             >
-              {t("Добавить")}
+              {submitting ? t("Сохранение…") : t("Добавить")}
             </Button>
           </Stack>
         )}
@@ -441,9 +499,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [matMenu, setMatMenu] = useState<{ anchor: HTMLElement; pm: AnyRec } | null>(null);
 
   const [stageId, setStageId] = useState("");
-  const [manualOpen, setManualOpen] = useState(false);
+  const [manualStageId, setManualStageId] = useState("");
   const [manH, setManH] = useState("");
   const [manM, setManM] = useState("");
+  const [savingManual, setSavingManual] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
   const [rateInput, setRateInput] = useState("");
   const [editSid, setEditSid] = useState<string | null>(null);
@@ -455,6 +514,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [patternShare, setPatternShare] = useState("");
 
   const [journalText, setJournalText] = useState("");
+  const [coverUpload, setCoverUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
+  const [pendingGallery, setPendingGallery] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
+  const [journalUpload, setJournalUpload] = useState<{ percent: number; phase: "uploading" | "processing" } | null>(null);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => Promise<void> } | null>(null);
@@ -477,6 +539,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
     qc.invalidateQueries({ queryKey: ["projects"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
+    qc.invalidateQueries({ queryKey: ["orders"] });
+    qc.invalidateQueries({ queryKey: ["analytics"] });
     qc.invalidateQueries({ queryKey: ["active-session"] });
   };
 
@@ -541,8 +605,71 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const cost = p.cost;
   const finished = p.status === "completed";
+  const readOnly = p.status === "archived" || p.status === "cancelled";
+  const canEdit = !readOnly;
   const allowedNext = ALLOWED_PROJECT_TRANSITIONS[p.status] || [];
   const statusChoices = [p.status, ...allowedNext].filter((v, i, arr) => arr.indexOf(v) === i);
+
+  const manualTotalSeconds = Math.round(((parseDecimal(manH) || 0) * 60 + (parseDecimal(manM) || 0)) * 60);
+
+  const addQuickMinutes = (deltaMin: number) => {
+    const currentTotal = Math.round((parseDecimal(manH) || 0) * 60 + (parseDecimal(manM) || 0));
+    const nextTotal = Math.max(0, currentTotal + deltaMin);
+    const hrs = Math.floor(nextTotal / 60);
+    const mins = nextTotal % 60;
+    setManH(hrs > 0 ? String(hrs) : "");
+    setManM(mins > 0 ? String(mins) : "");
+  };
+
+  const submitManualTime = async () => {
+    if (manualTotalSeconds <= 0 || savingManual) {
+      if (manualTotalSeconds <= 0) toast(t("Укажите продолжительность"), "error");
+      return;
+    }
+    setSavingManual(true);
+    try {
+      await post("/api/v1/work-sessions/manual", {
+        project_id: id,
+        duration_seconds: manualTotalSeconds,
+        stage_id: manualStageId || null,
+      });
+      setManH("");
+      setManM("");
+      invalidate();
+      toast(finished ? t("Время добавлено, себестоимость обновлена") : t("Время добавлено"));
+    } catch (e) {
+      toastError(e, t("Не удалось добавить время"));
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
+  const confirmDeleteMaterial = (pm: AnyRec) => {
+    const done = consumedByPm[pm.id] || 0;
+    const reservedVal = Number(pm.reserved_qty || 0);
+    const isTempPm = !pm.material_id;
+    const unitLabel = UNITS[pm.unit] || pm.unit;
+    const title = isTempPm ? t("Удалить временный материал?") : t("Убрать материал из изделия?");
+    const text = done > 0
+      ? t("Списанные {{qty}} {{unit}} вернутся на склад, а себестоимость изделия пересчитается.", {
+          qty: num(done),
+          unit: unitLabel,
+        })
+      : isTempPm
+        ? t("Позиция будет убрана из изделия.")
+        : reservedVal > 0
+          ? t("Материал останется в каталоге, отложенный остаток вернётся на склад.")
+          : t("Материал останется в каталоге.");
+    setConfirm({
+      title,
+      text,
+      action: async () => {
+        await del(`/api/v1/projects/${id}/materials/${pm.id}`);
+        invalidate();
+        toast(done > 0 ? t("Материал убран, остаток возвращён на склад") : t("Материал удалён из изделия"));
+      },
+    });
+  };
 
   // Живой предварительный итог в окне завершения изделия (с учётом введённых значений!)
   const extraConsumedCost = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
@@ -761,11 +888,43 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 compact
                 borderRadius="14px"
               />
+              {coverUpload && (
+                <Box
+                  sx={{
+                    position: "absolute",
+                    inset: 0,
+                    borderRadius: "14px",
+                    overflow: "hidden",
+                    zIndex: 2,
+                  }}
+                >
+                  <Box component="img" src={coverUpload.url} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  <Box
+                    sx={{
+                      position: "absolute",
+                      inset: 0,
+                      bgcolor: "rgba(0,0,0,0.45)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <CircularProgress
+                      size={isDesktop ? 32 : 24}
+                      thickness={4.5}
+                      variant={coverUpload.phase === "processing" ? "indeterminate" : "determinate"}
+                      value={coverUpload.percent}
+                      sx={{ color: "#fff" }}
+                    />
+                  </Box>
+                </Box>
+              )}
               <Box
                 sx={{
                   position: "absolute",
                   bottom: 3,
                   right: 3,
+                  zIndex: 3,
                   width: { xs: 20, md: 30 },
                   height: { xs: 20, md: 30 },
                   borderRadius: "50%",
@@ -782,15 +941,28 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 type="file"
                 accept="image/*"
                 capture="environment"
+                disabled={!!coverUpload}
                 hidden
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) {
-                    await uploadMedia(f, "project", id);
+                  e.target.value = "";
+                  if (!f) return;
+                  const previewUrl = URL.createObjectURL(f);
+                  setCoverUpload({ url: previewUrl, percent: 0, phase: "uploading" });
+                  try {
+                    await uploadMedia(f, "project", id, (prog) => {
+                      setCoverUpload((prev) => (prev ? { ...prev, ...prog } : null));
+                    });
                     invalidate();
                     qc.invalidateQueries({ queryKey: ["project-media", id] });
+                  } finally {
+                    setCoverUpload(null);
+                    try {
+                      URL.revokeObjectURL(previewUrl);
+                    } catch {
+                      /* noop */
+                    }
                   }
-                  e.target.value = "";
                 }}
               />
             </Box>
@@ -1053,12 +1225,19 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {/* TAB 0: Материалы */}
       {tab === 0 && (
         <Stack spacing={1.75}>
-          {!finished && (
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="h3">{t("Материалы изделия")}</Typography>
-              <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={() => setAddMatOpen(true)}>
-                {t("Добавить")}
-              </Button>
+          {canEdit && (
+            <Stack spacing={0.5}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="h3">{t("Материалы изделия")}</Typography>
+                <Button variant="outlined" size="small" startIcon={<AddIcon />} onClick={() => setAddMatOpen(true)}>
+                  {t("Добавить")}
+                </Button>
+              </Stack>
+              {finished && (
+                <Typography variant="caption" color="text.secondary">
+                  {t("Можно добавлять и убирать материалы (свайп влево) — остатки и себестоимость пересчитаются.")}
+                </Typography>
+              )}
             </Stack>
           )}
           {!finished && (p.materials || []).some((pm: AnyRec) => Number(pm.planned_qty || 0) <= 0) && (
@@ -1087,7 +1266,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
               const deficit = !isTemp ? Math.max(0, uncovered - freeVal) : 0;
               const canReserve = !finished && !isTemp && uncovered > 0 && freeVal > 0;
                 return (
-                  <Card key={pm.id}>
+                  <SwipeToDeleteCard
+                    key={pm.id}
+                    disabled={!canEdit}
+                    deleteLabel={t("Удалить")}
+                    onDelete={() => confirmDeleteMaterial(pm)}
+                  >
+                  <Card>
                     <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
                       <Stack direction="row" spacing={1.5} alignItems={{ xs: "flex-start", md: "center" }}>
                         <Box
@@ -1215,8 +1400,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             )}
                           </Box>
                         </Box>
-                        {!finished && (
-                          <Stack direction="row" spacing={0.75} sx={{ display: { xs: "none", md: "flex" }, flexShrink: 0, alignItems: "center", minWidth: 324, justifyContent: "flex-end" }}>
+                        {canEdit && (
+                          <Stack direction="row" spacing={0.75} sx={{ display: { xs: "none", md: "flex" }, flexShrink: 0, alignItems: "center", minWidth: finished ? 212 : 324, justifyContent: "flex-end" }}>
                             <Button
                               size="small"
                               variant="outlined"
@@ -1249,28 +1434,30 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 >
                                   {t("Потрачено")}
                                 </Button>
-                                <Button
-                                  size="small"
-                                  variant={canReserve ? "contained" : "outlined"}
-                                  disabled={freeVal <= 0}
-                                  aria-label={t("Отложить")}
-                                  sx={{ minWidth: 104, px: 1.5, whiteSpace: "nowrap" }}
-                                  onClick={() => {
-                                    setRowAction({ kind: "reserve", pm });
-                                    const rest = Math.max(0, plannedVal - reservedVal);
-                                    setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, freeVal)) : "");
-                                    setRowWaste("");
-                                    setRowBatchId("");
-                                    setRowCutId("");
-                                  }}
-                                >
-                                  {t("Отложить")}
-                                </Button>
+                                {!finished && (
+                                  <Button
+                                    size="small"
+                                    variant={canReserve ? "contained" : "outlined"}
+                                    disabled={freeVal <= 0}
+                                    aria-label={t("Отложить")}
+                                    sx={{ minWidth: 104, px: 1.5, whiteSpace: "nowrap" }}
+                                    onClick={() => {
+                                      setRowAction({ kind: "reserve", pm });
+                                      const rest = Math.max(0, plannedVal - reservedVal);
+                                      setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, freeVal)) : "");
+                                      setRowWaste("");
+                                      setRowBatchId("");
+                                      setRowCutId("");
+                                    }}
+                                  >
+                                    {t("Отложить")}
+                                  </Button>
+                                )}
                               </>
                             )}
                           </Stack>
                         )}
-                        {!finished && (
+                        {canEdit && (
                           <IconButton
                             size="small"
                             color="default"
@@ -1282,7 +1469,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         )}
                       </Stack>
 
-                      {!finished && (() => {
+                      {canEdit && (() => {
                         const openRowAction = (kind: "plan" | "reserve" | "consume") => {
                           setRowAction({ kind, pm });
                           if (kind === "plan") {
@@ -1297,6 +1484,42 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           setRowBatchId("");
                           setRowCutId("");
                         };
+                        if (finished) {
+                          const canConsume = !isTemp && actualVal > 0;
+                          return (
+                            <Stack direction="row" spacing={0.75} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                              {(isTemp || !canConsume) ? (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={() => openRowAction("plan")}
+                                  sx={{ whiteSpace: "nowrap" }}
+                                >
+                                  {t("План")}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  aria-label={t("Записать расход")}
+                                  onClick={() => openRowAction("consume")}
+                                  sx={{
+                                    whiteSpace: "nowrap",
+                                    ...(done === 0
+                                      ? {
+                                          bgcolor: theme.md3.primaryContainer,
+                                          color: theme.md3.onPrimaryContainer,
+                                          "&:hover": { bgcolor: theme.md3.primaryContainer },
+                                        }
+                                      : {}),
+                                  }}
+                                >
+                                  {t("Потрачено")}
+                                </Button>
+                              )}
+                            </Stack>
+                          );
+                        }
                         const showConsumeAndReserve = !isTemp && canReserve && actualVal > 0;
                         const showConsumeOnly = !isTemp && !canReserve && actualVal > 0 && reservedVal > 0;
                         const showReserveOnly = !isTemp && canReserve && actualVal <= 0;
@@ -1373,6 +1596,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       })()}
                     </CardContent>
                   </Card>
+                  </SwipeToDeleteCard>
                 );
             })
           )}
@@ -1394,38 +1618,49 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       : t("ставка не задана")
                   }
                   onClick={
-                    finished
-                      ? undefined
-                      : () => {
+                    canEdit
+                      ? () => {
                           setRateInput(p.hourly_rate != null ? formatEditableDecimal(p.hourly_rate) : "");
                           setRateOpen(true);
                         }
+                      : undefined
                   }
                 />
               </Stack>
 
-              <Grid container spacing={1.5} sx={{ mb: 2 }}>
-                <Grid size={{ xs: 6 }}>
-                  <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
-                    <Typography variant="h2" className="tabular-nums">
-                      {clock(elapsedNow)}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {t("Текущая сессия")}
-                    </Typography>
-                  </Box>
+              {finished ? (
+                <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                  <Typography variant="h2" className="tabular-nums">
+                    {durationRu(p.total_work_seconds || 0)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t("Всего над изделием")}
+                  </Typography>
+                </Box>
+              ) : (
+                <Grid container spacing={1.5} sx={{ mb: 2 }}>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                      <Typography variant="h2" className="tabular-nums">
+                        {clock(elapsedNow)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t("Текущая сессия")}
+                      </Typography>
+                    </Box>
+                  </Grid>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                      <Typography variant="h2" className="tabular-nums">
+                        {durationRu(p.total_work_seconds || 0)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t("Всего над изделием")}
+                      </Typography>
+                    </Box>
+                  </Grid>
                 </Grid>
-                <Grid size={{ xs: 6 }}>
-                  <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
-                    <Typography variant="h2" className="tabular-nums">
-                      {durationRu(p.total_work_seconds || 0)}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {t("Всего над изделием")}
-                    </Typography>
-                  </Box>
-                </Grid>
-              </Grid>
+              )}
 
               {!finished && (
                 <Stack spacing={1.5}>
@@ -1483,18 +1718,109 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         </Button>
                       </>
                     )}
-                    <Button variant="text" startIcon={<AddIcon />} onClick={() => setManualOpen(true)}>
-                      {t("Добавить время вручную")}
-                    </Button>
                   </Stack>
                 </Stack>
               )}
             </CardContent>
           </Card>
 
+          {canEdit && (
+            <Card>
+              <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+                <Stack spacing={1.5}>
+                  <Box>
+                    <Typography variant="h4">{t("Записать время без таймера")}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {t("Укажите потраченное время напрямую, без запуска таймера")}
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1.25}>
+                    <TextField
+                      size="small"
+                      label={t("Часы")}
+                      value={manH}
+                      onChange={(e) => setManH(e.target.value)}
+                      slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                      fullWidth
+                    />
+                    <TextField
+                      size="small"
+                      label={t("Минуты")}
+                      value={manM}
+                      onChange={(e) => setManM(e.target.value)}
+                      slotProps={{ htmlInput: { inputMode: "numeric" } }}
+                      fullWidth
+                    />
+                  </Stack>
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                    {[
+                      { label: t("+15 мин"), min: 15 },
+                      { label: t("+30 мин"), min: 30 },
+                      { label: t("+1 ч"), min: 60 },
+                      { label: t("+2 ч"), min: 120 },
+                    ].map((chip) => (
+                      <Chip
+                        key={chip.min}
+                        size="small"
+                        clickable
+                        label={chip.label}
+                        onClick={() => addQuickMinutes(chip.min)}
+                        sx={{
+                          bgcolor: theme.md3.surfaceContainer,
+                          color: theme.md3.onSurface,
+                          fontWeight: 500,
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="manual-stage-label">{t("Этап работы")}</InputLabel>
+                    <Select
+                      labelId="manual-stage-label"
+                      label={t("Этап работы")}
+                      value={manualStageId}
+                      onChange={(e) => setManualStageId(String(e.target.value))}
+                    >
+                      <MenuItem value="">{t("Без этапа")}</MenuItem>
+                      {(stages.data || []).map((s: AnyRec) => (
+                        <MenuItem key={s.id} value={s.id}>
+                          {s.name}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center">
+                    {(manH || manM) && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        onClick={() => {
+                          setManH("");
+                          setManM("");
+                        }}
+                      >
+                        {t("Очистить")}
+                      </Button>
+                    )}
+                    <Button
+                      variant="contained"
+                      disabled={manualTotalSeconds <= 0 || savingManual}
+                      onClick={() => void submitManualTime()}
+                    >
+                      {savingManual ? t("Сохранение…") : t("Добавить время")}
+                    </Button>
+                  </Stack>
+                </Stack>
+              </CardContent>
+            </Card>
+          )}
+
           {(p.sessions || []).length > 0 && (
             <Card>
               <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+                <Typography variant="h4" sx={{ mb: 1 }}>
+                  {t("История записей")}
+                </Typography>
                 <List disablePadding>
                   {p.sessions.map((s: AnyRec, i: number) => (
                     <ListItem
@@ -1502,7 +1828,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       divider={i < p.sessions.length - 1}
                       disableGutters
                       secondaryAction={
-                        !finished && s.status === "completed" ? (
+                        canEdit && s.status === "completed" ? (
                           <Stack direction="row" spacing={0.5}>
                             <IconButton
                               size="small"
@@ -1725,14 +2051,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 {t("Дополнительные расходы")}
               </Typography>
               {(p.expenses || []).length > 0 && (
-                <List disablePadding sx={{ mb: finished ? 0 : 1.5 }}>
+                <List disablePadding sx={{ mb: canEdit ? 1.5 : 0 }}>
                   {p.expenses.map((ex: AnyRec, i: number) => (
                     <ListItem
                       key={ex.id}
                       divider={i < p.expenses.length - 1}
                       disableGutters
                       secondaryAction={
-                        !finished ? (
+                        canEdit ? (
                           <IconButton
                             size="small"
                             color="default"
@@ -1759,7 +2085,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   ))}
                 </List>
               )}
-              {!finished && (
+              {canEdit && (
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
                   <TextField
                     size="small"
@@ -1820,7 +2146,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         divider={i < p.pattern_links.length - 1}
                         disableGutters
                         secondaryAction={
-                          !finished ? (
+                          canEdit ? (
                             <IconButton
                               size="small"
                               color="default"
@@ -1851,7 +2177,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   })}
                 </List>
               )}
-              {!finished && (patternsQuery.data || []).length > 0 && (
+              {canEdit && (patternsQuery.data || []).length > 0 && (
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
                   <FormControl size="small" fullWidth>
                     <InputLabel id="link-pattern-label">{t("Выкройка")}</InputLabel>
@@ -1909,18 +2235,41 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                 <Typography variant="h3">{t("Галерея")}</Typography>
-                <Button component="label" size="small" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
-                  {t("Добавить фото")}
+                <Button
+                  component="label"
+                  size="small"
+                  variant="outlined"
+                  disabled={pendingGallery.length > 0}
+                  startIcon={pendingGallery.length > 0 ? <CircularProgress size={16} /> : <PhotoCameraOutlinedIcon />}
+                >
+                  {pendingGallery.length > 0 ? t("Загрузка…") : t("Добавить фото")}
                   <input
                     type="file"
                     accept="image/*"
                     multiple
+                    disabled={pendingGallery.length > 0}
                     hidden
                     onChange={async (e) => {
-                      for (const f of Array.from(e.target.files || [])) {
-                        await uploadMedia(f, "project", id);
-                      }
+                      const files = Array.from(e.target.files || []);
                       e.target.value = "";
+                      if (!files.length) return;
+                      for (const f of files) {
+                        const tempId = crypto.randomUUID();
+                        const previewUrl = URL.createObjectURL(f);
+                        setPendingGallery((prev) => [...prev, { id: tempId, url: previewUrl, percent: 0, phase: "uploading" }]);
+                        try {
+                          await uploadMedia(f, "project", id, (prog) => {
+                            setPendingGallery((prev) => prev.map((x) => (x.id === tempId ? { ...x, ...prog } : x)));
+                          });
+                        } finally {
+                          setPendingGallery((prev) => prev.filter((x) => x.id !== tempId));
+                          try {
+                            URL.revokeObjectURL(previewUrl);
+                          } catch {
+                            /* noop */
+                          }
+                        }
+                      }
                       qc.invalidateQueries({ queryKey: ["project-media", id] });
                       invalidate();
                       toast(t("Фотографии добавлены в галерею"));
@@ -1928,12 +2277,50 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   />
                 </Button>
               </Stack>
-              {gallery.length === 0 ? (
+              {gallery.length === 0 && pendingGallery.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   {t("Пока нет фото")}
                 </Typography>
               ) : (
                 <Grid container spacing={1}>
+                  {pendingGallery.map((pg) => (
+                    <Grid key={pg.id} size={{ xs: 4, sm: 3 }}>
+                      <Box
+                        sx={{
+                          position: "relative",
+                          aspectRatio: "1 / 1",
+                          borderRadius: "12px",
+                          overflow: "hidden",
+                          border: `1px solid ${theme.palette.primary.main}`,
+                        }}
+                      >
+                        <Box component="img" src={pg.url} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        <Box
+                          sx={{
+                            position: "absolute",
+                            inset: 0,
+                            bgcolor: "rgba(0,0,0,0.48)",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 0.5,
+                          }}
+                        >
+                          <CircularProgress
+                            size={28}
+                            thickness={4.5}
+                            variant={pg.phase === "processing" ? "indeterminate" : "determinate"}
+                            value={pg.percent}
+                            sx={{ color: "#fff" }}
+                          />
+                          <Typography variant="caption" sx={{ color: "#fff", fontWeight: 600 }}>
+                            {pg.phase === "processing" ? "…" : `${pg.percent}%`}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </Grid>
+                  ))}
                   {gallery.map((x, i) => (
                     <Grid key={x.id} size={{ xs: 4, sm: 3 }}>
                       <Box sx={{ position: "relative" }}>
@@ -2012,25 +2399,43 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   fullWidth
                 />
                 <Stack direction="row" spacing={1} justifyContent="flex-end">
-                  <Button component="label" variant="outlined" size="small" startIcon={<PhotoCameraOutlinedIcon />}>
-                    {t("Фото этапа")}
+                  <Button
+                    component="label"
+                    variant="outlined"
+                    size="small"
+                    disabled={!!journalUpload}
+                    startIcon={journalUpload ? <CircularProgress size={16} /> : <PhotoCameraOutlinedIcon />}
+                  >
+                    {journalUpload
+                      ? journalUpload.phase === "processing"
+                        ? t("Обработка…")
+                        : `${t("Загрузка…")} ${journalUpload.percent}%`
+                      : t("Фото этапа")}
                     <input
                       type="file"
                       accept="image/*"
                       capture="environment"
+                      disabled={!!journalUpload}
                       hidden
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
-                        if (!f) return;
-                        const media = await uploadMedia(f, "project", id);
-                        await post(`/api/v1/projects/${id}/journal`, {
-                          text: t("Фотография этапа"),
-                          kind: "photo",
-                          media_ids: [media.id],
-                        });
                         e.target.value = "";
-                        qc.invalidateQueries({ queryKey: ["project-media", id] });
-                        invalidate();
+                        if (!f) return;
+                        setJournalUpload({ percent: 0, phase: "uploading" });
+                        try {
+                          const media = await uploadMedia(f, "project", id, (prog) => {
+                            setJournalUpload(prog);
+                          });
+                          await post(`/api/v1/projects/${id}/journal`, {
+                            text: t("Фотография этапа"),
+                            kind: "photo",
+                            media_ids: [media.id],
+                          });
+                          qc.invalidateQueries({ queryKey: ["project-media", id] });
+                          invalidate();
+                        } finally {
+                          setJournalUpload(null);
+                        }
                       }}
                     />
                   </Button>
@@ -2393,7 +2798,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         open={Boolean(matMenu)}
         onClose={() => setMatMenu(null)}
       >
-        {matMenu?.pm && !finished && (
+        {matMenu?.pm && canEdit && (
           <MenuItem
             onClick={() => {
               const targetPm = matMenu.pm;
@@ -2411,7 +2816,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <ListItemText>{t("План")}</ListItemText>
           </MenuItem>
         )}
-        {matMenu?.pm?.material_id && !finished && Number(matMenu.pm.free_qty || 0) > 0 && (
+        {matMenu?.pm?.material_id && canEdit && !finished && Number(matMenu.pm.free_qty || 0) > 0 && (
           <MenuItem
             onClick={() => {
               const targetPm = matMenu.pm;
@@ -2430,7 +2835,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <ListItemText>{t("Отложить")}</ListItemText>
           </MenuItem>
         )}
-        {matMenu?.pm?.material_id && !finished && Number(matMenu.pm.actual_qty || 0) > 0 && (
+        {matMenu?.pm?.material_id && canEdit && Number(matMenu.pm.actual_qty || 0) > 0 && (
           <MenuItem
             onClick={() => {
               const targetPm = matMenu.pm;
@@ -2448,24 +2853,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <ListItemText>{t("Потрачено")}</ListItemText>
           </MenuItem>
         )}
-        {matMenu?.pm && !finished && <Divider />}
+        {matMenu?.pm && canEdit && <Divider />}
         <MenuItem
           onClick={() => {
             const targetPm = matMenu?.pm;
             setMatMenu(null);
             if (!targetPm) return;
-            const isTempPm = !targetPm.material_id;
-            setConfirm({
-              title: isTempPm ? t("Удалить временный материал?") : t("Убрать материал из изделия?"),
-              text: isTempPm
-                ? t("Позиция будет убрана из изделия.")
-                : t("Материал останется в каталоге, отложенный остаток вернётся на склад."),
-              action: async () => {
-                await del(`/api/v1/projects/${id}/materials/${targetPm.id}`);
-                invalidate();
-                toast(t("Материал удалён из изделия"));
-              },
-            });
+            confirmDeleteMaterial(targetPm);
           }}
         >
           <ListItemIcon>
@@ -2473,7 +2867,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </ListItemIcon>
           <ListItemText
             primary={t("Убрать из изделия")}
-            secondary={matMenu?.pm?.material_id ? t("Отложенное вернётся на склад") : undefined}
+            secondary={
+              matMenu?.pm && (consumedByPm[matMenu.pm.id] || 0) > 0
+                ? t("Вернёт {{qty}} {{unit}} на склад", {
+                    qty: num(consumedByPm[matMenu.pm.id]),
+                    unit: UNITS[matMenu.pm.unit] || matMenu.pm.unit,
+                  })
+                : matMenu?.pm?.material_id && Number(matMenu.pm.reserved_qty || 0) > 0
+                  ? t("Отложенное вернётся на склад")
+                  : undefined
+            }
           />
         </MenuItem>
       </Menu>
@@ -2512,44 +2915,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
           helperText={t("Новые сессии возьмут эту ставку. Уже записанное время и завершённые изделия не изменятся.")}
           fullWidth
         />
-      </ResponsiveSheet>
-
-      {/* Время вручную */}
-      <ResponsiveSheet
-        open={manualOpen}
-        onClose={() => setManualOpen(false)}
-        title={t("Добавить время вручную")}
-        maxWidth="xs"
-        footer={
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={async () => {
-              const secs = ((parseDecimal(manH) || 0) * 60 + (parseDecimal(manM) || 0)) * 60;
-              if (secs <= 0) {
-                toast(t("Укажите продолжительность"), "error");
-                return;
-              }
-              await post("/api/v1/work-sessions/manual", {
-                project_id: id,
-                duration_seconds: Math.round(secs),
-                stage_id: stageId || null,
-              });
-              setManH("");
-              setManM("");
-              setManualOpen(false);
-              invalidate();
-              toast(t("Время добавлено"));
-            }}
-          >
-            {t("Добавить")}
-          </Button>
-        }
-      >
-        <Stack direction="row" spacing={1.5}>
-          <TextField label={t("Часы")} value={manH} onChange={(e) => setManH(e.target.value)} slotProps={{ htmlInput: { inputMode: "numeric" } }} fullWidth />
-          <TextField label={t("Минуты")} value={manM} onChange={(e) => setManM(e.target.value)} slotProps={{ htmlInput: { inputMode: "numeric" } }} fullWidth />
-        </Stack>
       </ResponsiveSheet>
 
       {/* Исправить завершённую сессию */}
@@ -2661,7 +3026,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </Stack>
       </ResponsiveSheet>
 
-      <AddMaterialDialog projectId={id} open={addMatOpen} onClose={() => setAddMatOpen(false)} />
+      <AddMaterialDialog
+        projectId={id}
+        open={addMatOpen}
+        onClose={() => setAddMatOpen(false)}
+        projectCompleted={finished}
+        existingMaterialIds={(p.materials || []).map((x: AnyRec) => x.material_id).filter(Boolean)}
+      />
 
       {galleryIndex !== null && gallery.length > 0 && (
         <Lightbox

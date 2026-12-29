@@ -19,6 +19,7 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
@@ -99,6 +100,29 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const [newIdeaName, setNewIdeaName] = useState("");
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmPhotoId, setConfirmPhotoId] = useState<string | null>(null);
+  const [pendingPhotos, setPendingPhotos] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
+
+  const handleUploadMaterialPhotos = async (files: File[]) => {
+    for (const f of files) {
+      const tempId = crypto.randomUUID();
+      const previewUrl = URL.createObjectURL(f);
+      setPendingPhotos((prev) => [...prev, { id: tempId, url: previewUrl, percent: 0, phase: "uploading" }]);
+      try {
+        await uploadMedia(f, "material", id, (prog) => {
+          setPendingPhotos((prev) => prev.map((x) => (x.id === tempId ? { ...x, ...prog } : x)));
+        });
+      } finally {
+        setPendingPhotos((prev) => prev.filter((x) => x.id !== tempId));
+        try {
+          URL.revokeObjectURL(previewUrl);
+        } catch {
+          /* noop */
+        }
+      }
+    }
+    invalidate();
+    if (files.length > 0) toast(t("Фотографии добавлены"));
+  };
 
   const collections = useQuery({
     queryKey: ["collections"],
@@ -436,8 +460,43 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     />
                   </Box>
                 ))}
+                {pendingPhotos.map((pp) => (
+                  <Box
+                    key={pp.id}
+                    sx={{
+                      position: "relative",
+                      width: 40,
+                      height: 40,
+                      borderRadius: "10px",
+                      overflow: "hidden",
+                      flexShrink: 0,
+                      border: `1px solid ${theme.palette.primary.main}`,
+                    }}
+                  >
+                    <Box component="img" src={pp.url} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    <Box
+                      sx={{
+                        position: "absolute",
+                        inset: 0,
+                        bgcolor: "rgba(0,0,0,0.45)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <CircularProgress
+                        size={20}
+                        thickness={4.5}
+                        variant={pp.phase === "processing" ? "indeterminate" : "determinate"}
+                        value={pp.percent}
+                        sx={{ color: "#fff" }}
+                      />
+                    </Box>
+                  </Box>
+                ))}
                 <IconButton
                   component="label"
+                  disabled={pendingPhotos.length > 0}
                   aria-label={t("Добавить фотографии")}
                   sx={{
                     width: 40,
@@ -449,19 +508,17 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     border: `1px dashed ${theme.md3.outline}`,
                   }}
                 >
-                  <PhotoCameraOutlinedIcon fontSize="small" />
+                  {pendingPhotos.length > 0 ? <CircularProgress size={18} /> : <PhotoCameraOutlinedIcon fontSize="small" />}
                   <input
                     type="file"
                     accept="image/*"
                     multiple
+                    disabled={pendingPhotos.length > 0}
                     hidden
                     onChange={async (e) => {
-                      for (const f of Array.from(e.target.files || [])) {
-                        await uploadMedia(f, "material", id);
-                      }
+                      const files = Array.from(e.target.files || []);
                       e.target.value = "";
-                      invalidate();
-                      toast(t("Фотографии добавлены"));
+                      if (files.length) await handleUploadMaterialPhotos(files);
                     }}
                   />
                 </IconButton>
@@ -592,8 +649,43 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       />
                     </Box>
                   ))}
+                  {pendingPhotos.map((pp) => (
+                    <Box
+                      key={pp.id}
+                      sx={{
+                        position: "relative",
+                        width: 44,
+                        height: 44,
+                        borderRadius: "10px",
+                        overflow: "hidden",
+                        flexShrink: 0,
+                        border: `1px solid ${theme.palette.primary.main}`,
+                      }}
+                    >
+                      <Box component="img" src={pp.url} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      <Box
+                        sx={{
+                          position: "absolute",
+                          inset: 0,
+                          bgcolor: "rgba(0,0,0,0.45)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <CircularProgress
+                          size={22}
+                          thickness={4.5}
+                          variant={pp.phase === "processing" ? "indeterminate" : "determinate"}
+                          value={pp.percent}
+                          sx={{ color: "#fff" }}
+                        />
+                      </Box>
+                    </Box>
+                  ))}
                   <IconButton
                     component="label"
+                    disabled={pendingPhotos.length > 0}
                     aria-label={t("Добавить фотографии")}
                     sx={{
                       width: 44,
@@ -605,19 +697,17 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       border: `1px dashed ${theme.md3.outline}`,
                     }}
                   >
-                    <PhotoCameraOutlinedIcon fontSize="small" />
+                    {pendingPhotos.length > 0 ? <CircularProgress size={18} /> : <PhotoCameraOutlinedIcon fontSize="small" />}
                     <input
                       type="file"
                       accept="image/*"
                       multiple
+                      disabled={pendingPhotos.length > 0}
                       hidden
                       onChange={async (e) => {
-                        for (const f of Array.from(e.target.files || [])) {
-                          await uploadMedia(f, "material", id);
-                        }
+                        const files = Array.from(e.target.files || []);
                         e.target.value = "";
-                        invalidate();
-                        toast(t("Фотографии добавлены"));
+                        if (files.length) await handleUploadMaterialPhotos(files);
                       }}
                     />
                   </IconButton>

@@ -101,6 +101,17 @@ const layoutRoute = createRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
+  beforeLoad: async () => {
+    try {
+      await queryClient.ensureQueryData({
+        queryKey: ["auth-state"],
+        queryFn: () => get("/api/v1/auth/state"),
+        staleTime: 60_000,
+      });
+    } catch {
+      /* offline fallback */
+    }
+  },
   component: LoginPage,
 });
 

@@ -11,13 +11,13 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def client():
     with TestClient(app) as c:
         yield c
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def auth_client(client):
     r = client.post("/api/v1/auth/bootstrap",
                     json={"username": "owner", "password": "secret-password"})

@@ -1,5 +1,6 @@
 import { apiUrl, downloadBlob } from "../platform";
 import i18n from "./i18n";
+import { beginUpload, finishUpload, updateUpload } from "./uploadProgress";
 
 export class ApiError extends Error {
   code: string;
@@ -85,24 +86,73 @@ export const patch = <T>(path: string, body: unknown, init?: ApiRequestInit) =>
 export const del = <T>(path: string, init?: ApiRequestInit) =>
   api<T>(path, { ...init, method: "DELETE" });
 
-export async function uploadMedia(file: File, ownerType?: string, ownerId?: string) {
+export type UploadProgressInfo = {
+  percent: number;
+  phase: "uploading" | "processing";
+};
+
+export function uploadMedia(
+  file: File,
+  ownerType?: string,
+  ownerId?: string,
+  onProgress?: (info: UploadProgressInfo) => void,
+): Promise<AnyRec> {
   const form = new FormData();
   form.append("file", file);
   const qs = new URLSearchParams();
   if (ownerType) qs.set("owner_type", ownerType);
   if (ownerId) qs.set("owner_id", ownerId);
   const path = `/api/v1/media/upload${qs.toString() ? `?${qs}` : ""}`;
-  const headers = new Headers();
-  const token = csrfToken();
-  if (token) headers.set("X-CSRF-Token", token);
-  const res = await fetch(apiUrl(path), { method: "POST", body: form, headers, credentials: "same-origin" });
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    const message = data?.error?.message || i18n.t("Не удалось загрузить файл");
-    notifyError(message);
-    throw new ApiError(res.status, data?.error?.code || "upload_failed", message);
-  }
-  return res.json();
+  const uploadId = beginUpload(file);
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", apiUrl(path), true);
+    xhr.withCredentials = true;
+    const token = csrfToken();
+    if (token) xhr.setRequestHeader("X-CSRF-Token", token);
+
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable || e.total <= 0) return;
+      const percent = Math.min(99, Math.round((e.loaded / e.total) * 100));
+      updateUpload(uploadId, { percent, phase: "uploading" });
+      onProgress?.({ percent, phase: "uploading" });
+    };
+
+    xhr.upload.onload = () => {
+      updateUpload(uploadId, { percent: 100, phase: "processing" });
+      onProgress?.({ percent: 100, phase: "processing" });
+    };
+
+    xhr.onload = () => {
+      let data: AnyRec = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        finishUpload(uploadId, true);
+        resolve(data);
+        return;
+      }
+      const message = data?.error?.message || i18n.t("Не удалось загрузить файл");
+      finishUpload(uploadId, false);
+      notifyError(message);
+      reject(new ApiError(xhr.status, data?.error?.code || "upload_failed", message));
+    };
+
+    const handleNetFail = () => {
+      const message = i18n.t("Не удалось загрузить файл");
+      finishUpload(uploadId, false);
+      notifyError(message);
+      reject(new ApiError(0, "upload_failed", message));
+    };
+    xhr.onerror = handleNetFail;
+    xhr.onabort = handleNetFail;
+
+    xhr.send(form);
+  });
 }
 
 export async function downloadWithAuth(path: string, filename: string): Promise<boolean> {

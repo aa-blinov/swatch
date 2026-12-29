@@ -92,7 +92,13 @@ from app.services import inventory as inv
 from app.services.costing import money, project_cost
 from app.services.emailer import send_email
 from app.services.media import media_path, process_upload
-from app.services.projects import change_status, complete_project, duplicate_project, get_project
+from app.services.projects import (
+    change_status,
+    complete_project,
+    duplicate_project,
+    get_project,
+    refresh_cost_snapshot_if_completed,
+)
 from app.services.timer import (
     active_session,
     change_stage,
@@ -1192,6 +1198,9 @@ def patch_project(item_id: str, body: ProjectPatch, db: Session = Depends(get_db
             v = uq(v)
         setattr(p, k, v)
     p.version += 1
+    db.flush()
+    if "hourly_rate" in updates or "planned_duration_seconds" in updates:
+        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(p, project_extra(db, p))
 
@@ -1208,13 +1217,48 @@ def duplicate_project_ep(item_id: str, db: Session = Depends(get_db), user: User
 def add_project_material(item_id: str, body: ProjectMaterialIn, db: Session = Depends(get_db),
                          user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
+    mat_id = uq(body.material_id)
+    incoming_qty = Decimal(body.planned_qty)
+    temp_name = (body.temp_name or "").strip()
+    now = datetime.now(UTC)
+    if mat_id:
+        existing = db.execute(select(ProjectMaterial).where(
+            ProjectMaterial.project_id == p.id,
+            ProjectMaterial.material_id == mat_id)).scalars().first()
+        if existing:
+            existing_qty = Decimal(existing.planned_qty or 0)
+            created = inv.aware(existing.created_at)
+            age_s = (now - created).total_seconds() if created else 999
+            if existing_qty == 0 and incoming_qty > 0:
+                existing.planned_qty = incoming_qty
+                if body.planned_unit_cost is not None:
+                    existing.planned_unit_cost = body.planned_unit_cost
+                db.flush()
+                refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
+                db.commit()
+                return ser(existing)
+            if existing_qty == incoming_qty and 0 <= age_s <= 10:
+                return ser(existing)
+            raise err("duplicate_project_material",
+                      "Этот материал уже есть в изделии — измените количество через «План»", 409)
+    elif temp_name:
+        needle = temp_name.lower()
+        temps = db.execute(select(ProjectMaterial).where(
+            ProjectMaterial.project_id == p.id,
+            ProjectMaterial.material_id.is_(None))).scalars().all()
+        for ex in temps:
+            created = inv.aware(ex.created_at)
+            age_s = (now - created).total_seconds() if created else 999
+            if (ex.temp_name or "").strip().lower() == needle and 0 <= age_s <= 10:
+                return ser(ex)
     pm = ProjectMaterial(
-        user_id=user.id, project_id=p.id, material_id=uq(body.material_id),
-        batch_id=uq(body.batch_id), cut_id=uq(body.cut_id), temp_name=body.temp_name,
-        planned_qty=Decimal(body.planned_qty), unit=body.unit,
+        user_id=user.id, project_id=p.id, material_id=mat_id,
+        batch_id=uq(body.batch_id), cut_id=uq(body.cut_id), temp_name=temp_name,
+        planned_qty=incoming_qty, unit=body.unit,
         planned_unit_cost=body.planned_unit_cost, comment=body.comment)
     db.add(pm)
     db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(pm)
 
@@ -1231,6 +1275,8 @@ def patch_project_material(item_id: str, pm_id: str, body: ProjectMaterialIn,
             if k in ("material_id", "batch_id", "cut_id"):
                 v = uq(v)
             setattr(pm, k, v)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(pm)
 
@@ -1243,10 +1289,44 @@ def delete_project_material(item_id: str, pm_id: str, db: Session = Depends(get_
     if pm.project_id != p.id:
         raise err("not_found", "Материал изделия не найден", 404)
     for res in db.execute(select(StockReservation).where(
-            StockReservation.project_material_id == pm.id,
-            StockReservation.status == "active")).scalars().all():
-        inv.release_reservation(db, res)
+            StockReservation.project_material_id == pm.id)).scalars().all():
+        if res.status == "active":
+            inv.release_reservation(db, res)
+        res.project_material_id = None
+    to_revert = list(db.execute(select(MaterialConsumption).where(
+        MaterialConsumption.project_material_id == pm.id)).scalars().all())
+    if pm.material_id:
+        other_pm = db.execute(select(ProjectMaterial.id).where(
+            ProjectMaterial.project_id == p.id,
+            ProjectMaterial.material_id == pm.material_id,
+            ProjectMaterial.id != pm.id)).first()
+        if not other_pm:
+            legacy = db.execute(select(MaterialConsumption).where(
+                MaterialConsumption.project_id == p.id,
+                MaterialConsumption.material_id == pm.material_id,
+                MaterialConsumption.project_material_id.is_(None))).scalars().all()
+            to_revert.extend(legacy)
+    for cons in to_revert:
+        qty = Decimal(cons.actual_qty or 0)
+        if cons.material_id and qty > 0:
+            inv.add_movement(
+                db, user_id=user.id, material_id=cons.material_id, type_="return", qty=qty,
+                unit=cons.unit, batch_id=cons.batch_id, cut_id=cons.cut_id, project_id=p.id,
+                unit_cost=cons.unit_cost_snapshot, currency=cons.currency or "KZT",
+                comment="Возврат при удалении материала из изделия")
+            if cons.cut_id and cons.unit == "m":
+                cut = db.get(FabricCut, cons.cut_id)
+                if cut and cut.user_id == user.id:
+                    add_mm = int((qty * 1000).to_integral_value())
+                    cut.remaining_length_mm = min(cut.length_mm, cut.remaining_length_mm + add_mm)
+                    if cut.remaining_length_mm > 0:
+                        cut.status = "active"
+                    cut.version += 1
+        db.delete(cons)
+    db.flush()
     db.delete(pm)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return {"ok": True}
 
@@ -1275,6 +1355,8 @@ def create_consumption(item_id: str, body: ConsumptionIn, db: Session = Depends(
         batch_id=uq(body.batch_id), cut_id=uq(body.cut_id),
         project_material_id=uq(body.project_material_id),
         waste_qty=Decimal(body.waste_qty), idempotency_key=body.idempotency_key)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(cons)
 
@@ -1294,6 +1376,8 @@ def create_expense(item_id: str, body: ExpenseIn, db: Session = Depends(get_db),
     e = ProjectExpense(user_id=user.id, project_id=p.id, name=body.name.strip(),
                        amount=Decimal(body.amount), currency=body.currency, comment=body.comment)
     db.add(e)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(e)
 
@@ -1306,6 +1390,8 @@ def delete_expense(item_id: str, exp_id: str, db: Session = Depends(get_db),
     if e.project_id != p.id:
         raise err("not_found", "Расход не найден", 404)
     db.delete(e)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return {"ok": True}
 
@@ -1368,6 +1454,8 @@ def link_pattern(item_id: str, body: dict, db: Session = Depends(get_db),
     link = ProjectPattern(user_id=user.id, project_id=p.id, pattern_id=pattern.id,
                           cost_share=Decimal(str(body["cost_share"])) if body.get("cost_share") is not None else None)
     db.add(link)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(link)
 
@@ -1380,6 +1468,8 @@ def unlink_pattern(item_id: str, link_id: str, db: Session = Depends(get_db),
     if link.project_id != p.id:
         raise err("not_found", "Привязка выкройки не найдена", 404)
     db.delete(link)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return {"ok": True}
 
@@ -1678,6 +1768,8 @@ def manual_session_ep(body: SessionManualIn, db: Session = Depends(get_db),
     p = get_project(db, user.id, uq(body.project_id))
     s = manual_session(db, user_id=user.id, project=p, duration_seconds=int(body.duration_seconds),
                        stage_id=uq(body.stage_id), hourly_rate=body.hourly_rate, comment=body.comment)
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return session_ser(db, user, s)
 
@@ -1735,6 +1827,10 @@ def patch_session_ep(sid: str, body: SessionPatch, db: Session = Depends(get_db)
     if body.stage_id is not None:
         s.stage_id = uq(body.stage_id)
     s.version += 1
+    db.flush()
+    p = db.get(Project, s.project_id)
+    if p and p.user_id == user.id:
+        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return session_ser(db, user, s)
 
@@ -1742,7 +1838,12 @@ def patch_session_ep(sid: str, body: SessionPatch, db: Session = Depends(get_db)
 @router.delete("/work-sessions/{sid}")
 def delete_session_ep(sid: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = own_session(db, user, sid)
+    project_id = s.project_id
     db.delete(s)
+    db.flush()
+    p = db.get(Project, project_id)
+    if p and p.user_id == user.id:
+        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return {"ok": True}
 
@@ -1839,9 +1940,17 @@ def delete_collection(item_id: str, db: Session = Depends(get_db), user: User = 
 def add_collection_item(item_id: str, body: CollectionItemIn, db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
+    ref_id = uq(body.ref_id)
+    if body.kind == "material" and ref_id:
+        existing = db.execute(select(CollectionItem).where(
+            CollectionItem.collection_id == c.id,
+            CollectionItem.kind == "material",
+            CollectionItem.ref_id == ref_id)).scalars().first()
+        if existing:
+            return ser(existing)
     max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
         CollectionItem.collection_id == c.id)).scalar_one()
-    it = CollectionItem(user_id=user.id, collection_id=c.id, kind=body.kind, ref_id=uq(body.ref_id),
+    it = CollectionItem(user_id=user.id, collection_id=c.id, kind=body.kind, ref_id=ref_id,
                         media_id=uq(body.media_id), url=body.url, title=body.title, text=body.text,
                         sort_order=body.sort_order if body.sort_order is not None else int(max_order) + 1)
     db.add(it)
@@ -1881,8 +1990,12 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
                 hourly_rate=user.settings.hourly_rate if user.settings else None)
     db.add(p)
     db.flush()
+    seen_material_ids: set[uuid.UUID] = set()
     for it in db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)).scalars().all():
         if it.kind == "material" and it.ref_id:
+            if it.ref_id in seen_material_ids:
+                continue
+            seen_material_ids.add(it.ref_id)
             db.add(ProjectMaterial(user_id=user.id, project_id=p.id, material_id=it.ref_id,
                                    planned_qty=Decimal(0),
                                    unit=(db.get(Material, it.ref_id).base_unit if db.get(Material, it.ref_id) else "m")))

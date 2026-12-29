@@ -7,11 +7,14 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
+import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -25,6 +28,8 @@ type AuthMode = "login" | "register" | "reset-request" | "reset-confirm";
 
 export function LoginPage() {
   const { t } = useTranslation();
+  const theme = useTheme();
+  const isSmUp = useMediaQuery(theme.breakpoints.up("sm"));
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [mode, setMode] = useState<AuthMode>("login");
@@ -61,6 +66,7 @@ export function LoginPage() {
   const state = useQuery({
     queryKey: ["auth-state"],
     queryFn: () => get<AnyRec>("/api/v1/auth/state"),
+    staleTime: 60_000,
     retry: false,
   });
   const needsSetup = !!state.data?.needs_setup;
@@ -145,9 +151,10 @@ export function LoginPage() {
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "center",
+        justifyContent: "flex-start",
         px: 2,
-        py: 4,
+        pt: { xs: "3dvh", sm: "8dvh" },
+        pb: 3,
         position: "relative",
       }}
     >
@@ -173,18 +180,29 @@ export function LoginPage() {
       </Box>
 
       <Box sx={{ width: "100%", maxWidth: 420 }}>
-        <Stack spacing={1.25} alignItems="center" sx={{ mb: 3.5, textAlign: "center" }}>
-          <Logo size={64} />
-          <Typography variant="h1">{t("brand.name")}</Typography>
+        <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 2, sm: 3 }, textAlign: "center" }}>
+          <Logo size={isSmUp ? 116 : 92} />
+          <Typography variant="h1" sx={{ fontSize: { xs: "1.375rem", sm: "1.75rem" }, lineHeight: 1.18 }}>
+            {t("brand.name")}
+          </Typography>
           <Typography variant="body2" color="text.secondary">
             {t("login.tagline")}
           </Typography>
         </Stack>
 
         <Card>
-          <CardContent sx={{ p: { xs: 3, sm: 3.5 } }}>
+          <CardContent sx={{ p: { xs: 2.25, sm: 3.5 } }}>
+            {state.isPending ? (
+              <Stack spacing={1.75} sx={{ minHeight: 284 }}>
+                <Skeleton width="55%" height={30} />
+                <Skeleton variant="rounded" height={36} />
+                <Skeleton variant="rounded" height={52} />
+                <Skeleton variant="rounded" height={52} />
+                <Skeleton variant="rounded" height={44} />
+              </Stack>
+            ) : (
             <Box component="form" onSubmit={handleSubmit} noValidate>
-              <Stack spacing={2.25}>
+              <Stack spacing={effectiveMode === "register" ? 1.5 : 2}>
                 <Box>
                   <Typography variant="h2" sx={{ mb: 0.5 }}>
                     {needsSetup
@@ -459,6 +477,7 @@ export function LoginPage() {
                 )}
               </Stack>
             </Box>
+            )}
           </CardContent>
         </Card>
       </Box>
