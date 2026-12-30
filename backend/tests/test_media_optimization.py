@@ -172,7 +172,12 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
     assert target_before["planned_labor_is_actual_only"] is True
     analytics_before = auth_client.get("/api/v1/analytics?period=month")
     assert analytics_before.status_code == 200, analytics_before.text
-    assert analytics_before.json()["orders"]["planned_profit_missing_hours"] is True
+    orders_analytics_before = analytics_before.json()["orders"]
+    assert orders_analytics_before["planned_profit_missing_hours"] is True
+    assert "planned_profit_missing_hours_project_id" in orders_analytics_before
+    pid_before = orders_analytics_before["planned_profit_missing_hours_project_id"]
+    if pid_before is not None:
+        assert isinstance(pid_before, str) and len(pid_before) > 0
 
     patch_proj = auth_client.patch(f"/api/v1/projects/{proj['id']}", json={
         "planned_duration_seconds": 7200,
@@ -185,3 +190,4 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
     analytics_empty = auth_client.get("/api/v1/analytics?period=custom&from=2020-01-01&to=2020-01-02")
     assert analytics_empty.status_code == 200, analytics_empty.text
     assert analytics_empty.json()["orders"]["planned_profit_missing_hours"] is False
+    assert analytics_empty.json()["orders"]["planned_profit_missing_hours_project_id"] is None

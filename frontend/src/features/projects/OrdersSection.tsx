@@ -706,7 +706,7 @@ export function OrdersSection({
                       deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
                       onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                       sx={{
-                        height: 28,
+                        height: 30,
                         bgcolor: theme.md3.surfaceContainer,
                         "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.25 },
                       }}
@@ -717,7 +717,7 @@ export function OrdersSection({
                         icon={<CalendarTodayOutlinedIcon sx={{ fontSize: "12px !important", color: `${theme.md3.onErrorContainer} !important` }} />}
                         label={`${t("orders.overdue")}${o.deadline ? ` - ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 28,
+                          height: 30,
                           bgcolor: theme.md3.errorContainer,
                           color: theme.md3.onErrorContainer,
                           fontWeight: 600,
@@ -729,7 +729,7 @@ export function OrdersSection({
                         icon={<CalendarTodayOutlinedIcon sx={{ fontSize: "12px !important", color: `${theme.md3.onWarningContainer} !important` }} />}
                         label={`${t("orders.dueSoon")}${o.deadline ? ` - ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 28,
+                          height: 30,
                           bgcolor: theme.md3.warningContainer,
                           color: theme.md3.onWarningContainer,
                           fontWeight: 600,
@@ -827,8 +827,8 @@ export function OrdersSection({
                                 <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500, whiteSpace: "nowrap" }}>
                                   {orderProjects.length === 0
                                     ? activeOrder
-                                      ? `- ${t("нет изделия")}`
-                                      : "-"
+                                      ? t("Нет изделия")
+                                      : t("Нет")
                                     : t("нет цен материалов")}
                                 </Typography>
                               )}
@@ -1029,8 +1029,9 @@ export function OrdersSection({
                         px: 1.25,
                         py: 0.4,
                         borderRadius: "12px",
-                        bgcolor: theme.md3.primaryContainer,
-                        color: theme.md3.onPrimaryContainer,
+                        bgcolor: theme.md3.surfaceContainer,
+                        color: theme.md3.onSurface,
+                        border: `1px solid ${theme.md3.outlineVariant}`,
                       }}
                     >
                       <ContentCutOutlinedIcon sx={{ fontSize: 18, flexShrink: 0 }} />

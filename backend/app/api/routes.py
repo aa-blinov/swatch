@@ -1842,6 +1842,7 @@ def orders_extra_bulk(
         actual_total = Decimal(0)
         all_snapshot = bool(links)
         planned_labor_missing = False
+        planned_labor_missing_project_ids: list[str] = []
         for link in links:
             p = proj_map.get(link.project_id)
             if not p:
@@ -1857,6 +1858,7 @@ def orders_extra_bulk(
                 all_snapshot = False
             if p.status not in ("completed", "cancelled", "archived") and cost.get("planned_duration_seconds") is None:
                 planned_labor_missing = True
+                planned_labor_missing_project_ids.append(str(p.id))
             extra["projects"].append({
                 "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
                 "is_current": bool(link.is_current), "sort_order": link.sort_order,
@@ -1881,6 +1883,9 @@ def orders_extra_bulk(
                 extra["profit_basis"] = "snapshot" if all_snapshot else "planned"
         extra["planned_labor_is_actual_only"] = bool(
             extra["profit_basis"] == "planned" and planned_labor_missing
+        )
+        extra["planned_labor_missing_project_ids"] = (
+            planned_labor_missing_project_ids if extra["planned_labor_is_actual_only"] else []
         )
         out[o.id] = extra
     return out
@@ -4085,6 +4090,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     orders_profit_planned = Decimal(0)
     orders_has_profit_planned = False
     planned_profit_missing_hours = False
+    missing_hours_project_ids: list[str] = []
     issued_orders_summary = []
     orders_for_extras = list({o.id: o for o in [*period_orders, *active_orders]}.values())
     order_extras_by_id = orders_extra_bulk(
@@ -4111,6 +4117,9 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
                 orders_has_profit_planned = True
                 if ex.get("planned_labor_is_actual_only"):
                     planned_profit_missing_hours = True
+                    for pid in ex.get("planned_labor_missing_project_ids") or []:
+                        if pid not in missing_hours_project_ids:
+                            missing_hours_project_ids.append(pid)
         if o.status == "issued" and len(issued_orders_summary) < 3:
             issued_orders_summary.append({
                 "id": str(o.id),
@@ -4160,6 +4169,9 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             "profit_fact": float(money(orders_profit_fact)) if orders_has_profit_fact else None,
             "profit_planned": float(money(orders_profit_planned)) if orders_has_profit_planned else None,
             "planned_profit_missing_hours": planned_profit_missing_hours,
+            "planned_profit_missing_hours_project_id": (
+                missing_hours_project_ids[0] if len(missing_hours_project_ids) == 1 else None
+            ),
             "issued_orders_summary": issued_orders_summary,
             "overdue_orders_summary": [
                 {

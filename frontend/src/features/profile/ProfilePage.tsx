@@ -357,11 +357,6 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   {money(a.orders.profit_planned, a.currency)}
                 </Box>
               </Box>
-              {a.orders.planned_profit_missing_hours && (
-                <Box component="span" sx={{ display: "block", fontSize: "0.72rem", lineHeight: 1.3, color: "text.secondary" }}>
-                  {t("часы работы не заданы")}
-                </Box>
-              )}
               {Number(a.orders.unplanned_active_orders || 0) > 0 && (
                 <Box
                   component="button"
@@ -455,6 +450,54 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem label={profitLabel} value={profitValue} sub={profitSub} />
                     </Grid>
                   </Grid>
+                  {hasPlan && a.orders.planned_profit_missing_hours && (
+                    <Box
+                      sx={{
+                        mt: 1.25,
+                        px: 1.25,
+                        py: 0.7,
+                        borderRadius: "10px",
+                        bgcolor: theme.md3.surfaceContainerLow,
+                        color: "text.secondary",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ fontSize: "0.75rem", lineHeight: 1.35, color: "text.secondary", flex: 1, minWidth: 180 }}>
+                        {t("Прибыль по активным предварительная: будущие часы работы ещё не вычтены.")}
+                      </Typography>
+                      <Box
+                        component="button"
+                        type="button"
+                        onClick={() => {
+                          const pid = a.orders.planned_profit_missing_hours_project_id;
+                          if (pid) {
+                            void navigate({ to: "/projects/$id", params: { id: pid } });
+                          } else {
+                            void navigate({ to: "/projects", search: { tab: "projects" } as never });
+                          }
+                        }}
+                        sx={{
+                          border: 0,
+                          p: 0,
+                          bgcolor: "transparent",
+                          fontFamily: "inherit",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          color: "primary.main",
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                          flexShrink: 0,
+                          "&:hover": { textDecoration: "underline" },
+                        }}
+                      >
+                        {t("Задать часы")} ›
+                      </Box>
+                    </Box>
+                  )}
                   {((a.orders.overdue_orders_summary || []).length > 0 || (a.orders.issued_orders_summary || []).length > 0) && (
                     <Stack spacing={0.75} sx={{ mt: 1.5, pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
                       {(a.orders.overdue_orders_summary || []).map((ord: AnyRec) => (
@@ -1660,7 +1703,7 @@ function SettingsTab() {
               gap: 1,
               px: 1.25,
               py: 0.85,
-              mb: backupStatus.data?.auto_backup_enabled && backupStatus.data?.last_auto_backup_at ? 0.75 : 1.25,
+              mb: backupStatus.data?.last_auto_backup_at ? 0.75 : 1.25,
               borderRadius: "12px",
               bgcolor: theme.md3.surfaceContainerLow,
             }}
@@ -1673,34 +1716,28 @@ function SettingsTab() {
             <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
               {lastBackupAt
                 ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
-                : t("Копия ещё не скачивалась - сохраняйте на устройство раз в неделю для защиты от сбоя сервера.")}
+                : t("Копии на устройстве ещё нет - сохраняйте раз в неделю для защиты от сбоя сервера.")}
             </Typography>
           </Box>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              px: 1.25,
-              py: 0.7,
-              mb: 1.25,
-              borderRadius: "12px",
-              bgcolor: theme.md3.surfaceContainerLow,
-            }}
-          >
-            {backupStatus.data?.last_auto_backup_at ? (
+          {backupStatus.data?.last_auto_backup_at && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                px: 1.25,
+                py: 0.7,
+                mb: 1.25,
+                borderRadius: "12px",
+                bgcolor: theme.md3.surfaceContainerLow,
+              }}
+            >
               <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
-            ) : (
-              <InfoOutlinedIcon fontSize="small" color="action" sx={{ flexShrink: 0 }} />
-            )}
-            <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
-              {backupStatus.data?.last_auto_backup_at
-                ? t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })
-                : backupStatus.data?.auto_backup_enabled
-                  ? t("settings.autoBackupPending")
-                  : t("settings.autoBackupDisabled")}
-            </Typography>
-          </Box>
+              <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
+                {t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
+              </Typography>
+            </Box>
+          )}
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
             <Button component="label" variant="outlined" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", px: 1.75 }}>
               {t("Импортировать")}
@@ -1784,6 +1821,17 @@ function SettingsTab() {
                 label: t("Копия:"),
                 text: t("один файл с записями и фото; импорт не стирает."),
               },
+              ...(!backupStatus.data?.last_auto_backup_at
+                ? [
+                    {
+                      icon: <InfoOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
+                      label: t("Автокопия:"),
+                      text: backupStatus.data?.auto_backup_enabled
+                        ? t("включена на сервере (база и фото, раз в сутки); первой копии на сервере пока нет.")
+                        : t("не подключена на сервере - сохраняйте копию кнопкой выше."),
+                    },
+                  ]
+                : []),
             ].map((row) => (
               <Stack key={row.label} direction="row" spacing={0.85} alignItems="flex-start">
                 {row.icon}

@@ -1488,7 +1488,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   minWidth: 0,
                                   px: 1.5,
                                   whiteSpace: "nowrap",
-                                  border: `1px solid ${theme.md3.outlineVariant}`,
+                                  border: "none",
+                                  bgcolor: theme.md3.surfaceContainer,
+                                  color: theme.md3.onSurface,
+                                  "&:hover": { bgcolor: theme.md3.surfaceContainerHigh, border: "none" },
                                 }}
                                 onClick={() => {
                                   setRowAction({ kind: "consume", pm });
@@ -1501,36 +1504,46 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 {reservedVal > 0 ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}` : t("Списать")}
                               </Button>
                             )}
-                            {pm.material_id && !finished && freeVal > 0 && (
-                              <Button
-                                size="small"
-                                variant={canReserve ? "contained" : "outlined"}
-                                aria-label={t("Отложить")}
-                                sx={{
-                                  minWidth: 0,
-                                  px: 1.5,
-                                  whiteSpace: "nowrap",
-                                  boxShadow: "none",
-                                  ...(canReserve
-                                    ? {
-                                        bgcolor: theme.md3.primaryContainer,
-                                        color: theme.md3.onPrimaryContainer,
-                                        "&:hover": { bgcolor: theme.md3.primaryContainer, boxShadow: "none" },
-                                      }
-                                    : {}),
-                                }}
-                                onClick={() => {
-                                  setRowAction({ kind: "reserve", pm });
-                                  const rest = Math.max(0, plannedVal - reservedVal);
-                                  setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, freeVal)) : "");
-                                  setRowWaste("");
-                                  setRowBatchId("");
-                                  setRowCutId("");
-                                }}
-                              >
-                                {t("Отложить")}
-                              </Button>
-                            )}
+                            {pm.material_id && !finished && freeVal > 0 && (() => {
+                              const reserveRest = Math.max(0, Math.min(plannedVal - reservedVal, freeVal));
+                              const reserveLabel = reserveRest > 0
+                                ? `${t("Отложить")} ${num(reserveRest)} ${unitLabel}`
+                                : t("Отложить");
+                              return (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  aria-label={t("Отложить")}
+                                  sx={{
+                                    minWidth: 0,
+                                    px: 1.5,
+                                    whiteSpace: "nowrap",
+                                    border: "none",
+                                    boxShadow: "none",
+                                    ...(canReserve
+                                      ? {
+                                          bgcolor: theme.md3.primaryContainer,
+                                          color: theme.md3.onPrimaryContainer,
+                                          "&:hover": { bgcolor: theme.md3.primaryContainer, boxShadow: "none" },
+                                        }
+                                      : {
+                                          bgcolor: theme.md3.surfaceContainer,
+                                          color: theme.md3.onSurface,
+                                          "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
+                                        }),
+                                  }}
+                                  onClick={() => {
+                                    setRowAction({ kind: "reserve", pm });
+                                    setRowQty(reserveRest > 0 ? formatEditableDecimal(reserveRest) : "");
+                                    setRowWaste("");
+                                    setRowBatchId("");
+                                    setRowCutId("");
+                                  }}
+                                >
+                                  {reserveLabel}
+                                </Button>
+                              );
+                            })()}
                           </Stack>
                         )}
                         {canEdit && (
@@ -1562,8 +1575,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         };
                         const planBtnSx = {
                           minWidth: 0,
-                          px: 1.05,
-                          fontSize: "0.76rem",
+                          px: 0.9,
+                          fontSize: "0.73rem",
                           whiteSpace: "nowrap",
                           bgcolor: "transparent",
                           color: "text.primary",
@@ -1573,10 +1586,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         const consumeLabel = reservedVal > 0
                           ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}`
                           : t("Списать");
+                        const reserveRest = Math.max(0, Math.min(plannedVal - reservedVal, freeVal));
+                        const reserveLabel = reserveRest > 0
+                          ? `${t("Отложить")} ${num(reserveRest)} ${unitLabel}`
+                          : t("Отложить");
                         if (finished) {
                           const canConsume = !isTemp && actualVal > 0;
                           return (
-                            <Stack direction="row" spacing={0.65} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                            <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
                               {(isTemp || !canConsume) ? (
                                 <Button
                                   size="small"
@@ -1594,18 +1611,21 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.1,
-                                    fontSize: "0.76rem",
+                                    px: 0.95,
+                                    fontSize: "0.73rem",
                                     whiteSpace: "nowrap",
-                                    border: `1px solid ${theme.md3.outlineVariant}`,
+                                    border: "none",
                                     ...(done === 0
                                       ? {
                                           bgcolor: theme.md3.primaryContainer,
                                           color: theme.md3.onPrimaryContainer,
-                                          borderColor: "transparent",
                                           "&:hover": { bgcolor: theme.md3.primaryContainer },
                                         }
-                                      : {}),
+                                      : {
+                                          bgcolor: theme.md3.surfaceContainer,
+                                          color: theme.md3.onSurface,
+                                          "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
+                                        }),
                                   }}
                                 >
                                   {consumeLabel}
@@ -1618,7 +1638,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         const showConsumeOnly = !isTemp && !canReserve && actualVal > 0 && reservedVal > 0;
                         const showReserveOnly = !isTemp && canReserve && actualVal <= 0;
                         return (
-                          <Stack direction="row" spacing={0.65} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                          <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
                             {showConsumeAndReserve ? (
                               <>
                                 <Button
@@ -1636,10 +1656,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.05,
-                                    fontSize: "0.76rem",
+                                    px: 0.9,
+                                    fontSize: "0.73rem",
                                     whiteSpace: "nowrap",
-                                    border: `1px solid ${theme.md3.outlineVariant}`,
+                                    border: "none",
+                                    bgcolor: theme.md3.surfaceContainer,
+                                    color: theme.md3.onSurface,
+                                    "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
                                   }}
                                 >
                                   {consumeLabel}
@@ -1651,16 +1674,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.05,
-                                    fontSize: "0.76rem",
+                                    px: 0.9,
+                                    fontSize: "0.73rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
-                                    borderColor: "transparent",
+                                    border: "none",
                                     "&:hover": { bgcolor: theme.md3.primaryContainer },
                                   }}
                                 >
-                                  {t("Отложить")}
+                                  {reserveLabel}
                                 </Button>
                               </>
                             ) : showReserveOnly ? (
@@ -1680,16 +1703,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.05,
-                                    fontSize: "0.76rem",
+                                    px: 0.9,
+                                    fontSize: "0.73rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
-                                    borderColor: "transparent",
+                                    border: "none",
                                     "&:hover": { bgcolor: theme.md3.primaryContainer },
                                   }}
                                 >
-                                  {t("Отложить")}
+                                  {reserveLabel}
                                 </Button>
                               </>
                             ) : showConsumeOnly ? (
@@ -1709,12 +1732,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.05,
-                                    fontSize: "0.76rem",
+                                    px: 0.9,
+                                    fontSize: "0.73rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
-                                    borderColor: "transparent",
+                                    border: "none",
                                     "&:hover": { bgcolor: theme.md3.primaryContainer },
                                   }}
                                 >
@@ -2193,24 +2216,62 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 </Grid>
               </Grid>
               {!finished && !cost.planned_duration_seconds && (
-                <Box
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
                   sx={{
-                    px: 1.5,
-                    py: 0.85,
+                    px: 1.25,
+                    py: 0.75,
                     mb: 1.5,
                     borderRadius: "12px",
                     bgcolor: theme.md3.warningContainer,
                     color: theme.md3.onWarningContainer,
                   }}
                 >
-                  <Typography variant="caption" sx={{ display: "block", fontWeight: 500, lineHeight: 1.35 }}>
+                  <Typography variant="caption" sx={{ display: "block", fontWeight: 500, lineHeight: 1.35, minWidth: 0 }}>
                     {Number(cost.actual_duration_seconds || 0) > 0
                       ? t("План часов не задан - в плане учтены только отработанные {{dur}}", {
                           dur: durationRu(cost.actual_duration_seconds),
                         })
                       : t("План часов не задан - задайте плановые часы в параметрах изделия")}
                   </Typography>
-                </Box>
+                  {canEdit && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => {
+                        setEditForm({
+                          name: p.name || "",
+                          project_type: p.project_type || projectTypes[0],
+                          size: p.size || "",
+                          description: p.description || "",
+                          notes: p.notes || "",
+                          planned_hours: p.planned_duration_seconds
+                            ? formatEditableDecimal(p.planned_duration_seconds / 3600, 1)
+                            : "",
+                        });
+                        setEditOpen(true);
+                      }}
+                      sx={{
+                        height: 30,
+                        minHeight: 30,
+                        px: 1.25,
+                        fontSize: "0.75rem",
+                        whiteSpace: "nowrap",
+                        flexShrink: 0,
+                        border: "none",
+                        bgcolor: theme.palette.background.paper,
+                        color: theme.md3.onSurface,
+                        boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
+                        "&:hover": { bgcolor: theme.md3.surfaceContainer },
+                      }}
+                    >
+                      {t("Задать часы")}
+                    </Button>
+                  )}
+                </Stack>
               )}
               {cost.has_unknown_costs && (
                 <Alert severity="warning" sx={{ mb: 1.5 }}>
