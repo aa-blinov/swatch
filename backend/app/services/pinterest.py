@@ -44,6 +44,8 @@ PINIMG_URL_RE = re.compile(
     re.IGNORECASE,
 )
 PIN_ID_RE = re.compile(r"/pin/(\d+)", re.IGNORECASE)
+BROKEN_PIN_LINK_RE = re.compile(r"/pin/e1_", re.IGNORECASE)
+PIDGETS_IMAGE_KEY_ORDER = ("orig", "originals", "1200x", "736x", "564x", "474x", "236x", "237x")
 IMG_SRC_RE = re.compile(r'<img[^>]+src="([^"]+)"', re.IGNORECASE)
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 RESERVED_PUBLIC_USERS = {
@@ -676,11 +678,13 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 6 * 1024 * 1024, timeout: 
         if not is_allowed_pinterest_or_pinit_url(current):
             raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
         safe_current = _ascii_url(current)
-        accept = (
-            "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
-            if urllib.parse.urlsplit(safe_current).path.lower().endswith(".rss")
-            else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-        )
+        path_lower = urllib.parse.urlsplit(safe_current).path.lower()
+        if path_lower.endswith(".rss"):
+            accept = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
+        elif "/v3/pidgets/" in path_lower:
+            accept = "application/json, text/plain, */*;q=0.8"
+        else:
+            accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         ua_profiles = (BROWSER_UA, USER_AGENT)
         next_loc: str | None = None
         for ua_idx, ua in enumerate(ua_profiles):
@@ -777,6 +781,65 @@ def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
     return board_id, board_url, rss_url, fallback_title[:200]
 
 
+def parse_public_board_pidgets(json_text: str, *, limit: int = 50) -> tuple[str, str, list[dict[str, Any]]]:
+    try:
+        payload = json.loads(json_text)
+    except json.JSONDecodeError:
+        return "", "", []
+    if not isinstance(payload, dict):
+        return "", "", []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return "", "", []
+    board = data.get("board") if isinstance(data.get("board"), dict) else {}
+    title = html.unescape(str(board.get("name") or "").strip())
+    desc = html.unescape(str(board.get("description") or "").strip())
+    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for pin in data.get("pins") or []:
+        if not isinstance(pin, dict):
+            continue
+        images = pin.get("images")
+        raw_urls: list[str] = []
+        seen_urls: set[str] = set()
+        if isinstance(images, dict):
+            ordered_keys = [k for k in PIDGETS_IMAGE_KEY_ORDER if k in images]
+            ordered_keys.extend(k for k in images if k not in PIDGETS_IMAGE_KEY_ORDER)
+            for k in ordered_keys:
+                entry = images.get(k)
+                url = str(entry.get("url") or "").strip() if isinstance(entry, dict) else ""
+                if url and url not in seen_urls and is_allowed_pinimg_url(url):
+                    seen_urls.add(url)
+                    raw_urls.append(url)
+        if not raw_urls:
+            continue
+        primary = raw_urls[0]
+        upgraded = _upgrade_pinimg_url(primary)
+        candidates = [upgraded] + [u for u in raw_urls if u != upgraded]
+        legacy_pin_id = hashlib.sha256(upgraded.encode()).hexdigest()[:24]
+        raw_id = str(pin.get("id") or "").strip()
+        if raw_id.isdigit():
+            pin_id = raw_id
+            pin_url = f"https://www.pinterest.com/pin/{raw_id}/"
+        else:
+            pin_id = legacy_pin_id
+            pin_url = ""
+        if pin_id in seen:
+            continue
+        seen.add(pin_id)
+        pin_title = html.unescape(str(pin.get("title") or pin.get("description") or "").strip())[:200]
+        items.append({
+            "pin_id": pin_id,
+            "legacy_pin_id": legacy_pin_id,
+            "pin_url": pin_url,
+            "title": pin_title,
+            "candidates": candidates,
+        })
+        if len(items) >= limit:
+            break
+    return title, desc, items
+
+
 def parse_public_board_rss(xml_text: str, *, limit: int = 40) -> tuple[str, str, list[dict[str, Any]]]:
     root = ET.fromstring(xml_text)
     channel = root.find("channel")
@@ -804,7 +867,7 @@ def parse_public_board_rss(xml_text: str, *, limit: int = 40) -> tuple[str, str,
             pin_url = f"https://www.pinterest.com/pin/{pin_id}/"
         else:
             pin_id = hashlib.sha256(upgraded.encode()).hexdigest()[:24]
-            pin_url = link if is_allowed_pinterest_url(link) else ""
+            pin_url = "" if BROKEN_PIN_LINK_RE.search(link) else (link if is_allowed_pinterest_url(link) else "")
         if pin_id in seen:
             continue
         seen.add(pin_id)
@@ -858,12 +921,27 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
     title = ""
     desc = ""
     items: list[dict[str, Any]] = []
-    try:
-        body, _, _ = _fetch_public_bytes(rss_url)
-        title, desc, items = parse_public_board_rss(body.decode("utf-8", errors="ignore"))
-    except Exception as exc:
-        logger.warning("Public Pinterest RSS fetch failed for %s: %s (%s)", rss_url, type(exc).__name__, exc)
-        items = []
+    segs = [s for s in urllib.parse.urlsplit(canonical_url).path.split("/") if s]
+    if len(segs) >= 2:
+        pidgets_url = f"https://api.pinterest.com/v3/pidgets/boards/{segs[0]}/{segs[1]}/pins/"
+        try:
+            body, _, _ = _fetch_public_bytes(pidgets_url)
+            title, desc, items = parse_public_board_pidgets(body.decode("utf-8", errors="ignore"))
+        except Exception as exc:
+            logger.warning(
+                "Public Pinterest Pidgets fetch failed for %s: %s (%s)",
+                pidgets_url,
+                type(exc).__name__,
+                exc,
+            )
+            items = []
+    if not items:
+        try:
+            body, _, _ = _fetch_public_bytes(rss_url)
+            title, desc, items = parse_public_board_rss(body.decode("utf-8", errors="ignore"))
+        except Exception as exc:
+            logger.warning("Public Pinterest RSS fetch failed for %s: %s (%s)", rss_url, type(exc).__name__, exc)
+            items = []
     if not items:
         try:
             body, _, _ = _fetch_public_bytes(canonical_url)
@@ -924,9 +1002,13 @@ def sync_public_board_link(
     has_more = False
     for idx, pin in enumerate(pins):
         pin_id = str(pin["pin_id"])
+        legacy_pin_id = str(pin.get("legacy_pin_id") or "")
         pin_url = str(pin.get("pin_url") or "")
         is_numeric_pin = pin_id.isdigit()
-        if pin_id in synced_ids:
+        if pin_id in synced_ids or (legacy_pin_id and legacy_pin_id in synced_ids):
+            if pin_id not in synced_ids:
+                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                synced_ids.add(pin_id)
             skipped += 1
             continue
         if is_numeric_pin and pin_url and pin_url in existing_urls:

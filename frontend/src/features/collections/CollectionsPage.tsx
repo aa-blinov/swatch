@@ -47,6 +47,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { EmptyState } from "../../components/EmptyState";
+import { Lightbox } from "../../components/Lightbox";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
 import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -69,6 +70,21 @@ const KIND_LABELS: Record<string, string> = {
   note: "Заметка",
   project: "Изделие",
 };
+
+function resolvePinterestItemLink(
+  itemUrl?: string | null,
+  boardUrl?: string | null,
+): { url: string; label: string; isBoardFallback: boolean } | null {
+  const cleanItem = (itemUrl || "").trim();
+  if (cleanItem && /pinterest\./i.test(cleanItem) && !/\/pin\/e1_/i.test(cleanItem)) {
+    return { url: cleanItem, label: "Открыть в Pinterest", isBoardFallback: false };
+  }
+  const cleanBoard = (boardUrl || "").trim();
+  if (cleanBoard && /pinterest\./i.test(cleanBoard) && (cleanItem === "" || /\/pin\/e1_/i.test(cleanItem))) {
+    return { url: cleanBoard, label: "Открыть доску в Pinterest", isBoardFallback: true };
+  }
+  return null;
+}
 
 export function CollectionsPage() {
   const { t } = useTranslation();
@@ -495,6 +511,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const creatingProjectRef = useRef(false);
   const [creatingItemId, setCreatingItemId] = useState<string | null>(null);
   const creatingItemRef = useRef(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
 
   const existingMaterialIds = useMemo(() => {
@@ -585,6 +602,12 @@ export function CollectionDetailPage({ id }: { id: string }) {
   }
 
   const visibleItems: AnyRec[] = (c.items || []).filter((it: AnyRec) => !isItemPending(`item:${it.id}`));
+  const mediaItems = visibleItems.filter((it: AnyRec) => it.kind === "media" && Boolean(it.thumb_url));
+  const mediaIndexById = new Map<string, number>(mediaItems.map((it: AnyRec, i: number) => [String(it.id), i]));
+  const menuPinLink =
+    itemMenu?.kind === "media" && (itemMenu.url || c.pinterest_link_id)
+      ? resolvePinterestItemLink(itemMenu.url, c.pinterest_url)
+      : null;
 
   const moveItem = async (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
@@ -856,13 +879,17 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     sx={{
                       position: "relative",
                       cursor:
+                        it.kind === "media" ||
                         ((it.kind === "material" || it.kind === "project") && it.ref_id) ||
                         (it.kind === "pattern" && (it.pdf_url || it.pattern_url))
                           ? "pointer"
                           : "default",
                     }}
                     onClick={() => {
-                      if (it.kind === "material" && it.ref_id) {
+                      if (it.kind === "media") {
+                        const mIdx = mediaIndexById.get(String(it.id));
+                        if (mIdx !== undefined) setLightboxIdx(mIdx);
+                      } else if (it.kind === "material" && it.ref_id) {
                         void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
                       } else if (it.kind === "project" && it.ref_id) {
                         void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
@@ -997,11 +1024,17 @@ export function CollectionDetailPage({ id }: { id: string }) {
                       variant="body2"
                       sx={{
                         fontWeight: 600,
-                        cursor: (it.kind === "material" || it.kind === "project") && it.ref_id ? "pointer" : "default",
+                        cursor:
+                          it.kind === "media" || ((it.kind === "material" || it.kind === "project") && it.ref_id)
+                            ? "pointer"
+                            : "default",
                       }}
                       noWrap
                       onClick={() => {
-                        if (it.kind === "material" && it.ref_id) {
+                        if (it.kind === "media") {
+                          const mIdx = mediaIndexById.get(String(it.id));
+                          if (mIdx !== undefined) setLightboxIdx(mIdx);
+                        } else if (it.kind === "material" && it.ref_id) {
                           void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
                         } else if (it.kind === "project" && it.ref_id) {
                           void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
@@ -1065,18 +1098,18 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </ListItemIcon>
           <ListItemText>{t("Переместить ниже")}</ListItemText>
         </MenuItem>
-        {itemMenu?.kind === "media" && itemMenu.url && /pinterest\./i.test(itemMenu.url) && (
+        {menuPinLink && (
           <MenuItem
             onClick={() => {
-              const targetUrl = itemMenu.url;
+              const targetUrl = menuPinLink.url;
               setItemMenu(null);
-              if (targetUrl) openExternal(targetUrl);
+              openExternal(targetUrl);
             }}
           >
             <ListItemIcon>
               <OpenInNewIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("Открыть в Pinterest")}</ListItemText>
+            <ListItemText>{t(menuPinLink.label)}</ListItemText>
           </MenuItem>
         )}
         <MenuItem
@@ -1537,6 +1570,79 @@ export function CollectionDetailPage({ id }: { id: string }) {
           onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
         />
       )}
+
+      {lightboxIdx !== null && mediaItems.length > 0 && (() => {
+        const safeLightboxIdx = Math.min(lightboxIdx, mediaItems.length - 1);
+        const currentMedia = mediaItems[safeLightboxIdx];
+        const pinLink =
+          currentMedia.url || c.pinterest_link_id
+            ? resolvePinterestItemLink(currentMedia.url, c.pinterest_url)
+            : null;
+        return (
+          <Lightbox
+            images={mediaItems.map((it: AnyRec) => ({
+              src:
+                it.full_url ||
+                (it.media_id
+                  ? `/api/v1/media/${it.media_id}/content`
+                  : String(it.thumb_url).replace("?variant=thumb", "")),
+              alt: it.title || it.ref_name || t("Фото"),
+            }))}
+            index={safeLightboxIdx}
+            onClose={() => setLightboxIdx(null)}
+            onIndex={setLightboxIdx}
+          >
+            <Stack spacing={1.25} alignItems="center" sx={{ width: "100%", maxWidth: 640 }}>
+              {currentMedia.title && (
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "rgba(255,255,255,0.85)",
+                    textAlign: "center",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {currentMedia.title}
+                </Typography>
+              )}
+              <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" useFlexGap>
+                {pinLink && (
+                  <Button
+                    variant="outlined"
+                    startIcon={<OpenInNewIcon fontSize="small" />}
+                    onClick={() => openExternal(pinLink.url)}
+                    sx={{
+                      color: "#fff",
+                      borderColor: "rgba(255,255,255,0.45)",
+                      "&:hover": {
+                        borderColor: "#fff",
+                        bgcolor: "rgba(255,255,255,0.08)",
+                      },
+                    }}
+                  >
+                    {t(pinLink.label)}
+                  </Button>
+                )}
+                <Button
+                  variant="contained"
+                  disabled={creatingItemId === currentMedia.id}
+                  startIcon={<ContentCutOutlinedIcon fontSize="small" />}
+                  onClick={() => {
+                    const targetId = String(currentMedia.id);
+                    setLightboxIdx(null);
+                    void createProjectFromItem(targetId);
+                  }}
+                >
+                  {t("Создать изделие")}
+                </Button>
+              </Stack>
+            </Stack>
+          </Lightbox>
+        );
+      })()}
 
       <MobileBottomBar>
         <Button

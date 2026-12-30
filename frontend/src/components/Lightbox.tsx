@@ -8,7 +8,7 @@ import Dialog from "@mui/material/Dialog";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "../lib/i18n";
 
 import { apiUrl } from "../platform";
@@ -28,6 +28,7 @@ export function Lightbox({
 }) {
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
+  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     setScale(1);
@@ -70,6 +71,23 @@ export function Lightbox({
       </Box>
 
       <Box
+        onTouchStart={(e) => {
+          if (e.touches.length === 1 && scale === 1) {
+            touchStartXRef.current = e.touches[0].clientX;
+          } else {
+            touchStartXRef.current = null;
+          }
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current !== null && scale === 1 && images.length > 1) {
+            const dx = e.changedTouches[0].clientX - touchStartXRef.current;
+            touchStartXRef.current = null;
+            if (dx < -50) onIndex(Math.min(images.length - 1, safeIdx + 1));
+            else if (dx > 50) onIndex(Math.max(0, safeIdx - 1));
+          } else {
+            touchStartXRef.current = null;
+          }
+        }}
         sx={{
           position: "relative",
           flex: 1,

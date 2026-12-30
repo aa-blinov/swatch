@@ -2562,6 +2562,7 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
             ref_name = pat.name
             extra_item = {
                 "thumb_url": thumb_url,
+                "full_url": f"/api/v1/media/{cover_asset.id}/content" if cover_asset else None,
                 "ref_name": ref_name,
                 "pdf_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
                 "sizes": pat.sizes,
@@ -2570,7 +2571,13 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
             }
         else:
             thumb_url, ref_name = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
-            extra_item = {"thumb_url": thumb_url, "ref_name": ref_name}
+            if it.media_id:
+                full_url = f"/api/v1/media/{it.media_id}/content"
+            elif thumb_url:
+                full_url = thumb_url.replace("?variant=thumb", "")
+            else:
+                full_url = None
+            extra_item = {"thumb_url": thumb_url, "full_url": full_url, "ref_name": ref_name}
         if idx < 6 and thumb_url:
             thumb_urls.append(thumb_url)
         out_items.append(ser(it, extra_item))

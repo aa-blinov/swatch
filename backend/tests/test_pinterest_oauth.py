@@ -358,6 +358,36 @@ SAMPLE_PUBLIC_RSS = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+SAMPLE_PUBLIC_PIDGETS = """{
+  "status": "success",
+  "data": {
+    "board": {
+      "name": "&#1051;&#1100;&#1085;&#1103;&#1085;&#1099;&#1077; &amp; &#1083;&#1077;&#1090;&#1085;&#1080;&#1077; &#1086;&#1073;&#1088;&#1072;&#1079;&#1099;",
+      "description": "&#1055;&#1091;&#1073;&#1083;&#1080;&#1095;&#1085;&#1072;&#1103; &#1076;&#1086;&#1089;&#1082;&#1072; &#1074;&#1076;&#1086;&#1093;&#1085;&#1086;&#1074;&#1077;&#1085;&#1080;&#1103;"
+    },
+    "pins": [
+      {
+        "id": "665969863695650224",
+        "description": "&#1057;&#1072;&#1088;&#1072;&#1092;&#1072;&#1085; &quot;&#1055;&#1088;&#1086;&#1074;&#1072;&#1085;&#1089;&quot;",
+        "images": {
+          "236x": {"url": "https://i.pinimg.com/236x/aa/bb/cc/aabbcc.jpg"},
+          "564x": {"url": "https://i.pinimg.com/564x/aa/bb/cc/aabbcc.jpg"}
+        }
+      },
+      {
+        "id": "665969863695646691",
+        "description": "&#1046;&#1072;&#1082;&#1077;&#1090; &#1080;&#1079;&#1086; &#1083;&#1100;&#1085;&#1072;",
+        "images": {
+          "236x": {"url": "https://i.pinimg.com/236x/dd/ee/ff/ddeeff.jpg"},
+          "474x": {"url": "https://i.pinimg.com/474x/dd/ee/ff/ddeeff.jpg"}
+        }
+      }
+    ]
+  }
+}
+"""
+
+
 def test_pinterest_public_board_ssrf_guards(auth_client, unconfigured_pinterest):
     for bad in (
         "http://127.0.0.1/user/board/",
@@ -381,8 +411,8 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
 
     def fake_public_fetch(url, *, max_bytes=6 * 1024 * 1024, timeout=12):
         fetch_urls.append(url)
-        assert url == "https://www.pinterest.com/anastasia/letnie-obrazy.rss"
-        return SAMPLE_PUBLIC_RSS.encode("utf-8"), "text/xml; charset=utf-8", url
+        assert url == "https://api.pinterest.com/v3/pidgets/boards/anastasia/letnie-obrazy/pins/"
+        return SAMPLE_PUBLIC_PIDGETS.encode("utf-8"), "application/json; charset=utf-8", url
 
     img_urls = []
 
@@ -431,6 +461,9 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
     col = auth_client.get(f"/api/v1/collections/{col_id}").json()
     assert len(col["items"]) == 2
     assert col["pinterest_link_id"] == link_id
+    assert col["items"][0]["full_url"].endswith("/content")
+    assert "?variant=thumb" not in col["items"][0]["full_url"]
+    assert col["items"][0]["url"] == "https://www.pinterest.com/pin/665969863695650224/"
 
     # Tombstone: удаление элемента в Swatch не возвращает его при новом синке
     item_id = col["items"][0]["id"]
@@ -627,3 +660,97 @@ def test_pinit_expand_ua_fallback_and_cookie_forwarding(monkeypatch):
     resolved2 = pin_svc._expand_pinit_url("https://www.pinterest.com/url_shortener/xyz/")
     assert resolved2 == target_url
     assert cookie_seen == [None, "tst=shared99"]
+
+
+def test_pinterest_public_board_rss_fallback_drops_broken_e1_links_and_dedups_legacy(
+    auth_client,
+    unconfigured_pinterest,
+    monkeypatch,
+):
+    import hashlib
+
+    from app.database.models import PinterestBoardLink, PinterestSyncedPin
+
+    rss_with_e1 = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Тестовая доска</title>
+    <description></description>
+    <item>
+      <title>Сломанная ссылка</title>
+      <link>https://www.pinterest.com/pin/e1_AfqPShxw0-7FDZNk9kOerVSWHIX/</link>
+      <description>&lt;img src=&quot;https://i.pinimg.com/236x/aa/bb/cc/aabbcc.jpg&quot;&gt;</description>
+    </item>
+    <item>
+      <title>Нормальная ссылка</title>
+      <link>https://www.pinterest.com/pin/123456789/</link>
+      <description>&lt;img src=&quot;https://i.pinimg.com/474x/dd/ee/ff/ddeeff.jpg&quot;&gt;</description>
+    </item>
+  </channel>
+</rss>
+"""
+    _, _, parsed = pin_svc.parse_public_board_rss(rss_with_e1)
+    assert len(parsed) == 2
+    assert parsed[0]["pin_url"] == ""
+    assert parsed[1]["pin_url"] == "https://www.pinterest.com/pin/123456789/"
+
+    # Проверяем fallback с pidgets на RSS при ошибке pidgets
+    calls: list[str] = []
+
+    def fake_fetch_fallback(url, *, max_bytes=6 * 1024 * 1024, timeout=12):
+        calls.append(url)
+        if "/v3/pidgets/" in url:
+            raise RuntimeError("pidgets unavailable")
+        assert url.endswith(".rss")
+        return rss_with_e1.encode("utf-8"), "text/xml; charset=utf-8", url
+
+    monkeypatch.setattr(pin_svc, "_fetch_public_bytes", fake_fetch_fallback)
+    title, _, items = pin_svc.fetch_public_board_pins("https://www.pinterest.com/anastasia/letnie-obrazy/")
+    assert title == "Тестовая доска"
+    assert len(items) == 2
+    assert items[0]["pin_url"] == ""
+    assert items[1]["pin_url"] == "https://www.pinterest.com/pin/123456789/"
+    assert any("/v3/pidgets/" in u for u in calls)
+    assert any(u.endswith(".rss") for u in calls)
+
+    # Проверяем дедупликацию по legacy_pin_id (старый SHA-256 хэш из RSS) при повторной синхронизации через pidgets
+    png = _make_png_bytes()
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_public_bytes",
+        lambda url, *, max_bytes=6 * 1024 * 1024, timeout=12: (
+            SAMPLE_PUBLIC_PIDGETS.encode("utf-8"),
+            "application/json",
+            url,
+        ),
+    )
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_image_bytes",
+        lambda url, *, max_bytes=10 * 1024 * 1024, timeout=10: (png, "image/png"),
+    )
+
+    lk = auth_client.post(
+        "/api/v1/pinterest/public-links",
+        json={"url": "https://www.pinterest.com/anastasia/legacy-dedup/", "auto_sync": True},
+    )
+    assert lk.status_code == 200, lk.text
+    link_id = lk.json()["id"]
+    col_id = lk.json()["collection_id"]
+
+    # Симулируем, что первый пин уже был импортирован ранее через RSS со старым SHA-256 pin_id
+    legacy_hash = hashlib.sha256(
+        b"https://i.pinimg.com/736x/aa/bb/cc/aabbcc.jpg"
+    ).hexdigest()[:24]
+    with SessionLocal() as db:
+        link_row = db.get(PinterestBoardLink, uuid.UUID(link_id))
+        db.add(PinterestSyncedPin(user_id=link_row.user_id, link_id=link_row.id, pin_id=legacy_hash))
+        db.commit()
+
+    sync_res = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 10})
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["added"] == 1
+    assert sync_res.json()["skipped"] == 1
+    col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert len(col["items"]) == 1
+    assert col["items"][0]["url"] == "https://www.pinterest.com/pin/665969863695646691/"
