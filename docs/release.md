@@ -1,7 +1,7 @@
 # Как выпустить Swatch
 
 Короткий практический гайд: что прогнать перед выкладкой, как поднять стек
-на сервере и как откатиться. Два варианта — Docker Compose и Cloudflare.
+на сервере (Docker Compose / Dokploy) и как откатиться.
 
 ## 0. Перед релизом
 
@@ -46,21 +46,11 @@ PWA не обновится. Минимальный smoke-набор после 
    На Windows выполняйте compose из Git Bash/WSL: PowerShell ломает относительные
    пути в volume оверлея. В продакшене берите сертификат доверенного CA.
 
-## 2. Cloudflare (free tier)
+## 2. Продакшен на Dokploy (`studio.blinov.monster`)
 
-Готовый пошаговый гайд — [`cloudflare.md`](cloudflare.md). Кратко:
-
-- один Worker держит API и статику, D1 вместо PostgreSQL, R2 + Images вместо
-  дисковых фото; контракт API тот же, фронтенд не меняется;
-- Доступ: `npx wrangler login` в `workers/api` или API-токен с правами
-  Workers/D1/R2/Images и `CLOUDFLARE_ACCOUNT_ID`;
-- первый деплой: `npm run build` в `frontend`, затем в `workers/api` —
-  `npx wrangler d1 create swatch-db`, записать `database_id` в `wrangler.toml`,
-  `npm run db:remote`, `npx wrangler r2 bucket create swatch-media`,
-  `npm run deploy`;
-- дальше выкладка идёт сама: pushes в `main` прогоняют тесты и деплоят
-  через `.github/workflows/deploy-cloudflare.yml`. Секреты репозитория —
-  `CLOUDFLARE_API_TOKEN` и `CLOUDFLARE_ACCOUNT_ID`.
+Стек описан в `docker-compose.dokploy.yml` и деплоится через Dokploy при пуше в
+`main`. База данных (PostgreSQL 17) и том медиа `swatch_media` ежедневно
+бэкапятся в Backblaze B2 (`dokploy-001`).
 
 ## 3. Особенность PWA-релиза
 
@@ -89,9 +79,6 @@ docker compose up -d
 Скрипт останавливает контейнеры, переливает дамп и медиа, затем поднимает
 стек обратно. Он перезаписывает данные — перед запуском убедитесь, что
 выбрали правильный каталог и стек (`COMPOSE_PROJECT_NAME` для тестового).
-
-Откат Cloudflare: `npx wrangler rollback` в `workers/api` возвращает предыдущий
-деплой Worker; данные D1 при этом не откатываются — используйте экспорт D1.
 
 ## 5. Чек-лист после релиза
 
