@@ -33,8 +33,6 @@ def verify_csrf(request: Request) -> None:
     """Для изменяющих cookie-запросов: заголовок должен совпадать с cookie."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
-    if request.url.path.startswith("/api/v1/admin/migrate-from-d1/"):
-        return
     if request.url.path in (
         "/api/v1/auth/bootstrap",
         "/api/v1/auth/login",

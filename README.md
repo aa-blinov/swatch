@@ -9,8 +9,8 @@ is auto-detected). Default currency is KZT (₸) and is configurable.
 
 ## Release guide
 
-Step-by-step release checklist (pre-flight checks, Docker Compose or
-Cloudflare deployment, PWA update behaviour, backup and rollback) in Russian:
+Step-by-step release checklist (pre-flight checks, Docker Compose / Dokploy
+deployment, PWA update behaviour, backup and rollback) in Russian:
 [`docs/release.md`](docs/release.md).
 
 ## Run with Docker Compose
@@ -45,19 +45,18 @@ docker compose exec backend python -m app.cli create-owner --username owner
 
 Migrations run automatically when the backend starts (`alembic upgrade head`).
 
-## Cloudflare deployment (free tier)
+## Production deployment (Dokploy)
 
-An alternative implementation of the same app runs entirely on Cloudflare's
-free tier: one Worker (API + frontend assets), D1 instead of PostgreSQL,
-R2 + Images instead of Pillow and disk volumes. The API contract is identical,
-so the frontend does not change. See [`docs/cloudflare.md`](docs/cloudflare.md)
-for the step-by-step deployment guide and the access requirements
-(`wrangler login` or an API token with Workers/D1/R2 edit rights).
+Production runs on Dokploy at `https://studio.blinov.monster` using
+`docker-compose.dokploy.yml`:
+- `db`: PostgreSQL 17 (internal network only, persistent volume `swatch_pgdata`)
+- `backend`: FastAPI + Alembic (`alembic upgrade head` runs on start), media in `swatch_media`
+- `backup`: scheduled PostgreSQL + media archive container
+- `frontend`: Nginx serving the built Vite SPA/PWA and proxying `/api/` to `backend:8000`
 
-CI/CD is configured in `.github/workflows/deploy-cloudflare.yml`: every push
-to `main` runs the backend and frontend tests, then deploys to Cloudflare
-via Wrangler (requires the `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` repository secrets).
+Backups to Backblaze B2 are configured directly in Dokploy (daily Postgres and
+`swatch_media` volume backups). CI checks run in `.github/workflows/ci.yml` on
+every push and pull request to `main`.
 
 ## Local development
 
@@ -119,8 +118,8 @@ uv run python -m app.cli seed-demo --username owner
   global timer bar, a central timer button in the bottom navigation,
   recovery after restart; offline actions go through an IndexedDB outbox
   and sync when the connection returns.
-- Costing: planned vs. actual, Decimal calculations on the backend
-  (integer tiyn in the Worker/D1 version), incomplete-calculation flag.
+- Costing: planned vs. actual, Decimal calculations on the backend,
+  incomplete-calculation flag.
 - Collections: materials, photos, links, notes; drag-and-drop ordering
   (touch-friendly); create a project from a collection.
 - Shopping list: automatic deficits by project plus manual items; buying an

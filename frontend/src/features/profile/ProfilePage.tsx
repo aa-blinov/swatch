@@ -1593,9 +1593,7 @@ function SettingsTab() {
                       engine:
                         backupStatus.data.storage_engine === "postgresql"
                           ? "PostgreSQL"
-                          : backupStatus.data.storage_engine === "d1"
-                            ? "Cloudflare D1"
-                            : "SQLite WAL (synchronous=FULL)",
+                          : "SQLite WAL (synchronous=FULL)",
                       media: backupStatus.data.media_dir || "/data/media",
                       count: backupStatus.data.backup_count ?? 0,
                       last: backupStatus.data.last_auto_backup_at

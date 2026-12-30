@@ -14,7 +14,6 @@ from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.database.models import Base, Collection, PinterestBoardLink, PinterestConnection
 from app.database.session import SessionLocal, engine
-from app.services.d1_migration import router as d1_migration_router
 from app.services.pinterest import is_configured as pinterest_is_configured
 from app.services.pinterest import sync_board_link
 
@@ -29,7 +28,6 @@ if _settings.cors_origins:
         CORSMiddleware, allow_origins=_settings.cors_origins,
         allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(router, prefix="/api/v1")
-app.include_router(d1_migration_router, prefix="/api/v1")
 
 
 def _pinterest_sync_loop() -> None:
