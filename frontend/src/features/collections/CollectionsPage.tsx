@@ -176,7 +176,7 @@ export function CollectionsPage() {
     const pinState = params.get("pinterest");
     if (!pinState) return;
     if (pinState === "connected") {
-      toast(t("Аккаунт Pinterest подключён — выберите доску"));
+      toast(t("Аккаунт Pinterest подключён - выберите доску"));
       setPinterestOpen(true);
       void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
       void qc.invalidateQueries({ queryKey: ["pinterest-boards"] });
@@ -2084,7 +2084,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 {filteredPatterns.length === 0 && (
                   <Grid size={{ xs: 12 }}>
                     <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 3 }}>
-                      {(patternsQuery.data || []).length === 0 ? t("Выкроек пока нет — добавьте их в Профиле.") : t("Ничего не найдено")}
+                      {(patternsQuery.data || []).length === 0 ? t("Выкроек пока нет - добавьте их в Профиле.") : t("Ничего не найдено")}
                     </Typography>
                   </Grid>
                 )}

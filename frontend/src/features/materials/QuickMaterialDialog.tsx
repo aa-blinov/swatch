@@ -436,7 +436,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   disabled={!hasPositiveQty && qty.trim() !== ""}
                   helperText={
                     qty.trim() !== "" && !hasPositiveQty
-                      ? t("Цена при нулевом остатке не сохраняется — добавьте покупку позже")
+                      ? t("Цена при нулевом остатке не сохраняется - добавьте покупку позже")
                       : undefined
                   }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}

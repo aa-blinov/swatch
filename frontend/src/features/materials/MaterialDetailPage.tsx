@@ -56,7 +56,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { cmToMm, formatEditableDecimal, metersToMm, mmToCm, parseDecimal } from "../../lib/decimal";
-import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
+import { MATERIAL_TYPES, UNITS, dateRu, money, num, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { preloadImage } from "../../lib/imagePreload";
@@ -363,7 +363,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             onClick={openEdit}
             sx={{ bgcolor: theme.palette.background.paper, "&:hover": { bgcolor: theme.md3.surfaceContainer } }}
           >
-            {t("Редактировать")}
+            {t("Изменить")}
           </Button>
           <IconButton aria-label={t("Действия")} onClick={(e) => setMenuAnchor(e.currentTarget)}>
             <MoreVertIcon />
@@ -1185,7 +1185,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       primary={`${dateRu(u.created_at)} - ${u.comment || t("Списание")}`}
                     />
                     <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
-                      {num(u.qty)} {UNITS[u.unit] || u.unit}
+                      {num(u.qty)} {unitFor(u.qty, u.unit)}
                     </Typography>
                   </ListItem>
                 ))}
@@ -1682,7 +1682,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
           variant="outlined"
           startIcon={<CreateNewFolderOutlinedIcon />}
           onClick={() => setIdeaOpen(true)}
-          sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+          sx={{ flex: "1 1 auto", px: 1.5, minHeight: 46, whiteSpace: "nowrap" }}
         >
           {t("В идею")}
         </Button>
@@ -1695,7 +1695,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               search: { tab: "projects", add: "project", materialId: id } as never,
             })
           }
-          sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+          sx={{ flex: "1.35 1 auto", px: 1.5, minHeight: 46, whiteSpace: "nowrap" }}
         >
           {t("Создать изделие")}
         </Button>

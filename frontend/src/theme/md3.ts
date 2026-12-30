@@ -276,6 +276,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             minWidth: 0,
             fontSize: "0.875rem",
           },
+          // На телефоне ширина вкладки по тексту, иначе длинные подписи обрезаются
+          fullWidth: { "@media (max-width:599.95px)": { flexBasis: "auto" } },
         },
       },
       MuiToggleButtonGroup: {
@@ -348,6 +350,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
           label: {
             fontSize: "0.75rem",
+            "@media (max-width:359.95px)": { fontSize: "0.7rem" },
             marginTop: 4,
             fontWeight: 500,
             "&.Mui-selected": {

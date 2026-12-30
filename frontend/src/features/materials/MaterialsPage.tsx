@@ -390,8 +390,8 @@ export function MaterialsPage() {
               </Typography>
               <Stack spacing={1.5} sx={{ mb: 2.5 }}>
                 {[
-                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену — займёт меньше минуты.") },
-                  { icon: <ContentCutOutlinedIcon fontSize="small" />, title: t("Создайте изделие"), text: t("Выберите ткань — сразу увидите, хватит ли метража и сколько выйдет себестоимость.") },
+                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену - займёт меньше минуты.") },
+                  { icon: <ContentCutOutlinedIcon fontSize="small" />, title: t("Создайте изделие"), text: t("Выберите ткань - сразу увидите, хватит ли метража и сколько выйдет себестоимость.") },
                   { icon: <TimerOutlinedIcon fontSize="small" />, title: t("Шейте с таймером"), text: t("Учитывайте время пошива и при необходимости ведите заказы клиентов.") },
                 ].map((s) => (
                   <Stack key={s.title} direction="row" spacing={1.5} alignItems="flex-start">

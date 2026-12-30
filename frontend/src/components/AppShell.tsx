@@ -1022,7 +1022,7 @@ export function AppShell() {
                   {pickableProjects.map((p) => (
                     <MenuItem key={p.id} value={p.id}>
                       {p.name}
-                      {p.status === "in_progress" ? ` — ${t("timer.inWork")}` : ""}
+                      {p.status === "in_progress" ? ` - ${t("timer.inWork")}` : ""}
                     </MenuItem>
                   ))}
                 </Select>

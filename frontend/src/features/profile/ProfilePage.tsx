@@ -63,7 +63,7 @@ import { TrashSheet } from "../../components/TrashSheet";
 import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
-import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from "../../lib/format";
+import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { clearMediaCaches } from "../../lib/imagePreload";
@@ -1115,7 +1115,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                         </Typography>
                         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
                           <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-                            {num(st.qty || d.qty)} {UNITS[d.unit] || d.unit}
+                            {num(st.qty || d.qty)} {unitFor(st.qty || d.qty, d.unit)}
                             {parseDecimal(st.cost) !== null &&
                               ` ${t("по {{price}}/{{unit}}", { price: money(parseDecimal(st.cost) ?? 0), unit: UNITS[d.unit] || d.unit })}`}
                           </Typography>
@@ -1596,6 +1596,9 @@ function PatternsTab() {
   );
 }
 
+// Служебные комментарии сервера повторяют тип операции, в списке они лишние
+const AUTO_COMMENTS = ["Резервирование", "Фактический расход"];
+
 function HistoryTab() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -1648,18 +1651,18 @@ function HistoryTab() {
               secondary={[
                 dateRu(mv.created_at),
                 mv.project_name || "",
-                mv.comment && mv.comment !== (labels[mv.type] || mv.type) ? mv.comment : "",
+                mv.comment && mv.comment !== labels[mv.type] && !AUTO_COMMENTS.includes(mv.comment) ? mv.comment : "",
               ]
                 .filter(Boolean)
                 .join(", ")}
             />
             <Box sx={{ textAlign: "right", flexShrink: 0, ml: 1 }}>
               <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
-                {num(mv.qty)} {UNITS[mv.unit] || mv.unit}
+                {num(mv.qty)} {unitFor(mv.qty, mv.unit)}
               </Typography>
               {mv.unit_cost_snapshot != null && (
                 <Typography variant="caption" color="text.secondary" className="tabular-nums">
-                  {money(mv.unit_cost_snapshot, mv.currency)}
+                  {money(Math.abs(Number(mv.qty)) * Number(mv.unit_cost_snapshot), mv.currency)}
                 </Typography>
               )}
             </Box>
@@ -1690,6 +1693,10 @@ function SettingsTab() {
   const [tz, setTz] = useState<string | null>(null);
   const [warnH, setWarnH] = useState<string | null>(null);
   const [typesText, setTypesText] = useState<string | null>(null);
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  // После входа через Pinterest возвращаемся сюда же, раздел должен быть раскрыт
+  const [pinterestReturned] = useState(() => new URLSearchParams(window.location.search).has("pinterest"));
 
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -1930,12 +1937,12 @@ function SettingsTab() {
                   }}
                 >
                   {[
-                    ["KZT", "KZT — Тенге (₸)"],
-                    ["RUB", "RUB — Рубль (₽)"],
-                    ["USD", "USD — Доллар ($)"],
-                    ["EUR", "EUR — Евро (€)"],
-                    ["UZS", "UZS — Сум"],
-                    ["KGS", "KGS — Сом"],
+                    ["KZT", "KZT - Тенге (₸)"],
+                    ["RUB", "RUB - Рубль (₽)"],
+                    ["USD", "USD - Доллар ($)"],
+                    ["EUR", "EUR - Евро (€)"],
+                    ["UZS", "UZS - Сум"],
+                    ["KGS", "KGS - Сом"],
                   ].map(([c, label]) => (
                     <MenuItem key={c} value={c}>
                       {label}
@@ -1987,23 +1994,6 @@ function SettingsTab() {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label={t("Часовой пояс")}
-                value={tz ?? s.timezone ?? "Asia/Almaty"}
-                onChange={(e) => setTz(e.target.value)}
-                fullWidth
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label={t("Предупреждать о сессии длиннее, часов")}
-                value={warnH ?? (s.long_session_warn_hours ?? 8)}
-                onChange={(e) => setWarnH(e.target.value)}
-                slotProps={{ htmlInput: { inputMode: "numeric" } }}
-                fullWidth
-              />
-            </Grid>
             <Grid size={{ xs: 12 }}>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                 {t("Основной цвет темы")}
@@ -2049,6 +2039,26 @@ function SettingsTab() {
                 />
               </Stack>
             </Grid>
+          </Grid>
+          <DetailsToggle label={t("Дополнительно")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+            <Grid container spacing={2} sx={{ pt: 1 }}>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Часовой пояс")}
+                value={tz ?? s.timezone ?? "Asia/Almaty"}
+                onChange={(e) => setTz(e.target.value)}
+                fullWidth
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label={t("Предупреждать о сессии длиннее, часов")}
+                value={warnH ?? (s.long_session_warn_hours ?? 8)}
+                onChange={(e) => setWarnH(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "numeric" } }}
+                fullWidth
+              />
+            </Grid>
             <Grid size={{ xs: 12 }}>
               <TextField
                 label={t("Типы изделий (каждый с новой строки)")}
@@ -2059,7 +2069,8 @@ function SettingsTab() {
                 fullWidth
               />
             </Grid>
-          </Grid>
+            </Grid>
+          </DetailsToggle>
 
           <Stack direction="row" spacing={1.25} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mt: 2.5 }}>
             <Button
@@ -2105,17 +2116,19 @@ function SettingsTab() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent sx={{ p: { xs: 2, md: 3 } }}>
-          <Typography variant="h3" sx={{ mb: 2 }}>
+      <Accordion defaultExpanded={pinterestReturned} slotProps={{ transition: { unmountOnExit: true } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
             {t("Интеграция с Pinterest")}
           </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
           <PinterestIntegrationPanel
             returnTo="/profile?tab=settings"
             onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
           />
-        </CardContent>
-      </Card>
+        </AccordionDetails>
+      </Accordion>
 
       <Accordion>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>

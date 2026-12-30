@@ -76,6 +76,7 @@ import {
   durationRu,
   money,
   num,
+  unitFor,
 } from "../../lib/format";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
@@ -322,7 +323,7 @@ function AddMaterialDialog({
               />
               {noFreeStock && (
                 <Alert severity="warning">
-                  {t("Нет свободного остатка — позиция попадёт в список покупок как дефицит")}
+                  {t("Нет свободного остатка - позиция попадёт в список покупок как дефицит")}
                 </Alert>
               )}
               <FormControlLabel
@@ -527,6 +528,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const [stageId, setStageId] = useState("");
   const [manualStageId, setManualStageId] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [patternMenu, setPatternMenu] = useState<{ el: HTMLElement; link: AnyRec } | null>(null);
   const [manH, setManH] = useState("");
   const [manM, setManM] = useState("");
   const [savingManual, setSavingManual] = useState(false);
@@ -537,8 +541,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const [expenseName, setExpenseName] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
-  const [patternId, setPatternId] = useState("");
-  const [patternShare, setPatternShare] = useState("");
   const [patternPickerOpen, setPatternPickerOpen] = useState(false);
   const [newPatternOpen, setNewPatternOpen] = useState(false);
   const [editPatternLink, setEditPatternLink] = useState<AnyRec | null>(null);
@@ -710,6 +712,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       });
       setManH("");
       setManM("");
+      setManualOpen(false);
       invalidate();
       toast(finished ? t("Время добавлено, себестоимость обновлена") : t("Время добавлено"));
     } catch (e) {
@@ -726,13 +729,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
     const unitLabel = UNITS[pm.unit] || pm.unit;
     const label = pm.material_name || pm.temp_name || t("Материал");
     const message = done > 0
-      ? t("{{name}} убран — {{qty}} {{unit}} вернутся на склад", {
+      ? t("{{name}} убран - {{qty}} {{unit}} вернутся на склад", {
           name: label,
           qty: num(done),
           unit: unitLabel,
         })
       : reservedVal > 0
-        ? t("{{name}} убран — отложенное вернётся на склад", { name: label })
+        ? t("{{name}} убран - отложенное вернётся на склад", { name: label })
         : t("{{name}} убран из изделия", { name: label });
     scheduleDelete({
       key: `mat:${pmId}`,
@@ -1293,7 +1296,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           {canEdit && (
             <Stack spacing={0.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography variant="h3">{t("Материалы изделия")}</Typography>
+                <Typography variant="h3">{t("Материалы")}</Typography>
                 <Button
                   variant="outlined"
                   size="small"
@@ -1308,7 +1311,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Stack>
               {finished && (
                 <Typography variant="caption" color="text.secondary">
-                  {t("Можно добавлять и убирать материалы (свайп влево) — остатки и себестоимость пересчитаются.")}
+                  {t("Можно добавлять и убирать материалы (свайп влево) - остатки и себестоимость пересчитаются.")}
                 </Typography>
               )}
             </Stack>
@@ -1527,7 +1530,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     size="small"
                     variant="outlined"
                     startIcon={<AddIcon fontSize="small" />}
-                    onClick={() => setPatternPickerOpen(true)}
+                    onClick={() => {
+                      flushPendingDeletes();
+                      setPatternPickerOpen(true);
+                    }}
                     sx={{ whiteSpace: "nowrap" }}
                   >
                     {t("Выкройка")}
@@ -1548,9 +1554,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     const specs = [
                       l.sizes || patMeta?.sizes ? `${t("Разм.")} ${l.sizes || patMeta?.sizes}` : "",
                       l.recommended_usage || patMeta?.recommended_usage || "",
+                      l.cost_share != null ? `${t("в себестоимости")} ${money(l.cost_share)}` : "",
                     ]
                       .filter(Boolean)
-                      .join(" · ");
+                      .join(", ");
                     return (
                       <Box
                         key={l.id}
@@ -1568,7 +1575,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             {patName}
                           </Typography>
                           {specs && (
-                            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                               {specs}
                             </Typography>
                           )}
@@ -1592,6 +1599,20 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               onClick={() => openExternal(extUrl)}
                             >
                               <OpenInNewIcon fontSize="small" />
+                            </IconButton>
+                          )}
+                          {canEdit && (
+                            <IconButton
+                              size="small"
+                              aria-label={t("Действия с выкройкой")}
+                              onClick={(e) =>
+                                setPatternMenu({
+                                  el: e.currentTarget,
+                                  link: { ...l, purchase_cost: l.purchase_cost ?? patMeta?.purchase_cost ?? null, pattern_name: patName },
+                                })
+                              }
+                            >
+                              <MoreVertIcon fontSize="small" />
                             </IconButton>
                           )}
                         </Stack>
@@ -1630,8 +1651,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 />
               </Stack>
 
-              {finished ? (
-                <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+              {!mine ? (
+                <Box sx={{ p: 2, mb: finished ? 0 : 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
                   <Typography variant="h2" className="tabular-nums">
                     {durationRu(p.total_work_seconds || 0)}
                   </Typography>
@@ -1683,32 +1704,23 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     </Select>
                   </FormControl>
 
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="flex-end">
-                    {!mine ? (
-                      <Button variant="contained" startIcon={<PlayArrowIcon />} onClick={() => void startTimerForThis()}>
-                        {activeSession ? t("Переключить таймер") : t("Начать работу")}
-                      </Button>
-                    ) : (
-                      <>
-                        <Button
-                          variant="contained"
-                          startIcon={mine.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
-                          onClick={() => void pauseOrResumeMine()}
-                        >
-                          {mine.status === "running" ? t("Пауза") : t("Продолжить")}
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          color="error"
-                          startIcon={<StopIcon />}
-                          onClick={async () => {
-                            await actTimer("complete", { session_id: mine.id }, null);
-                            invalidate();
-                            toast(t("Сессия завершена"));
-                          }}
-                        >
-                          {t("Завершить")}
-                        </Button>
+                  {/* Запуск и пауза живут в шапке (десктоп) и нижней панели (телефон) */}
+                  {mine && (
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="flex-end">
+                        {isDesktop && (
+                          <Button
+                            variant="outlined"
+                            color="error"
+                            startIcon={<StopIcon />}
+                            onClick={async () => {
+                              await actTimer("complete", { session_id: mine.id }, null);
+                              invalidate();
+                              toast(t("Сессия завершена"));
+                            }}
+                          >
+                            {t("Завершить")}
+                          </Button>
+                        )}
                         <Button
                           variant="outlined"
                           onClick={async () => {
@@ -1718,104 +1730,19 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         >
                           {t("Сменить этап")}
                         </Button>
-                      </>
-                    )}
-                  </Stack>
+                    </Stack>
+                  )}
+                </Stack>
+              )}
+              {canEdit && (
+                <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}>
+                  <Button variant="text" startIcon={<AddIcon />} onClick={() => setManualOpen(true)}>
+                    {t("Записать вручную")}
+                  </Button>
                 </Stack>
               )}
             </CardContent>
           </Card>
-
-          {canEdit && (
-            <Card>
-              <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-                <Stack spacing={1.5}>
-                  <Box>
-                    <Typography variant="h4">{t("Записать время без таймера")}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {t("Укажите потраченное время напрямую, без запуска таймера")}
-                    </Typography>
-                  </Box>
-                  <Stack direction="row" spacing={1.25}>
-                    <TextField
-                      size="small"
-                      label={t("Часы")}
-                      value={manH}
-                      onChange={(e) => setManH(e.target.value)}
-                      slotProps={{ htmlInput: { inputMode: "decimal" } }}
-                      fullWidth
-                    />
-                    <TextField
-                      size="small"
-                      label={t("Минуты")}
-                      value={manM}
-                      onChange={(e) => setManM(e.target.value)}
-                      slotProps={{ htmlInput: { inputMode: "numeric" } }}
-                      fullWidth
-                    />
-                  </Stack>
-                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                    {[
-                      { label: t("+15 мин"), min: 15 },
-                      { label: t("+30 мин"), min: 30 },
-                      { label: t("+1 ч"), min: 60 },
-                      { label: t("+2 ч"), min: 120 },
-                    ].map((chip) => (
-                      <Chip
-                        key={chip.min}
-                        size="small"
-                        clickable
-                        label={chip.label}
-                        onClick={() => addQuickMinutes(chip.min)}
-                        sx={{
-                          bgcolor: theme.md3.surfaceContainer,
-                          color: theme.md3.onSurface,
-                          fontWeight: 500,
-                        }}
-                      />
-                    ))}
-                  </Stack>
-                  <FormControl fullWidth size="small">
-                    <InputLabel id="manual-stage-label">{t("Этап работы")}</InputLabel>
-                    <Select
-                      labelId="manual-stage-label"
-                      label={t("Этап работы")}
-                      value={manualStageId}
-                      onChange={(e) => setManualStageId(String(e.target.value))}
-                    >
-                      <MenuItem value="">{t("Без этапа")}</MenuItem>
-                      {(stages.data || []).map((s: AnyRec) => (
-                        <MenuItem key={s.id} value={s.id}>
-                          {s.name}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                  <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center">
-                    {(manH || manM) && (
-                      <Button
-                        variant="text"
-                        size="small"
-                        onClick={() => {
-                          setManH("");
-                          setManM("");
-                        }}
-                      >
-                        {t("Очистить")}
-                      </Button>
-                    )}
-                    <Button
-                      variant="contained"
-                      disabled={manualTotalSeconds <= 0 || savingManual}
-                      onClick={() => void submitManualTime()}
-                    >
-                      {savingManual ? t("Сохранение…") : t("Добавить время")}
-                    </Button>
-                  </Stack>
-                </Stack>
-              </CardContent>
-            </Card>
-          )}
 
           {visibleSessions.length > 0 && (
             <Card>
@@ -1955,7 +1882,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       ) : (
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
                           {Number(cost.planned_materials || 0) > 0
-                            ? t("пока без ткани — учтётся после расхода")
+                            ? t("пока без ткани - учтётся после расхода")
                             : t("работа, расходы и выкройка")}
                         </Typography>
                       )
@@ -2035,7 +1962,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 {(cost.actual_material_lines || []).map((l: AnyRec, i: number) => (
                   <Stack key={`ac-${i}`} direction="row" justifyContent="space-between" spacing={1}>
                     <Typography variant="body2">
-                      {l.name}, {num(l.qty)} {UNITS[l.unit] || l.unit}
+                      {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                     </Typography>
                     <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 500, flexShrink: 0 }}>
                       {l.total !== null ? money(l.total, cost.currency) : "—"}
@@ -2077,14 +2004,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     {(cost.planned_material_lines || []).map((l: AnyRec, i: number) => (
                       <Stack key={`pl-${i}`} direction="row" justifyContent="space-between" spacing={1}>
                         <Typography variant="body2" color="text.secondary">
-                          {l.name}, {num(l.qty)} {UNITS[l.unit] || l.unit}
+                          {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                         </Typography>
                         <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
                           {l.total !== null ? money(l.total, cost.currency) : "—"}
                         </Typography>
                       </Stack>
                     ))}
-                    {(() => {
+                    {canEdit && !finished && (() => {
                       const toBuyNames: string[] = [];
                       const toBuyTotal = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
                         const done = consumedByPm[pm.id] || 0;
@@ -2133,29 +2060,22 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Stack>
                 </>
               )}
-
-              <Divider sx={{ my: 1.5 }} />
-              <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-                <Typography variant="h3">{t("Итого по факту")}</Typography>
-                <Typography variant="h2" className="tabular-nums">
-                  {money(cost.actual_total, cost.currency)}
-                </Typography>
-              </Stack>
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
-                {t("План")}: {money(cost.planned_total, cost.currency)}
-                {!finished && !cost.planned_duration_seconds ? ` (${t("без плана часов")})` : ""}
-              </Typography>
             </CardContent>
           </Card>
 
           {/* Дополнительные расходы с удалением */}
-          <Card>
+          {(canEdit || visibleExpenses.length > 0) && (<Card>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-              <Typography variant="h4" sx={{ mb: 1.5 }}>
-                {t("Дополнительные расходы")}
-              </Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                <Typography variant="h4">{t("Дополнительные расходы")}</Typography>
+                {canEdit && (
+                  <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={() => setExpenseOpen(true)} sx={{ flexShrink: 0 }}>
+                    {t("Добавить")}
+                  </Button>
+                )}
+              </Stack>
               {visibleExpenses.length > 0 && (
-                <List disablePadding sx={{ mb: canEdit ? 1.5 : 0 }}>
+                <List disablePadding sx={{ mt: 1 }}>
                   {visibleExpenses.map((ex: AnyRec, i: number) => (
                     <ListItem
                       key={ex.id}
@@ -2189,211 +2109,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   ))}
                 </List>
               )}
-              {canEdit && (
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <TextField
-                    size="small"
-                    label={t("Название расхода")}
-                    value={expenseName}
-                    onChange={(e) => setExpenseName(e.target.value)}
-                    fullWidth
-                  />
-                  <TextField
-                    size="small"
-                    label={t("Сумма")}
-                    value={expenseAmount}
-                    onChange={(e) => setExpenseAmount(e.target.value)}
-                    slotProps={{ htmlInput: { inputMode: "decimal" } }}
-                    sx={{ width: { sm: 140 } }}
-                  />
-                  <Button
-                    variant="contained"
-                    disabled={!expenseName.trim() || !(parseDecimal(expenseAmount) || 0)}
-                    onClick={async () => {
-                      const amt = parseDecimal(expenseAmount);
-                      if (!expenseName.trim() || amt === null || amt <= 0) return;
-                      await post(`/api/v1/projects/${id}/expenses`, {
-                        name: expenseName.trim(),
-                        amount: String(amt),
-                      });
-                      setExpenseName("");
-                      setExpenseAmount("");
-                      invalidate();
-                      toast(t("Расход добавлен"));
-                    }}
-                    sx={{ flexShrink: 0, alignSelf: { xs: "flex-end", sm: "auto" } }}
-                  >
-                    {t("Добавить")}
-                  </Button>
-                </Stack>
-              )}
             </CardContent>
-          </Card>
-
-          {/* Выкройки с отвязкой и быстрым выбором доли стоимости */}
-          <Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                <Typography variant="h4">{t("Выкройки")}</Typography>
-                {canEdit && (
-                  <Button
-                    size="small"
-                    variant="text"
-                    startIcon={<AddIcon fontSize="small" />}
-                    onClick={() => setNewPatternOpen(true)}
-                  >
-                    {t("Новая выкройка")}
-                  </Button>
-                )}
-              </Stack>
-              {visiblePatternLinks.length === 0 ? (
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                  {t("Выкройки не привязаны")}
-                </Typography>
-              ) : (
-                <List disablePadding sx={{ mb: 1.5 }}>
-                  {visiblePatternLinks.map((l: AnyRec, i: number) => {
-                    const patMeta = (patternsQuery.data || []).find((x: AnyRec) => x.id === l.pattern_id);
-                    const patName = l.pattern_name || patMeta?.name || t("Выкройка");
-                    return (
-                      <ListItem
-                        key={l.id}
-                        divider={i < visiblePatternLinks.length - 1}
-                        disableGutters
-                        secondaryAction={
-                          canEdit ? (
-                            <Stack direction="row" spacing={0.25}>
-                              <IconButton
-                                size="small"
-                                aria-label={t("Изменить долю")}
-                                onClick={() => {
-                                  setEditPatternLink({ ...l, purchase_cost: l.purchase_cost ?? patMeta?.purchase_cost ?? null, pattern_name: patName });
-                                  setEditPatternShareVal(l.cost_share != null ? String(l.cost_share) : "");
-                                }}
-                              >
-                                <EditOutlinedIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
-                                size="small"
-                                color="default"
-                                aria-label={t("Отвязать выкройку?")}
-                                onClick={() =>
-                                  scheduleDelete({
-                                    key: `pat:${l.id}`,
-                                    message: t("Выкройка «{{name}}» отвязана", { name: patName }),
-                                    commit: async () => {
-                                      await del(`/api/v1/projects/${id}/patterns/${l.id}`);
-                                      invalidate();
-                                    },
-                                  })
-                                }
-                              >
-                                <DeleteOutlineIcon fontSize="small" />
-                              </IconButton>
-                            </Stack>
-                          ) : null
-                        }
-                      >
-                        <ListItemText
-                          primary={patName}
-                          secondary={l.cost_share != null ? money(l.cost_share) : t("без учёта стоимости")}
-                        />
-                      </ListItem>
-                    );
-                  })}
-                </List>
-              )}
-              {canEdit && (patternsQuery.data || []).length > 0 && (() => {
-                const pickedPat = (patternsQuery.data || []).find((x: AnyRec) => x.id === patternId);
-                const fullCost = pickedPat?.purchase_cost != null ? Number(pickedPat.purchase_cost) : 0;
-                return (
-                  <Stack spacing={1.25}>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                      <FormControl size="small" fullWidth>
-                        <InputLabel id="link-pattern-label">{t("Выкройка")}</InputLabel>
-                        <Select
-                          labelId="link-pattern-label"
-                          label={t("Выкройка")}
-                          value={patternId}
-                          onChange={(e) => setPatternId(String(e.target.value))}
-                        >
-                          <MenuItem value="">{t("Выбрать выкройку")}</MenuItem>
-                          {(patternsQuery.data || []).map((x: AnyRec) => (
-                            <MenuItem key={x.id} value={x.id}>
-                              {x.name}
-                            </MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                      <TextField
-                        size="small"
-                        label={t("Доля, {{currency}}", { currency: curSym })}
-                        value={patternShare}
-                        onChange={(e) => setPatternShare(e.target.value)}
-                        slotProps={{ htmlInput: { inputMode: "decimal" } }}
-                        sx={{ width: { sm: 140 } }}
-                      />
-                      <Button
-                        variant="outlined"
-                        disabled={!patternId}
-                        onClick={async () => {
-                          const share = parseDecimal(patternShare);
-                          await post(`/api/v1/projects/${id}/patterns`, {
-                            pattern_id: patternId,
-                            cost_share: share !== null && share >= 0 ? String(share) : null,
-                          });
-                          setPatternId("");
-                          setPatternShare("");
-                          invalidate();
-                          toast(t("Выкройка привязана"));
-                        }}
-                        sx={{ flexShrink: 0, alignSelf: { xs: "flex-end", sm: "auto" } }}
-                      >
-                        {t("Привязать")}
-                      </Button>
-                    </Stack>
-                    {patternId && (
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                        <Chip
-                          size="small"
-                          clickable
-                          label={t("0 {{currency}} (своя)", { currency: curSym })}
-                          color={patternShare === "0" ? "primary" : "default"}
-                          variant={patternShare === "0" ? "filled" : "outlined"}
-                          onClick={() => setPatternShare("0")}
-                        />
-                        {fullCost > 0 && (
-                          <>
-                            <Chip
-                              size="small"
-                              clickable
-                              label={`${t("Вся")} (${money(fullCost)})`}
-                              onClick={() => setPatternShare(String(Math.round(fullCost)))}
-                              variant="outlined"
-                            />
-                            <Chip
-                              size="small"
-                              clickable
-                              label={`½ (${money(Math.round(fullCost / 2))})`}
-                              onClick={() => setPatternShare(String(Math.round(fullCost / 2)))}
-                              variant="outlined"
-                            />
-                            <Chip
-                              size="small"
-                              clickable
-                              label={`⅓ (${money(Math.round(fullCost / 3))})`}
-                              onClick={() => setPatternShare(String(Math.round(fullCost / 3)))}
-                              variant="outlined"
-                            />
-                          </>
-                        )}
-                      </Stack>
-                    )}
-                  </Stack>
-                );
-              })()}
-            </CardContent>
-          </Card>
+          </Card>)}
         </Stack>
       )}
 
@@ -3082,6 +2799,161 @@ export function ProjectDetailPage({ id }: { id: string }) {
         />
       </ResponsiveSheet>
 
+      {/* Меню привязанной выкройки */}
+      <Menu anchorEl={patternMenu?.el} open={Boolean(patternMenu)} onClose={() => setPatternMenu(null)}>
+        <MenuItem
+          onClick={() => {
+            if (!patternMenu) return;
+            setEditPatternLink(patternMenu.link);
+            setEditPatternShareVal(patternMenu.link.cost_share != null ? String(patternMenu.link.cost_share) : "");
+            setPatternMenu(null);
+          }}
+        >
+          {t("Изменить долю")}
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (!patternMenu) return;
+            const { id: linkId, pattern_name: name } = patternMenu.link;
+            setPatternMenu(null);
+            scheduleDelete({
+              key: `pat:${linkId}`,
+              message: t("Выкройка «{{name}}» отвязана", { name }),
+              commit: async () => {
+                await del(`/api/v1/projects/${id}/patterns/${linkId}`);
+                invalidate();
+              },
+            });
+          }}
+        >
+          {t("Отвязать")}
+        </MenuItem>
+      </Menu>
+
+      {/* Дополнительный расход */}
+      <ResponsiveSheet
+        open={expenseOpen}
+        onClose={() => setExpenseOpen(false)}
+        title={t("Дополнительный расход")}
+        maxWidth="xs"
+        footer={
+        <Button
+          variant="contained"
+          fullWidth
+          disabled={!expenseName.trim() || !(parseDecimal(expenseAmount) || 0)}
+                    onClick={async () => {
+                      const amt = parseDecimal(expenseAmount);
+                      if (!expenseName.trim() || amt === null || amt <= 0) return;
+                      await post(`/api/v1/projects/${id}/expenses`, {
+                        name: expenseName.trim(),
+                        amount: String(amt),
+                      });
+                      setExpenseName("");
+                      setExpenseAmount("");
+                      setExpenseOpen(false);
+                      invalidate();
+                      toast(t("Расход добавлен"));
+                    }}
+        >
+          {t("Добавить")}
+        </Button>
+        }
+      >
+        <Stack spacing={1.5}>
+                  <TextField
+                    size="small"
+                    label={t("Название расхода")}
+                    value={expenseName}
+                    onChange={(e) => setExpenseName(e.target.value)}
+                    fullWidth
+                  />
+                  <TextField
+                    size="small"
+                    label={t("Сумма")}
+                    value={expenseAmount}
+                    onChange={(e) => setExpenseAmount(e.target.value)}
+                    slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                    fullWidth
+                  />
+        </Stack>
+      </ResponsiveSheet>
+
+      {/* Время без таймера */}
+      <ResponsiveSheet
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title={t("Записать время без таймера")}
+        maxWidth="xs"
+        footer={
+          <Button
+            variant="contained"
+            fullWidth
+            disabled={manualTotalSeconds <= 0 || savingManual}
+            onClick={() => void submitManualTime()}
+          >
+            {savingManual ? t("Сохранение…") : t("Добавить время")}
+          </Button>
+        }
+      >
+        <Stack spacing={1.5}>
+                  <Stack direction="row" spacing={1.25}>
+                    <TextField
+                      size="small"
+                      label={t("Часы")}
+                      value={manH}
+                      onChange={(e) => setManH(e.target.value)}
+                      slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                      fullWidth
+                    />
+                    <TextField
+                      size="small"
+                      label={t("Минуты")}
+                      value={manM}
+                      onChange={(e) => setManM(e.target.value)}
+                      slotProps={{ htmlInput: { inputMode: "numeric" } }}
+                      fullWidth
+                    />
+                  </Stack>
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                    {[
+                      { label: t("+15 мин"), min: 15 },
+                      { label: t("+30 мин"), min: 30 },
+                      { label: t("+1 ч"), min: 60 },
+                      { label: t("+2 ч"), min: 120 },
+                    ].map((chip) => (
+                      <Chip
+                        key={chip.min}
+                        size="small"
+                        clickable
+                        label={chip.label}
+                        onClick={() => addQuickMinutes(chip.min)}
+                        sx={{
+                          bgcolor: theme.md3.surfaceContainer,
+                          color: theme.md3.onSurface,
+                          fontWeight: 500,
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="manual-stage-label">{t("Этап работы")}</InputLabel>
+                    <Select
+                      labelId="manual-stage-label"
+                      label={t("Этап работы")}
+                      value={manualStageId}
+                      onChange={(e) => setManualStageId(String(e.target.value))}
+                    >
+                      <MenuItem value="">{t("Без этапа")}</MenuItem>
+                      {(stages.data || []).map((s: AnyRec) => (
+                        <MenuItem key={s.id} value={s.id}>
+                          {s.name}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+        </Stack>
+      </ResponsiveSheet>
+
       {/* Исправить завершённую сессию */}
       <ResponsiveSheet
         open={!!editSid}
@@ -3153,7 +3025,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   })}
                   value={completeQtys[pm.id] || ""}
                   onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })}
-                  helperText={outOfStock ? t("Нет в наличии — списание пропущено") : undefined}
+                  helperText={outOfStock ? t("Нет в наличии - списание пропущено") : undefined}
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
                   fullWidth
                 />
@@ -3179,6 +3051,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 <Typography variant="body2" color="text.secondary">{t("Расходы")}</Typography>
                 <Typography variant="body2" className="tabular-nums">{money(cost.expenses_total, cost.currency)}</Typography>
               </Stack>
+              {!!cost.pattern_cost_share && (
+                <Stack direction="row" justifyContent="space-between">
+                  <Typography variant="body2" color="text.secondary">{t("Доля стоимости выкройки")}</Typography>
+                  <Typography variant="body2" className="tabular-nums">{money(cost.pattern_cost_share, cost.currency)}</Typography>
+                </Stack>
+              )}
               <Divider sx={{ my: 0.5 }} />
               <Stack direction="row" justifyContent="space-between">
                 <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{t("Предварительный итог")}</Typography>
@@ -3418,7 +3296,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 variant="outlined"
                 aria-label={t("Завершить изделие")}
                 onClick={openComplete}
-                sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+                sx={{ flex: "1 1 auto", px: 1.5, minHeight: 46, whiteSpace: "nowrap" }}
               >
                 {t("Завершить")}
               </Button>
@@ -3427,7 +3305,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   variant="contained"
                   startIcon={<PlayArrowIcon />}
                   onClick={() => void startTimerForThis()}
-                  sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+                  sx={{ flex: "1.35 1 auto", px: 1.5, minHeight: 46, whiteSpace: "nowrap" }}
                 >
                   {activeSession ? t("Переключить таймер") : t("Запустить таймер")}
                 </Button>
@@ -3437,7 +3315,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     variant="contained"
                     startIcon={mine.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
                     onClick={() => void pauseOrResumeMine()}
-                    sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+                    sx={{ flex: "1.35 1 auto", px: 1.5, minHeight: 46, whiteSpace: "nowrap" }}
                   >
                     <span className="tabular-nums">{clock(elapsedNow)}</span>
                   </Button>
@@ -3497,7 +3375,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       >
         {(patternsQuery.data || []).length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-            {t("Выкроек пока нет — создайте первую прямо сейчас.")}
+            {t("Выкроек пока нет - создайте первую прямо сейчас.")}
           </Typography>
         ) : (
           <Stack spacing={0.75}>
