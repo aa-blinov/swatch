@@ -1,6 +1,119 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#AB2C5D"/>
-<g transform="translate(256 256) rotate(-8) translate(-165 -165) scale(3.3)">
-<path d="M8.0 0.0 L16.4 4.5 L24.8 0.0 L33.2 4.5 L41.6 0.0 L50.0 4.5 L58.4 0.0 L66.8 4.5 L75.2 0.0 L83.6 4.5 L92.0 0.0 L100.0 8.0 L95.5 16.4 L100.0 24.8 L95.5 33.2 L100.0 41.6 L95.5 50.0 L100.0 58.4 L95.5 66.8 L100.0 75.2 L95.5 83.6 L100.0 92.0 L92.0 100.0 L83.6 95.5 L75.2 100.0 L66.8 95.5 L58.4 100.0 L50.0 95.5 L41.6 100.0 L33.2 95.5 L24.8 100.0 L16.4 95.5 L8.0 100.0 L0.0 92.0 L4.5 83.6 L0.0 75.2 L4.5 66.8 L0.0 58.4 L4.5 50.0 L0.0 41.6 L4.5 33.2 L0.0 24.8 L4.5 16.4 L0.0 8.0Z" fill="#FFF8F8" stroke="#FFF8F8" stroke-width="2" stroke-linejoin="round"/>
-<path d="M22 50 H78" stroke="#C4694F" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="9 6.5" fill="none"/>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Мастерская Анастасии Сомовой">
+  <defs>
+    <path id="f04-top" d="M 88 256 A 168 168 0 0 1 424 256" />
+    <path id="f04-bot" d="M 50 256 A 206 206 0 0 0 462 256" />
+    <linearGradient id="f04-blade-l" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4AE5C" />
+      <stop offset="46%" stop-color="#F2DC96" />
+      <stop offset="70%" stop-color="#B99043" />
+      <stop offset="100%" stop-color="#96702C" />
+    </linearGradient>
+    <linearGradient id="f04-blade-r" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#96702C" />
+      <stop offset="30%" stop-color="#C89F4E" />
+      <stop offset="56%" stop-color="#F2DC96" />
+      <stop offset="100%" stop-color="#C79E4C" />
+    </linearGradient>
+    <linearGradient id="f04-handle" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EBD080" />
+      <stop offset="48%" stop-color="#C39B4B" />
+      <stop offset="100%" stop-color="#9A742E" />
+    </linearGradient>
+  </defs>
+
+  <!-- White emblem disc -->
+  <circle cx="256" cy="256" r="241" fill="#FFFFFF" />
+
+  <!-- Outer green rings -->
+  <circle cx="256" cy="256" r="241" fill="none" stroke="#3E5F46" stroke-width="9.5" />
+  <circle cx="256" cy="256" r="229" fill="none" stroke="#3E5F46" stroke-width="2.6" />
+
+  <!-- Inner gold ring -->
+  <circle cx="256" cy="256" r="149" fill="none" stroke="#B5924C" stroke-width="4.5" />
+
+  <!-- Side 4-point gold stars -->
+  <path d="M 62.5 240.5 Q 65 253 77.5 256 Q 65 259 62.5 271.5 Q 60 259 47.5 256 Q 60 253 62.5 240.5 Z" fill="#B5924C" />
+  <path d="M 449.5 240.5 Q 452 253 464.5 256 Q 452 259 449.5 271.5 Q 447 259 434.5 256 Q 447 253 449.5 240.5 Z" fill="#B5924C" />
+
+  <!-- Curved serif lettering -->
+  <text
+    fill="#3E5F46"
+    font-family="Georgia, 'Times New Roman', 'Liberation Serif', 'Noto Serif', serif"
+    font-size="59"
+    font-weight="700"
+    letter-spacing="2.6"
+  >
+    <textPath href="#f04-top" startOffset="50%" text-anchor="middle">МАСТЕРСКАЯ</textPath>
+  </text>
+  <text
+    fill="#3E5F46"
+    font-family="Georgia, 'Times New Roman', 'Liberation Serif', 'Noto Serif', serif"
+    font-size="43"
+    font-weight="600"
+    letter-spacing="1.8"
+  >
+    <textPath href="#f04-bot" startOffset="50%" text-anchor="middle">АНАСТАСИИ СОМОВОЙ</textPath>
+  </text>
+
+  <!-- Vintage gold tailor scissors (50 deg opening) -->
+  <g stroke="#3E5F46" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Back half: right blade (up-right) + left ornate handle (down-left) -->
+    <g transform="translate(256 258) rotate(25)">
+      <path d="M 0 -131 C -3 -96, -5 -46, -2 11 L 15 9 C 20 -35, 16 -87, 0 -131 Z" fill="url(#f04-blade-r)" />
+      <path d="M 2 -119 L 8 6" fill="none" stroke="#856527" stroke-width="1.4" opacity="0.65" />
+      <path
+        fill-rule="evenodd"
+        fill="url(#f04-handle)"
+        d="M -2 6
+           C -8 18, -12 27, -10 36
+           C -17 37, -21 43, -15 50
+           C -19 54, -20 62, -16 67
+           C -29 70, -40 83, -41 100
+           C -42 117, -29 130, -13 130
+           C 3 130, 14 115, 15 97
+           C 16 82, 8 71, -3 66
+           C 0 60, 0 52, -3 47
+           C 3 41, 2 34, -4 32
+           C 2 24, 9 16, 14 7 Z
+           M -14 77
+           C -4 77, 3 86, 2 98
+           C 1 110, -5 119, -14 119
+           C -23 118, -30 109, -29 97
+           C -28 85, -23 77, -14 77 Z"
+      />
+      <path d="M -11 37 C -15 41, -13 46, -8 46" fill="none" stroke="#7A5D23" stroke-width="1.5" opacity="0.65" />
+    </g>
+
+    <!-- Front half: left blade (up-left) + right ornate handle (down-right) -->
+    <g transform="translate(256 258) rotate(-25)">
+      <path d="M 0 -131 C 3 -96, 5 -46, 2 11 L -15 9 C -20 -35, -16 -87, 0 -131 Z" fill="url(#f04-blade-l)" />
+      <path d="M -2 -119 L -8 6" fill="none" stroke="#856527" stroke-width="1.4" opacity="0.65" />
+      <path
+        fill-rule="evenodd"
+        fill="url(#f04-handle)"
+        d="M 2 6
+           C 8 18, 12 27, 10 36
+           C 17 37, 21 43, 15 50
+           C 19 54, 20 62, 16 67
+           C 29 70, 40 83, 41 100
+           C 42 117, 29 130, 13 130
+           C -3 130, -14 115, -15 97
+           C -16 82, -8 71, 3 66
+           C 0 60, 0 52, 3 47
+           C -3 41, -2 34, 4 32
+           C -2 24, -9 16, -14 7 Z
+           M 14 77
+           C 4 77, -3 86, -2 98
+           C -1 110, 5 119, 14 119
+           C 23 118, 30 109, 29 97
+           C 28 85, 23 77, 14 77 Z"
+      />
+      <path d="M -13 6 Q -4 14 4 14" fill="none" stroke="#3E5F46" stroke-width="2" />
+      <path d="M 11 37 C 15 41, 13 46, 8 46" fill="none" stroke="#7A5D23" stroke-width="1.5" opacity="0.65" />
+    </g>
+
+    <!-- Pivot screw -->
+    <circle cx="256" cy="258" r="9.5" fill="url(#f04-handle)" stroke="#3E5F46" stroke-width="2.5" />
+    <line x1="251.5" y1="254" x2="260.5" y2="262" stroke="#3E5F46" stroke-width="2.3" stroke-linecap="round" />
+  </g>
+</svg>

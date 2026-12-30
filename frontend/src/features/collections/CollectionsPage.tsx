@@ -291,6 +291,8 @@ export function CollectionsPage() {
                         component="img"
                         src={apiUrl(c.cover_url)}
                         alt={c.name}
+                        loading="lazy"
+                        decoding="async"
                         sx={{ width: 88, height: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
                       />
                     ) : hasThumbs ? (
@@ -312,6 +314,8 @@ export function CollectionsPage() {
                             component="img"
                             src={apiUrl(u)}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                           />
                         ))}
@@ -1093,6 +1097,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     component="img"
                     src={photoUpload.url}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     sx={{ width: "100%", maxHeight: 220, borderRadius: "12px", objectFit: "cover" }}
                   />
                   <Stack spacing={0.75} sx={{ width: "100%" }}>

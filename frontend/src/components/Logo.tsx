@@ -1,6 +1,8 @@
 import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
 
+import { LogoMark } from "./LogoMark";
+
 export function Logo({
   size = 116,
   animated = "idle",
@@ -9,7 +11,6 @@ export function Logo({
   animated?: "idle" | "loading" | false;
 }) {
   const theme = useTheme();
-  const src = size > 64 ? "/logo-f04.png" : "/logo-f04-128.png";
   const ringSize = size + 20;
 
   return (
@@ -77,21 +78,7 @@ export function Logo({
               : undefined,
         }}
       >
-        <img
-          src={src}
-          width={size}
-          height={size}
-          alt=""
-          aria-hidden="true"
-          decoding="async"
-          style={{
-            display: "block",
-            width: size,
-            height: size,
-            borderRadius: "50%",
-            objectFit: "contain",
-          }}
-        />
+        <LogoMark size={size} />
         {animated === "idle" && (
           <Box
             className="sw-logo-sheen"

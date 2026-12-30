@@ -334,7 +334,7 @@ export function ProjectsPage() {
             />
           ) : (
             <Grid container spacing={1.5}>
-              {items.map((p) => {
+              {items.map((p, idx) => {
                 const statusChip = (
                   <Chip
                     size="small"
@@ -390,6 +390,8 @@ export function ProjectsPage() {
                             component="img"
                             src={apiUrl(p.primary_media_url)}
                             alt={p.name}
+                            loading={idx < 4 ? "eager" : "lazy"}
+                            decoding="async"
                             sx={{
                               width: 88,
                               height: "100%",

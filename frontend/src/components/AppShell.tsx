@@ -63,6 +63,33 @@ import { UploadProgressHost } from "./UploadProgressHost";
 
 const RAIL_WIDTH = 88;
 
+function LiveSessionClock({ session, compact = false }: { session: AnyRec; compact?: boolean }) {
+  const now = useNowTicking(session.status === "running");
+  const text = clock(sessionElapsed(session, now));
+  return <>{compact ? text.replace(/^00:/, "") : text}</>;
+}
+
+function LongSessionNotice({ session }: { session: AnyRec }) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const now = useNowTicking(session.status === "running");
+  const hours = Math.floor(sessionElapsed(session, now) / 3600);
+  return (
+    <Typography
+      variant="caption"
+      sx={{
+        color: theme.md3.onWarningContainer,
+        bgcolor: theme.md3.warningContainer,
+        px: 1.25,
+        py: 0.75,
+        borderRadius: 2,
+      }}
+    >
+      {t("timer.longRunning", { hours })}
+    </Typography>
+  );
+}
+
 export function AppShell() {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -75,9 +102,6 @@ export function AppShell() {
   const locationSearch = useRouterState({ select: (s) => s.location.search as { tab?: string } });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr || "" });
   const { session, act, localPending } = useActiveSession();
-  const ticking = session?.status === "running";
-  const now = useNowTicking(!!ticking);
-  const elapsed = session ? sessionElapsed(session, now) : 0;
 
   const [online, setOnline] = useState(navigator.onLine);
   const [queueCount, setQueueCount] = useState<{ total: number; conflicts: number }>({ total: 0, conflicts: 0 });
@@ -228,10 +252,10 @@ export function AppShell() {
   });
 
   const ordersSummary = useQuery({
-    queryKey: ["topbar-orders-summary"],
-    queryFn: () => get<AnyRec>("/api/v1/orders?page_size=100"),
+    queryKey: ["orders", "", "", "deadline"],
+    queryFn: () => get<AnyRec>("/api/v1/orders?page_size=100&sort=deadline"),
     enabled: !!me.data,
-    staleTime: 30_000,
+    staleTime: 60_000,
   });
 
   const { activeOrdersCount, overdueOrdersCount } = useMemo(() => {
@@ -272,7 +296,7 @@ export function AppShell() {
         await act(
           "pause",
           { session_id: session.id },
-          { ...session, status: "paused", started_at: null, accumulated_seconds: elapsed },
+          { ...session, status: "paused", started_at: null, accumulated_seconds: sessionElapsed(session, Date.now()) },
         );
       } else {
         await act(
@@ -620,7 +644,7 @@ export function AppShell() {
                 }
               >
                 <span className={session ? "tabular-nums" : undefined}>
-                  {session ? clock(elapsed).replace(/^00:/, "") : t("nav.timer")}
+                  {session ? <LiveSessionClock session={session} compact /> : t("nav.timer")}
                 </span>
               </Button>
             )}
@@ -655,13 +679,9 @@ export function AppShell() {
                 </Typography>
               </Box>
               <Typography variant="h2" className="tabular-nums">
-                {clock(elapsed)}
+                <LiveSessionClock session={session} />
               </Typography>
-              {session.is_long_running && (
-                <Typography variant="caption" sx={{ color: theme.md3.onWarningContainer, bgcolor: theme.md3.warningContainer, px: 1.25, py: 0.75, borderRadius: 2 }}>
-                  {t("timer.longRunning", { hours: Math.floor(elapsed / 3600) })}
-                </Typography>
-              )}
+              {session.is_long_running && <LongSessionNotice session={session} />}
               <Divider />
               <Stack direction="row" spacing={1}>
                 <Button
@@ -812,7 +832,7 @@ export function AppShell() {
               </Typography>
             </Box>
             <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700, flexShrink: 0 }}>
-              {clock(elapsed)}
+              <LiveSessionClock session={session} />
             </Typography>
           </Box>
           <IconButton
@@ -928,7 +948,7 @@ export function AppShell() {
               }
               label={
                 <span className={session ? "tabular-nums" : undefined}>
-                  {session ? clock(elapsed).replace(/^00:/, "") : t("nav.timer")}
+                  {session ? <LiveSessionClock session={session} compact /> : t("nav.timer")}
                 </span>
               }
               icon={

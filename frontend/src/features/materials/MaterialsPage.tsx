@@ -429,7 +429,7 @@ export function MaterialsPage() {
         )
       ) : view === "grid" && isDesktop ? (
         <Grid container spacing={2}>
-          {items.map((m) => {
+          {items.map((m, idx) => {
             const unitLabel = unitFor(m.actual_qty, m.base_unit);
             const rawUnit = UNITS[m.base_unit] || m.base_unit;
             const hasReserved = Number(m.reserved_qty) > 0;
@@ -467,6 +467,8 @@ export function MaterialsPage() {
                         component="img"
                         src={apiUrl(m.primary_media_url)}
                         alt={m.name}
+                        loading={idx < 4 ? "eager" : "lazy"}
+                        decoding="async"
                         sx={{
                           width: 96,
                           height: "100%",

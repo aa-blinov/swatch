@@ -62,7 +62,6 @@ export function scheduleIdlePrefetch() {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     prefetchRoute("/collections");
     prefetchRoute("/projects");
-    prefetchRoute("/orders");
     prefetchRoute("/profile");
   };
   const win = window as Window & {

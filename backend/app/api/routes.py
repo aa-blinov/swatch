@@ -105,7 +105,7 @@ from app.database.models import (
 from app.database.seed import seed_user_defaults
 from app.database.session import get_db
 from app.services import inventory as inv
-from app.services.costing import money, project_cost
+from app.services.costing import money, project_cost, projects_cost_bulk
 from app.services.emailer import send_email
 from app.services.media import media_path, process_upload
 from app.services.pinterest import (
@@ -847,13 +847,54 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     usage = db.execute(select(StockMovement).where(
         StockMovement.material_id == m.id, StockMovement.type == "consumption")
         .order_by(StockMovement.created_at.desc()).limit(50)).scalars().all()
+    all_movements = db.execute(
+        select(
+            StockMovement.batch_id,
+            StockMovement.type,
+            StockMovement.qty,
+            StockMovement.created_at,
+        ).where(
+            StockMovement.user_id == user.id,
+            StockMovement.material_id == m.id,
+        )
+    ).all()
+    actual_total = Decimal(0)
+    actual_by_batch: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    last_used: datetime | None = None
+    for bid, mtype, qty, created_at in all_movements:
+        if mtype == "consumption" and created_at and (last_used is None or inv.aware(created_at) > inv.aware(last_used)):
+            last_used = created_at
+        if mtype in ("reserve", "release_reserve"):
+            continue
+        delta = (
+            Decimal(qty)
+            if (mtype in inv.INCREASE_TYPES or mtype == "adjustment")
+            else (-Decimal(qty) if mtype in inv.DECREASE_TYPES else Decimal(0))
+        )
+        if delta:
+            actual_total += delta
+            if bid:
+                actual_by_batch[bid] += delta
+
     active_res = db.execute(select(StockReservation).where(
         StockReservation.user_id == user.id,
         StockReservation.material_id == m.id,
         StockReservation.status == "active",
-        StockReservation.batch_id.is_not(None),
     )).scalars().all()
-    res_proj_ids = {r.project_id for r in active_res if r.project_id}
+    reserved_total = Decimal(0)
+    reserved_by_batch: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    res_proj_ids: set[uuid.UUID] = set()
+    batch_res_map: dict[uuid.UUID, dict[uuid.UUID, Decimal]] = defaultdict(dict)
+    for r in active_res:
+        rq = Decimal(r.qty)
+        reserved_total += rq
+        if r.batch_id:
+            reserved_by_batch[r.batch_id] += rq
+            if r.project_id:
+                res_proj_ids.add(r.project_id)
+                prev = batch_res_map[r.batch_id].get(r.project_id, Decimal(0))
+                batch_res_map[r.batch_id][r.project_id] = prev + rq
+
     res_proj_names = {
         p.id: p.name
         for p in (
@@ -861,17 +902,42 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
             if res_proj_ids else []
         )
     }
-    batch_res_map: dict[uuid.UUID, dict[uuid.UUID, Decimal]] = defaultdict(dict)
-    for r in active_res:
-        if r.batch_id and r.project_id:
-            prev = batch_res_map[r.batch_id].get(r.project_id, Decimal(0))
-            batch_res_map[r.batch_id][r.project_id] = prev + Decimal(r.qty)
+
+    priced_in_stock = [
+        float(b.unit_cost) for b in batches
+        if b.unit_cost is not None and actual_by_batch.get(b.id, Decimal(0)) > 0
+    ]
+    priced_all = [float(b.unit_cost) for b in batches if b.unit_cost is not None]
+    priced = priced_in_stock or priced_all
+    primary_media = None
+    if m.primary_media_id:
+        primary_media = next((x for x in media if x.id == m.primary_media_id), None)
+        if primary_media is None:
+            primary_media = db.get(MediaAsset, m.primary_media_id)
+    media_dims = (
+        {"primary_media_width": primary_media.width, "primary_media_height": primary_media.height}
+        if primary_media else {}
+    )
+    active_cuts = [ser(c) for c in cuts if c.status == "active"]
+    mat_extra = {
+        "actual_qty": float(actual_total),
+        "reserved_qty": float(reserved_total),
+        "free_qty": float(actual_total - reserved_total),
+        "unit_cost": priced[0] if priced else None,
+        "min_unit_cost": min(priced) if priced else None,
+        "max_unit_cost": max(priced) if priced else None,
+        **media_dims,
+        "primary_media_url": f"/api/v1/media/{primary_media.id}/content?variant=thumb" if primary_media else None,
+        "cuts": active_cuts,
+        "last_used_at": last_used.isoformat() if last_used else None,
+        "batches_count": len(batches),
+    }
     return {
-        **ser(m, material_extra(db, m)),
+        **ser(m, mat_extra),
         "batches": [
             ser(b, {
-                "remaining_qty": float(inv.actual_stock(db, user.id, m.id, batch_id=b.id)),
-                "reserved_qty": float(inv.reserved_stock(db, user.id, m.id, batch_id=b.id)),
+                "remaining_qty": float(actual_by_batch.get(b.id, Decimal(0))),
+                "reserved_qty": float(reserved_by_batch.get(b.id, Decimal(0))),
                 "reserved_projects": [
                     {
                         "project_id": str(pid),
@@ -1154,24 +1220,45 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db), user: User = 
 @router.get("/projects/{item_id}")
 def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
+    pm_rows = db.execute(select(ProjectMaterial).where(ProjectMaterial.project_id == p.id)).scalars().all()
+    mat_ids = list({pm.material_id for pm in pm_rows if pm.material_id})
+    mat_objs = (
+        db.execute(select(Material).where(Material.id.in_(mat_ids))).scalars().all()
+        if mat_ids else []
+    )
+    mat_map = {m.id: m for m in mat_objs}
+    mat_extras = materials_extra_bulk(db, user.id, mat_objs) if mat_objs else {}
+    pm_res_map = {
+        pm_id: float(rsum or 0)
+        for pm_id, rsum in db.execute(
+            select(
+                StockReservation.project_material_id,
+                func.coalesce(func.sum(StockReservation.qty), 0),
+            ).where(
+                StockReservation.project_id == p.id,
+                StockReservation.status == "active",
+                StockReservation.project_material_id.is_not(None),
+            ).group_by(StockReservation.project_material_id)
+        ).all()
+    }
     materials = []
-    for pm in db.execute(select(ProjectMaterial).where(ProjectMaterial.project_id == p.id)).scalars().all():
+    for pm in pm_rows:
         extra = {}
         if pm.material_id:
-            material = db.get(Material, pm.material_id)
+            material = mat_map.get(pm.material_id)
             if material:
-                me = material_extra(db, material)
-                extra = {"material_name": material.name, "actual_qty": me["actual_qty"],
-                         "free_qty": me["free_qty"], "reserved_qty": me["reserved_qty"],
-                         "unit_cost": me["unit_cost"],
-                         "min_unit_cost": me["min_unit_cost"],
-                         "max_unit_cost": me["max_unit_cost"],
-                         "primary_media_url": me["primary_media_url"]}
-        reserved = float(db.execute(select(func.coalesce(func.sum(StockReservation.qty), 0)).where(
-            StockReservation.project_id == p.id,
-            StockReservation.project_material_id == pm.id,
-            StockReservation.status == "active")).scalar_one() or 0)
-        materials.append(ser(pm, {**extra, "reserved_qty": reserved}))
+                me = mat_extras[material.id]
+                extra = {
+                    "material_name": material.name,
+                    "actual_qty": me["actual_qty"],
+                    "free_qty": me["free_qty"],
+                    "reserved_qty": me["reserved_qty"],
+                    "unit_cost": me["unit_cost"],
+                    "min_unit_cost": me["min_unit_cost"],
+                    "max_unit_cost": me["max_unit_cost"],
+                    "primary_media_url": me["primary_media_url"],
+                }
+        materials.append(ser(pm, {**extra, "reserved_qty": pm_res_map.get(pm.id, 0.0)}))
     consumptions = db.execute(select(inv.MaterialConsumption).where(
         inv.MaterialConsumption.project_id == p.id)).scalars().all()
     expenses = db.execute(select(ProjectExpense).where(ProjectExpense.project_id == p.id)).scalars().all()
@@ -1183,6 +1270,8 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
     snap = db.execute(select(ProjectCostSnapshot).where(
         ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
     order_info = None
+    order_client_name = None
+    order_deadline = None
     link = db.execute(
         select(OrderProject).where(OrderProject.project_id == p.id)
     ).scalar_one_or_none()
@@ -1201,8 +1290,18 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                 "archived": bool(order.archived),
                 "is_current": bool(link.is_current),
             }
+            if not order.archived and order.status != "cancelled":
+                order_client_name = order.client_name
+                order_deadline = order.deadline.isoformat() if order.deadline else None
+    proj_extra = {
+        "primary_media_url": primary_media_url(db, p.primary_media_id),
+        "total_work_seconds": sum(elapsed_seconds(s) for s in sessions),
+        "materials_count": len(pm_rows),
+        "order_client_name": order_client_name,
+        "order_deadline": order_deadline,
+    }
     return {
-        **ser(p, project_extra(db, p)),
+        **ser(p, proj_extra),
         "materials": materials,
         "consumptions": [ser(c) for c in consumptions],
         "expenses": [ser(e) for e in expenses],
@@ -1210,7 +1309,18 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         "journal": [ser(j) for j in journal],
         "pattern_links": [ser(x) for x in patterns],
         "cost_snapshot": ser(snap) if snap else None,
-        "cost": project_cost(db, user.id, p),
+        "cost": projects_cost_bulk(
+            db,
+            user.id,
+            [p],
+            currency=user.settings.currency if user.settings else "KZT",
+            preloaded_pms=pm_rows,
+            preloaded_cons=consumptions,
+            preloaded_sessions=sessions,
+            preloaded_expenses=expenses,
+            preloaded_patterns=patterns,
+            preloaded_materials=mat_map,
+        )[p.id],
         "order": order_info,
     }
 
@@ -1521,57 +1631,124 @@ def order_project_links(db: Session, order_id) -> list[OrderProject]:
         OrderProject.sort_order, OrderProject.created_at)).scalars().all()
 
 
-def order_extra(db: Session, user: User, o: Order) -> dict:
-    extra: dict = {
-        "project_id": None, "current_project_id": None,
-        "project_name": None, "project_status": None,
-        "project_ids": [], "projects": [],
-        "balance_due": None, "planned_cost": None, "actual_cost": None,
-        "profit": None, "profit_basis": None, "has_unknown_costs": False,
-    }
-    if o.total_price is not None:
-        extra["balance_due"] = float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
-    links = order_project_links(db, o.id)
-    planned_total = Decimal(0)
-    actual_total = Decimal(0)
-    all_snapshot = bool(links)
-    for link in links:
-        p = db.get(Project, link.project_id)
-        if not p or p.user_id != user.id:
-            all_snapshot = False
-            continue
-        cost = project_cost(db, user.id, p)
-        snap = db.execute(select(ProjectCostSnapshot).where(
-            ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
-        planned = Decimal(str(cost["planned_total"]))
-        actual = Decimal(snap.total_cost) if snap else Decimal(str(cost["actual_total"]))
-        planned_total += planned
-        actual_total += actual
-        if not snap:
-            all_snapshot = False
-        extra["projects"].append({
-            "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
-            "is_current": bool(link.is_current), "sort_order": link.sort_order,
-            "planned_cost": float(money(planned)), "actual_cost": float(money(actual)),
-            "has_snapshot": snap is not None,
-            "primary_media_url": primary_media_url(db, p.primary_media_id),
-        })
-        if cost["has_unknown_costs"]:
-            extra["has_unknown_costs"] = True
-    extra["project_ids"] = [entry["project_id"] for entry in extra["projects"]]
-    if extra["projects"]:
-        extra["planned_cost"] = float(money(planned_total))
-        extra["actual_cost"] = float(money(actual_total))
-        current = next((e for e in extra["projects"] if e["is_current"]), extra["projects"][0])
-        extra["project_id"] = current["project_id"]
-        extra["current_project_id"] = current["project_id"]
-        extra["project_name"] = current["name"]
-        extra["project_status"] = current["status"]
+def orders_extra_bulk(
+    db: Session,
+    user: User,
+    orders: list[Order],
+    *,
+    preloaded_projects: dict[uuid.UUID, Project] | None = None,
+    preloaded_snaps: dict[uuid.UUID, ProjectCostSnapshot] | None = None,
+    preloaded_sessions: list[WorkSession] | None = None,
+    preloaded_materials: dict[uuid.UUID, Material] | None = None,
+) -> dict[uuid.UUID, dict]:
+    if not orders:
+        return {}
+    order_ids = [o.id for o in orders]
+    links_by_order: dict[uuid.UUID, list[OrderProject]] = defaultdict(list)
+    proj_ids: list[uuid.UUID] = []
+    seen_proj: set[uuid.UUID] = set()
+    for chunk in _chunked(order_ids, 400):
+        for link in db.execute(
+            select(OrderProject)
+            .where(OrderProject.order_id.in_(chunk))
+            .order_by(OrderProject.sort_order, OrderProject.created_at)
+        ).scalars().all():
+            links_by_order[link.order_id].append(link)
+            if link.project_id not in seen_proj:
+                seen_proj.add(link.project_id)
+                proj_ids.append(link.project_id)
+
+    proj_map: dict[uuid.UUID, Project] = {}
+    snap_map: dict[uuid.UUID, ProjectCostSnapshot] = {}
+    if preloaded_projects is not None:
+        for pid in proj_ids:
+            if pid in preloaded_projects:
+                proj_map[pid] = preloaded_projects[pid]
+    else:
+        for chunk in _chunked(proj_ids, 400):
+            for p in db.execute(
+                select(Project).where(Project.id.in_(chunk), Project.user_id == user.id)
+            ).scalars().all():
+                proj_map[p.id] = p
+    if preloaded_snaps is not None:
+        for pid in proj_ids:
+            if pid in preloaded_snaps:
+                snap_map[pid] = preloaded_snaps[pid]
+    else:
+        for chunk in _chunked(proj_ids, 400):
+            for s in db.execute(
+                select(ProjectCostSnapshot).where(ProjectCostSnapshot.project_id.in_(chunk))
+            ).scalars().all():
+                snap_map[s.project_id] = s
+
+    cost_map = (
+        projects_cost_bulk(
+            db,
+            user.id,
+            list(proj_map.values()),
+            currency=user.settings.currency if user.settings else "KZT",
+            preloaded_sessions=preloaded_sessions,
+            preloaded_materials=preloaded_materials,
+        )
+        if proj_map else {}
+    )
+
+    out: dict[uuid.UUID, dict] = {}
+    for o in orders:
+        extra: dict = {
+            "project_id": None, "current_project_id": None,
+            "project_name": None, "project_status": None,
+            "project_ids": [], "projects": [],
+            "balance_due": None, "planned_cost": None, "actual_cost": None,
+            "profit": None, "profit_basis": None, "has_unknown_costs": False,
+        }
         if o.total_price is not None:
-            basis_total = actual_total if all_snapshot else planned_total
-            extra["profit"] = float(money(Decimal(o.total_price) - basis_total))
-            extra["profit_basis"] = "snapshot" if all_snapshot else "planned"
-    return extra
+            extra["balance_due"] = float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
+        links = links_by_order.get(o.id, [])
+        planned_total = Decimal(0)
+        actual_total = Decimal(0)
+        all_snapshot = bool(links)
+        for link in links:
+            p = proj_map.get(link.project_id)
+            if not p:
+                all_snapshot = False
+                continue
+            cost = cost_map[p.id]
+            snap = snap_map.get(p.id)
+            planned = Decimal(str(cost["planned_total"]))
+            actual = Decimal(snap.total_cost) if snap else Decimal(str(cost["actual_total"]))
+            planned_total += planned
+            actual_total += actual
+            if not snap:
+                all_snapshot = False
+            extra["projects"].append({
+                "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
+                "is_current": bool(link.is_current), "sort_order": link.sort_order,
+                "planned_cost": float(money(planned)), "actual_cost": float(money(actual)),
+                "has_snapshot": snap is not None,
+                "primary_media_url": primary_media_url(db, p.primary_media_id),
+            })
+            if cost["has_unknown_costs"]:
+                extra["has_unknown_costs"] = True
+        extra["project_ids"] = [entry["project_id"] for entry in extra["projects"]]
+        if extra["projects"]:
+            extra["planned_cost"] = float(money(planned_total))
+            extra["actual_cost"] = float(money(actual_total))
+            current = next((e for e in extra["projects"] if e["is_current"]), extra["projects"][0])
+            extra["project_id"] = current["project_id"]
+            extra["current_project_id"] = current["project_id"]
+            extra["project_name"] = current["name"]
+            extra["project_status"] = current["status"]
+            if o.total_price is not None:
+                basis_total = actual_total if all_snapshot else planned_total
+                extra["profit"] = float(money(Decimal(o.total_price) - basis_total))
+                extra["profit_basis"] = "snapshot" if all_snapshot else "planned"
+        out[o.id] = extra
+    return out
+
+
+def order_extra(db: Session, user: User, o: Order) -> dict:
+    return orders_extra_bulk(db, user, [o])[o.id]
 
 
 def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict:
@@ -1677,9 +1854,11 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
                 inv.aware(o.deadline) if o.deadline is not None else datetime.max.replace(tzinfo=UTC),
             )
         )
-    out = [ser(o, order_extra(db, user, o)) for o in rows]
     page, size = page_params(request)
-    return paginate(request, out[(page - 1) * size: page * size], len(out))
+    sliced = rows[(page - 1) * size: page * size]
+    extras_map = orders_extra_bulk(db, user, sliced)
+    out = [ser(o, extras_map[o.id]) for o in sliced]
+    return paginate(request, out, len(rows))
 
 
 @router.post("/orders")
@@ -1884,49 +2063,112 @@ def delete_session_ep(sid: str, db: Session = Depends(get_db), user: User = Depe
 
 
 # ---------------------------------------------------------------- collections
+def _collection_item_media_url(
+    db: Session,
+    it: CollectionItem,
+    mat_map: dict[uuid.UUID, Material],
+    proj_map: dict[uuid.UUID, Project],
+    pat_map: dict[uuid.UUID, Pattern],
+) -> tuple[str | None, str]:
+    if it.media_id:
+        return primary_media_url(db, it.media_id), it.title
+    if it.ref_id:
+        if it.kind == "material":
+            m = mat_map.get(it.ref_id)
+            if m:
+                return primary_media_url(db, m.primary_media_id), m.name
+        elif it.kind == "project":
+            p = proj_map.get(it.ref_id)
+            if p:
+                return primary_media_url(db, p.primary_media_id), p.name
+        elif it.kind == "pattern":
+            pat = pat_map.get(it.ref_id)
+            if pat:
+                return primary_media_url(db, pat.primary_media_id), pat.name
+    return None, it.title
+
+
+def _load_collection_refs(
+    db: Session,
+    items: list[CollectionItem],
+) -> tuple[dict[uuid.UUID, Material], dict[uuid.UUID, Project], dict[uuid.UUID, Pattern]]:
+    mat_ids = list({it.ref_id for it in items if not it.media_id and it.kind == "material" and it.ref_id})
+    proj_ids = list({it.ref_id for it in items if not it.media_id and it.kind == "project" and it.ref_id})
+    pat_ids = list({it.ref_id for it in items if not it.media_id and it.kind == "pattern" and it.ref_id})
+    mat_map: dict[uuid.UUID, Material] = {}
+    proj_map: dict[uuid.UUID, Project] = {}
+    pat_map: dict[uuid.UUID, Pattern] = {}
+    for chunk in _chunked(mat_ids, 400):
+        for obj in db.execute(select(Material).where(Material.id.in_(chunk))).scalars().all():
+            mat_map[obj.id] = obj
+    for chunk in _chunked(proj_ids, 400):
+        for obj in db.execute(select(Project).where(Project.id.in_(chunk))).scalars().all():
+            proj_map[obj.id] = obj
+    for chunk in _chunked(pat_ids, 400):
+        for obj in db.execute(select(Pattern).where(Pattern.id.in_(chunk))).scalars().all():
+            pat_map[obj.id] = obj
+    return mat_map, proj_map, pat_map
+
+
+def collections_extra_bulk(db: Session, user_id: uuid.UUID, collections: list[Collection]) -> dict[uuid.UUID, dict]:
+    if not collections:
+        return {}
+    col_ids = [c.id for c in collections]
+    items_by_col: dict[uuid.UUID, list[CollectionItem]] = defaultdict(list)
+    preview_items: list[CollectionItem] = []
+    links_by_col: dict[uuid.UUID, PinterestBoardLink] = {}
+    for chunk in _chunked(col_ids, 400):
+        for it in db.execute(
+            select(CollectionItem)
+            .where(CollectionItem.collection_id.in_(chunk))
+            .order_by(CollectionItem.sort_order)
+        ).scalars().all():
+            bucket = items_by_col[it.collection_id]
+            if len(bucket) < 6:
+                preview_items.append(it)
+            bucket.append(it)
+        for ln in db.execute(
+            select(PinterestBoardLink).where(
+                PinterestBoardLink.user_id == user_id,
+                PinterestBoardLink.collection_id.in_(chunk),
+            )
+        ).scalars().all():
+            if ln.collection_id not in links_by_col:
+                links_by_col[ln.collection_id] = ln
+    mat_map, proj_map, pat_map = _load_collection_refs(db, preview_items)
+    out: dict[uuid.UUID, dict] = {}
+    for c in collections:
+        c_items = items_by_col.get(c.id, [])
+        thumb_urls = []
+        for it in c_items[:6]:
+            url, _ = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
+            if url:
+                thumb_urls.append(url)
+        link = links_by_col.get(c.id)
+        out[c.id] = {
+            "items_count": len(c_items),
+            "thumb_urls": thumb_urls,
+            "pinterest_link_id": str(link.id) if link else None,
+            "pinterest_board_id": link.board_id if link else None,
+            "pinterest_board_name": link.board_name if link else None,
+            "pinterest_url": (link.board_url or None) if link else None,
+            "pinterest_auto_sync": bool(link.auto_sync) if link else None,
+            "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
+            "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
+        }
+    return out
+
+
 def collection_extra(db: Session, c: Collection) -> dict:
-    items = db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)
-                       .order_by(CollectionItem.sort_order)).scalars().all()
-    thumb_urls = []
-    for it in items[:6]:
-        url = None
-        if it.media_id:
-            url = primary_media_url(db, it.media_id)
-        elif it.kind == "material" and it.ref_id:
-            m = db.get(Material, it.ref_id)
-            url = primary_media_url(db, m.primary_media_id) if m else None
-        elif it.kind == "project" and it.ref_id:
-            p = db.get(Project, it.ref_id)
-            url = primary_media_url(db, p.primary_media_id) if p else None
-        elif it.kind == "pattern" and it.ref_id:
-            pat = db.get(Pattern, it.ref_id)
-            url = primary_media_url(db, pat.primary_media_id) if pat else None
-        if url:
-            thumb_urls.append(url)
-    link = db.execute(
-        select(PinterestBoardLink).where(
-            PinterestBoardLink.user_id == c.user_id,
-            PinterestBoardLink.collection_id == c.id,
-        )
-    ).scalars().first()
-    return {
-        "items_count": len(items),
-        "thumb_urls": thumb_urls,
-        "pinterest_link_id": str(link.id) if link else None,
-        "pinterest_board_id": link.board_id if link else None,
-        "pinterest_board_name": link.board_name if link else None,
-        "pinterest_url": (link.board_url or None) if link else None,
-        "pinterest_auto_sync": bool(link.auto_sync) if link else None,
-        "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
-        "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
-    }
+    return collections_extra_bulk(db, c.user_id, [c])[c.id]
 
 
 @router.get("/collections")
 def list_collections(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = db.execute(select(Collection).where(
         Collection.user_id == user.id, ~Collection.archived).order_by(Collection.created_at.desc())).scalars().all()
-    return [ser(c, collection_extra(db, c)) for c in rows]
+    extras_map = collections_extra_bulk(db, user.id, rows)
+    return [ser(c, extras_map[c.id]) for c in rows]
 
 
 @router.post("/collections")
@@ -1943,24 +2185,32 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
     c = own(db, Collection, user.id, item_id, "Подборка")
     items = db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)
                        .order_by(CollectionItem.sort_order)).scalars().all()
+    mat_map, proj_map, pat_map = _load_collection_refs(db, items)
+    link = db.execute(
+        select(PinterestBoardLink).where(
+            PinterestBoardLink.user_id == user.id,
+            PinterestBoardLink.collection_id == c.id,
+        )
+    ).scalars().first()
+    thumb_urls = []
     out_items = []
-    for it in items:
-        extra = {"thumb_url": None, "ref_name": it.title}
-        if it.media_id:
-            extra["thumb_url"] = primary_media_url(db, it.media_id)
-        elif it.ref_id:
-            obj = None
-            if it.kind == "material":
-                obj = db.get(Material, it.ref_id)
-            elif it.kind == "project":
-                obj = db.get(Project, it.ref_id)
-            elif it.kind == "pattern":
-                obj = db.get(Pattern, it.ref_id)
-            if obj:
-                extra["ref_name"] = getattr(obj, "name", it.title)
-                extra["thumb_url"] = primary_media_url(db, getattr(obj, "primary_media_id", None))
-        out_items.append(ser(it, extra))
-    return {**ser(c, collection_extra(db, c)), "items": out_items}
+    for idx, it in enumerate(items):
+        thumb_url, ref_name = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
+        if idx < 6 and thumb_url:
+            thumb_urls.append(thumb_url)
+        out_items.append(ser(it, {"thumb_url": thumb_url, "ref_name": ref_name}))
+    col_extra = {
+        "items_count": len(items),
+        "thumb_urls": thumb_urls,
+        "pinterest_link_id": str(link.id) if link else None,
+        "pinterest_board_id": link.board_id if link else None,
+        "pinterest_board_name": link.board_name if link else None,
+        "pinterest_url": (link.board_url or None) if link else None,
+        "pinterest_auto_sync": bool(link.auto_sync) if link else None,
+        "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
+        "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
+    }
+    return {**ser(c, col_extra), "items": out_items}
 
 
 @router.patch("/collections/{item_id}")
@@ -2557,10 +2807,82 @@ def deficit_items(db: Session, user: User) -> list[dict]:
     projects = db.execute(select(Project).where(
         Project.user_id == user.id,
         Project.status.notin_(["completed", "cancelled", "archived"]))).scalars().all()
+    if not projects:
+        return []
+    proj_ids = [p.id for p in projects]
+    proj_by_id = {p.id: p for p in projects}
+
+    pms_by_proj: dict[uuid.UUID, list[ProjectMaterial]] = defaultdict(list)
+    res_by_pm_key: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = defaultdict(Decimal)
+    cons_by_pm_key: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = defaultdict(Decimal)
+    mat_ids_set: set[uuid.UUID] = set()
+    for chunk in _chunked(proj_ids, 400):
+        for pm in db.execute(
+            select(ProjectMaterial).where(ProjectMaterial.project_id.in_(chunk))
+        ).scalars().all():
+            pms_by_proj[pm.project_id].append(pm)
+            if pm.material_id and Decimal(pm.planned_qty or 0) > 0:
+                mat_ids_set.add(pm.material_id)
+        for pid, mid, rsum in db.execute(
+            select(
+                StockReservation.project_id,
+                StockReservation.material_id,
+                func.coalesce(func.sum(StockReservation.qty), 0),
+            ).where(
+                StockReservation.project_id.in_(chunk),
+                StockReservation.status == "active",
+            ).group_by(StockReservation.project_id, StockReservation.material_id)
+        ).all():
+            res_by_pm_key[(pid, mid)] = Decimal(rsum or 0)
+        for pid, mid, csum in db.execute(
+            select(
+                inv.MaterialConsumption.project_id,
+                inv.MaterialConsumption.material_id,
+                func.coalesce(func.sum(inv.MaterialConsumption.actual_qty), 0),
+            ).where(
+                inv.MaterialConsumption.project_id.in_(chunk),
+            ).group_by(inv.MaterialConsumption.project_id, inv.MaterialConsumption.material_id)
+        ).all():
+            if mid is not None:
+                cons_by_pm_key[(pid, mid)] = Decimal(csum or 0)
+
+    mat_ids = list(mat_ids_set)
+    mat_map: dict[uuid.UUID, Material] = {}
+    actual_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    reserved_total_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    for chunk in _chunked(mat_ids, 400):
+        for m in db.execute(select(Material).where(Material.id.in_(chunk))).scalars().all():
+            mat_map[m.id] = m
+        for mid, mtype, qty in db.execute(
+            select(StockMovement.material_id, StockMovement.type, StockMovement.qty).where(
+                StockMovement.user_id == user.id,
+                StockMovement.material_id.in_(chunk),
+            )
+        ).all():
+            if mtype in ("reserve", "release_reserve"):
+                continue
+            delta = (
+                Decimal(qty)
+                if (mtype in inv.INCREASE_TYPES or mtype == "adjustment")
+                else (-Decimal(qty) if mtype in inv.DECREASE_TYPES else Decimal(0))
+            )
+            if delta:
+                actual_by_mat[mid] += delta
+        for mid, rsum in db.execute(
+            select(
+                StockReservation.material_id,
+                func.coalesce(func.sum(StockReservation.qty), 0),
+            ).where(
+                StockReservation.user_id == user.id,
+                StockReservation.material_id.in_(chunk),
+                StockReservation.status == "active",
+            ).group_by(StockReservation.material_id)
+        ).all():
+            reserved_total_by_mat[mid] = Decimal(rsum or 0)
+
     for p in projects:
         planned_by_mat: dict[uuid.UUID, tuple[Decimal, str]] = {}
-        for pm in db.execute(select(ProjectMaterial).where(
-            ProjectMaterial.project_id == p.id)).scalars().all():
+        for pm in pms_by_proj.get(p.id, []):
             qty = Decimal(pm.planned_qty or 0)
             if qty <= 0:
                 continue
@@ -2579,31 +2901,24 @@ def deficit_items(db: Session, user: User) -> list[dict]:
                 if p.name not in entry["projects"]:
                     entry["projects"].append(p.name)
         for mat_id, (planned, unit) in planned_by_mat.items():
-            reserved = db.execute(select(func.coalesce(func.sum(StockReservation.qty), 0)).where(
-                StockReservation.project_id == p.id,
-                StockReservation.material_id == mat_id,
-                StockReservation.status == "active")).scalar_one() or 0
-            consumed = db.execute(
-                select(func.coalesce(func.sum(inv.MaterialConsumption.actual_qty), 0)).where(
-                    inv.MaterialConsumption.project_id == p.id,
-                    inv.MaterialConsumption.material_id == mat_id)
-            ).scalar_one() or 0
-            uncovered = planned - Decimal(reserved) - Decimal(consumed)
+            reserved = res_by_pm_key.get((p.id, mat_id), Decimal(0))
+            consumed = cons_by_pm_key.get((p.id, mat_id), Decimal(0))
+            uncovered = planned - reserved - consumed
             if uncovered <= 0:
                 continue
-            free = inv.free_stock(db, user.id, mat_id)
+            free = actual_by_mat.get(mat_id, Decimal(0)) - reserved_total_by_mat.get(mat_id, Decimal(0))
             entry = by_material.setdefault(str(mat_id), {
                 "auto_key": f"deficit:material:{mat_id}", "name": "",
                 "material_id": str(mat_id), "qty": Decimal(0),
                 "unit": unit, "material_type": "fabric", "width_mm": None,
-                "projects": [], "project_id": str(p.id)})
-            m = db.get(Material, mat_id)
+                "projects": [], "project_id": str(proj_by_id[p.id].id)})
+            m = mat_map.get(mat_id)
             entry["name"] = m.name if m else "Материал"
             entry["unit"] = m.base_unit if m else unit
             entry["material_type"] = m.material_type if m else "fabric"
             entry["width_mm"] = m.width_mm if m else None
             entry["qty"] += uncovered
-            entry["_free"] = Decimal(free)
+            entry["_free"] = free
             if p.name not in entry["projects"]:
                 entry["projects"].append(p.name)
     out = []
@@ -2931,10 +3246,18 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     orders_profit_planned = Decimal(0)
     orders_has_profit_planned = False
     issued_orders_summary = []
-    order_extras: dict[str, dict] = {}
+    orders_for_extras = list({o.id: o for o in [*period_orders, *active_orders]}.values())
+    order_extras_by_id = orders_extra_bulk(
+        db,
+        user,
+        orders_for_extras,
+        preloaded_projects={p.id: p for p in projects},
+        preloaded_snaps={s.project_id: s for s in all_snaps},
+        preloaded_sessions=all_sessions,
+        preloaded_materials={m.id: m for m in materials},
+    )
     for o in period_orders:
-        ex = order_extra(db, user, o)
-        order_extras[str(o.id)] = ex
+        ex = order_extras_by_id[o.id]
         has_cost_basis = ex["profit_basis"] == "snapshot" or (ex["planned_cost"] or 0) > 0
         if ex["profit"] is not None and has_cost_basis:
             pv = Decimal(str(ex["profit"]))
@@ -2955,7 +3278,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             })
     unplanned_active_orders = 0
     for o in active_orders:
-        ex = order_extras.get(str(o.id)) or order_extra(db, user, o)
+        ex = order_extras_by_id[o.id]
         has_cost_basis = ex["profit_basis"] == "snapshot" or (ex["planned_cost"] or 0) > 0
         if not has_cost_basis:
             unplanned_active_orders += 1
