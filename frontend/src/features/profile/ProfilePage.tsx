@@ -776,6 +776,7 @@ function defaultDeficitState(d: AnyRec): DeficitState {
 
 function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const { t } = useTranslation();
+  const theme = useTheme();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const curSym = currencySymbol();
@@ -787,6 +788,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const [cost, setCost] = useState("");
   const [nameErr, setNameErr] = useState("");
   const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
+  const [expandedDeficits, setExpandedDeficits] = useState<Record<string, boolean>>({});
   const { isPending: isDeletePending, scheduleDelete } = useUndoDelete();
 
   const invalidate = (projectId?: string | null) => {
@@ -841,83 +843,63 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
               const st = buyState[d.auto_key] || defaultDeficitState(d);
               const setSt = (p: Partial<DeficitState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...p } });
               const showWidth = st.materialType === "fabric" && d.unit === "m";
+              const expanded = Boolean(expandedDeficits[d.auto_key]);
+              const hasCustom = Boolean(st.cost || st.file || st.qty !== String(d.qty));
               return (
                 <Card key={d.auto_key}>
-                  <CardContent sx={{ p: 2 }}>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                      {d.name}
-                    </Typography>
-                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25, mb: 1.5 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        {t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}
-                      </Typography>
-                      {((d.project_links || []) as AnyRec[]).length > 0
-                        ? (d.project_links as AnyRec[]).map((pl) => (
-                            <Chip
-                              key={pl.id}
-                              size="small"
-                              clickable
-                              label={pl.name}
-                              onClick={() => void navigate({ to: "/projects/$id", params: { id: pl.id } })}
-                              sx={{ height: 22, fontSize: "0.75rem" }}
-                            />
-                          ))
-                        : d.project_id && (d.projects || []).length > 0
-                          ? (
-                              <Chip
-                                size="small"
-                                clickable
-                                label={(d.projects || []).join(", ")}
-                                onClick={() => void navigate({ to: "/projects/$id", params: { id: d.project_id } })}
-                                sx={{ height: 22, fontSize: "0.75rem" }}
-                              />
-                            )
-                          : null}
-                    </Stack>
-                    <Grid container spacing={1}>
-                      {!d.material_id && (
-                        <Grid size={{ xs: 12, sm: 4 }}>
-                          <FormControl size="small" fullWidth>
-                            <InputLabel>{t("Тип")}</InputLabel>
-                            <Select
-                              label={t("Тип")}
-                              value={st.materialType}
-                              onChange={(e) => setSt({ materialType: String(e.target.value) })}
-                            >
-                              {Object.entries(MATERIAL_TYPES).map(([k, v]) => (
-                                <MenuItem key={k} value={k}>
-                                  {v}
-                                </MenuItem>
-                              ))}
-                            </Select>
-                          </FormControl>
-                        </Grid>
-                      )}
-                      <Grid size={{ xs: 6, sm: 3 }}>
-                        <TextField size="small" label={t("Кол-во")} value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
-                      </Grid>
-                      <Grid size={{ xs: 6, sm: 3 }}>
-                        <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
-                      </Grid>
-                      {showWidth && (
-                        <Grid size={{ xs: 6, sm: 3 }}>
-                          <TextField size="small" label={t("Ширина, см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
-                        </Grid>
-                      )}
-                    </Grid>
-                    <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.5 }}>
-                      <FormControlLabel
-                        control={<Checkbox size="small" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} />}
-                        label={<Typography variant="body2">{t("Зарезервировать под проект")}</Typography>}
-                      />
-                      <Stack direction="row" spacing={1}>
-                        <Button component="label" size="small" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
-                          {st.file ? st.file.name.slice(0, 12) : t("Фото")}
-                          <input type="file" accept="image/*" hidden onChange={(e) => setSt({ file: e.target.files?.[0] || null })} />
-                        </Button>
+                  <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }} noWrap>
+                          {d.name}
+                        </Typography>
+                        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
+                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                            {num(st.qty || d.qty)} {UNITS[d.unit] || d.unit}
+                          </Typography>
+                          {((d.project_links || []) as AnyRec[]).length > 0
+                            ? (d.project_links as AnyRec[]).map((pl) => (
+                                <Chip
+                                  key={pl.id}
+                                  size="small"
+                                  clickable
+                                  label={pl.name}
+                                  onClick={() => void navigate({ to: "/projects/$id", params: { id: pl.id } })}
+                                  sx={{ height: 22, fontSize: "0.75rem" }}
+                                />
+                              ))
+                            : d.project_id && (d.projects || []).length > 0
+                              ? (
+                                  <Chip
+                                    size="small"
+                                    clickable
+                                    label={(d.projects || []).join(", ")}
+                                    onClick={() => void navigate({ to: "/projects/$id", params: { id: d.project_id } })}
+                                    sx={{ height: 22, fontSize: "0.75rem" }}
+                                  />
+                                )
+                              : null}
+                        </Stack>
+                      </Box>
+                      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>
+                        <IconButton
+                          size="small"
+                          aria-label={t("Уточнить")}
+                          title={t("Уточнить")}
+                          color={expanded || hasCustom ? "primary" : "default"}
+                          onClick={() =>
+                            setExpandedDeficits((prev) => ({
+                              ...prev,
+                              [d.auto_key]: !prev[d.auto_key],
+                            }))
+                          }
+                        >
+                          <EditOutlinedIcon fontSize="small" />
+                        </IconButton>
                         <Button
                           size="small"
                           variant="contained"
+                          sx={{ minHeight: 40, px: 1.75, whiteSpace: "nowrap" }}
                           onClick={async () => {
                             try {
                               const res = await mutateOfflineSafe<AnyRec>(
@@ -954,6 +936,52 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                         </Button>
                       </Stack>
                     </Stack>
+
+                    {expanded && (
+                      <Box sx={{ mt: 1.5, pt: 1.5, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
+                        <Grid container spacing={1}>
+                          {!d.material_id && (
+                            <Grid size={{ xs: 12, sm: 4 }}>
+                              <FormControl size="small" fullWidth>
+                                <InputLabel>{t("Тип")}</InputLabel>
+                                <Select
+                                  label={t("Тип")}
+                                  value={st.materialType}
+                                  onChange={(e) => setSt({ materialType: String(e.target.value) })}
+                                >
+                                  {Object.entries(MATERIAL_TYPES).map(([k, v]) => (
+                                    <MenuItem key={k} value={k}>
+                                      {v}
+                                    </MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                            </Grid>
+                          )}
+                          <Grid size={{ xs: 6, sm: 3 }}>
+                            <TextField size="small" label={t("Кол-во")} value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                          </Grid>
+                          <Grid size={{ xs: 6, sm: 3 }}>
+                            <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                          </Grid>
+                          {showWidth && (
+                            <Grid size={{ xs: 6, sm: 3 }}>
+                              <TextField size="small" label={t("Ширина, см")} value={st.width} onChange={(e) => setSt({ width: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                            </Grid>
+                          )}
+                        </Grid>
+                        <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.25 }}>
+                          <FormControlLabel
+                            control={<Checkbox size="small" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} />}
+                            label={<Typography variant="body2">{t("Зарезервировать под проект")}</Typography>}
+                          />
+                          <Button component="label" size="small" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
+                            {st.file ? st.file.name.slice(0, 12) : t("Фото")}
+                            <input type="file" accept="image/*" hidden onChange={(e) => setSt({ file: e.target.files?.[0] || null })} />
+                          </Button>
+                        </Stack>
+                      </Box>
+                    )}
                   </CardContent>
                 </Card>
               );

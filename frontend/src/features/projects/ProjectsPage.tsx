@@ -37,6 +37,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { EmptyState } from "../../components/EmptyState";
+import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
@@ -175,52 +176,22 @@ export function ProjectsPage() {
 
   return (
     <Stack spacing={2}>
-      {/* На десктопе отдельные разделы в левом Rail; на мобильном компактный переключатель */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
-        {isDesktop ? (
-          <Typography variant="h1">{tab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
-        ) : (
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={tab}
-            onChange={(_e, next) => {
-              if (next) {
-                setTab(next);
-                void navigate({ to: "/projects", search: { tab: next } as never, replace: true });
-              }
-            }}
-            aria-label={t("Изделия")}
-          >
-            <ToggleButton value="projects">{t("Изделия")}</ToggleButton>
-            <ToggleButton
-              value="orders"
-              onMouseEnter={() => void loadOrdersSection()}
-              onTouchStart={() => void loadOrdersSection()}
-            >
-              {t("orders.title")}
-            </ToggleButton>
-          </ToggleButtonGroup>
-        )}
+        <Typography variant="h1">{tab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
 
-        <Button
-          variant="contained"
-          size={isDesktop ? "medium" : "small"}
-          startIcon={<AddIcon />}
-          onClick={() => {
-            if (tab === "orders") setOpenOrderAdd(true);
-            else setAddOpen(true);
-          }}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {isDesktop
-            ? tab === "orders"
-              ? t("orders.newOrder")
-              : t("Новое изделие")
-            : tab === "orders"
-              ? t("Заказ")
-              : t("Изделие")}
-        </Button>
+        {isDesktop && (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => {
+              if (tab === "orders") setOpenOrderAdd(true);
+              else setAddOpen(true);
+            }}
+            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            {tab === "orders" ? t("orders.newOrder") : t("Новое изделие")}
+          </Button>
+        )}
       </Stack>
 
       {tab === "orders" ? (
@@ -666,6 +637,13 @@ export function ProjectsPage() {
           </Typography>
         </Stack>
       </ResponsiveSheet>
+      <MobileFab
+        label={tab === "orders" ? t("Заказ") : t("Изделие")}
+        onClick={() => {
+          if (tab === "orders") setOpenOrderAdd(true);
+          else setAddOpen(true);
+        }}
+      />
     </Stack>
   );
 }

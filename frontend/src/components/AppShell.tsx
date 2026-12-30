@@ -358,11 +358,6 @@ export function AppShell() {
     }
   };
 
-  const onCenterTimerClick = () => {
-    if (!session) setTimerSheetOpen(true);
-    else void pauseOrResume();
-  };
-
   const railDestinations: { value: string; label: string; icon: React.ReactNode; to: string; search?: Record<string, string>; badge?: number }[] = [
     { value: "materials", label: t("nav.materials"), icon: <LayersOutlinedIcon />, to: "/" },
     { value: "collections", label: t("nav.collections"), icon: <FolderOutlinedIcon />, to: "/collections" },
@@ -378,7 +373,13 @@ export function AppShell() {
     { value: "profile", label: t("nav.profile"), icon: <PersonOutlineIcon />, to: "/profile" },
   ];
 
-  const mobileBottomReserve = session ? 164 : 96;
+  const mobileBottomReserve = isDetailRoute
+    ? session && pathname !== `/projects/${session.project_id}`
+      ? 160
+      : 96
+    : session
+      ? 210
+      : 148;
 
   return (
     <Box sx={{ display: "flex", minHeight: "100dvh", bgcolor: theme.palette.background.default }}>
@@ -782,8 +783,8 @@ export function AppShell() {
         </Container>
       </Box>
 
-      {/* Мобильная плашка активного таймера — ровно над нижней навигацией без пустого зазора */}
-      {!isDesktop && session && (
+      {/* Мобильная плашка активного таймера — скрыта на странице самого изделия (там кнопки внизу) */}
+      {!isDesktop && session && pathname !== `/projects/${session.project_id}` && (
         <Paper
           role="status"
           aria-label={t("timer.activeLabel")}
@@ -861,8 +862,8 @@ export function AppShell() {
         </Paper>
       )}
 
-      {/* Мобильная MD3 Bottom Navigation */}
-      {!isDesktop && (
+      {/* Мобильная MD3 Bottom Navigation (скрыта на детальных экранах, где свой нижний бар действий) */}
+      {!isDesktop && !isDetailRoute && (
         <Box
           component="nav"
           aria-label={t("nav.mainMobileAria")}
@@ -880,17 +881,11 @@ export function AppShell() {
             showLabels
             value={navValue}
             onChange={(_e, next) => {
-              if (next === "timer") {
-                onCenterTimerClick();
-                return;
-              }
-              const toMap: Record<string, string> = {
-                materials: "/",
-                collections: "/collections",
-                projects: "/projects",
-                profile: "/profile",
-              };
-              if (toMap[next]) void navigate({ to: toMap[next] as never });
+              if (next === "materials") void navigate({ to: "/" });
+              else if (next === "collections") void navigate({ to: "/collections" });
+              else if (next === "projects") void navigate({ to: "/projects", search: { tab: "projects" } as never });
+              else if (next === "orders") void navigate({ to: "/projects", search: { tab: "orders" } as never });
+              else if (next === "profile") void navigate({ to: "/profile" });
             }}
           >
             <BottomNavigationAction
@@ -938,37 +933,6 @@ export function AppShell() {
               }
             />
             <BottomNavigationAction
-              value="timer"
-              aria-label={
-                !session
-                  ? t("timer.startTimer")
-                  : session.status === "running"
-                    ? t("timer.pauseTimer")
-                    : t("timer.resumeTimer")
-              }
-              label={
-                <span className={session ? "tabular-nums" : undefined}>
-                  {session ? <LiveSessionClock session={session} compact /> : t("nav.timer")}
-                </span>
-              }
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: session ? theme.md3.primaryContainer : "transparent",
-                    color: session ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  {session?.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
-                </Box>
-              }
-            />
-            <BottomNavigationAction
               value="projects"
               label={t("nav.projects")}
               onMouseEnter={() => prefetchRoute("/projects")}
@@ -987,6 +951,30 @@ export function AppShell() {
                   }}
                 >
                   <ContentCutOutlinedIcon />
+                </Box>
+              }
+            />
+            <BottomNavigationAction
+              value="orders"
+              label={t("orders.title")}
+              onMouseEnter={() => prefetchRoute("/orders")}
+              onTouchStart={() => prefetchRoute("/orders")}
+              icon={
+                <Box
+                  sx={{
+                    width: 52,
+                    height: 30,
+                    borderRadius: 99,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    bgcolor: navValue === "orders" ? theme.md3.primaryContainer : "transparent",
+                    color: navValue === "orders" ? theme.md3.onPrimaryContainer : "inherit",
+                  }}
+                >
+                  <Badge badgeContent={overdueOrdersCount || undefined} color="error">
+                    <ReceiptLongOutlinedIcon />
+                  </Badge>
                 </Box>
               }
             />

@@ -42,6 +42,7 @@ import { useTranslation } from "../../lib/i18n";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
+import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { get, type AnyRec } from "../../lib/api";
@@ -167,20 +168,20 @@ export function MaterialsPage() {
 
   return (
     <Stack spacing={2}>
-      {/* Компактная шапка: основная кнопка "+ Добавить" на обоих разрешениях — ничего не перекрывает карточки */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
         <Typography variant="h1">{t("Материалы")}</Typography>
-        <Button
-          variant="contained"
-          size={isDesktop ? "medium" : "small"}
-          startIcon={<AddIcon />}
-          onMouseEnter={() => void loadQuickMaterialDialog()}
-          onTouchStart={() => void loadQuickMaterialDialog()}
-          onClick={() => setAddOpen(true)}
-          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-        >
-          {t("Добавить")}
-        </Button>
+        {isDesktop && (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onMouseEnter={() => void loadQuickMaterialDialog()}
+            onTouchStart={() => void loadQuickMaterialDialog()}
+            onClick={() => setAddOpen(true)}
+            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            {t("Добавить")}
+          </Button>
+        )}
       </Stack>
 
       {/* Одна спокойная строка поиска + (на десктопе фильтры состояния) + покупки + фильтры + вид */}
@@ -852,6 +853,12 @@ export function MaterialsPage() {
           <QuickMaterialDialog open onClose={() => setAddOpen(false)} />
         </Suspense>
       )}
+
+      <MobileFab
+        label={t("Ткань")}
+        onClick={() => setAddOpen(true)}
+        onPreload={() => void loadQuickMaterialDialog()}
+      />
     </Stack>
   );
 }

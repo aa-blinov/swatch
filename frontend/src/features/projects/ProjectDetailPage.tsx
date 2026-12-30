@@ -54,6 +54,8 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { MobileBottomBar } from "../../components/MobileBottomBar";
+
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
@@ -1142,57 +1144,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 )}
               </Stack>
             </Box>
-          </Stack>
-
-          {/* На телефоне компактные кнопки по правому краю — главное действие крайнее правое */}
-          <Stack direction="row" spacing={0.75} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
-            {!finished ? (
-              <>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  aria-label={t("Завершить изделие")}
-                  onClick={openComplete}
-                  sx={{ whiteSpace: "nowrap", px: 1.25, fontSize: "0.78rem", minWidth: 0 }}
-                >
-                  {t("Завершить изделие")}
-                </Button>
-                {!mine ? (
-                  <Button
-                    variant="contained"
-                    size="small"
-                    startIcon={<PlayArrowIcon />}
-                    onClick={() => void startTimerForThis()}
-                    sx={{ whiteSpace: "nowrap", px: 1.25, fontSize: "0.78rem", minWidth: 0 }}
-                  >
-                    {activeSession ? t("Переключить таймер") : t("Запустить таймер")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="contained"
-                    size="small"
-                    startIcon={mine.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
-                    onClick={() => void pauseOrResumeMine()}
-                    sx={{ whiteSpace: "nowrap", px: 1.25, fontSize: "0.78rem", minWidth: 0 }}
-                  >
-                    <span className="tabular-nums">{clock(elapsedNow)}</span>
-                  </Button>
-                )}
-              </>
-            ) : (
-              <Button
-                variant="contained"
-                size="small"
-                startIcon={<ContentCopyOutlinedIcon />}
-                onClick={async () => {
-                  const copy = await post<AnyRec>(`/api/v1/projects/${id}/duplicate`, {});
-                  qc.invalidateQueries({ queryKey: ["projects"] });
-                  void navigate({ to: "/projects/$id", params: { id: copy.id } });
-                }}
-              >
-                {t("Повторить изделие")}
-              </Button>
-            )}
           </Stack>
 
           {/* Баннер заказа — мягкая тональная строка без обводки */}
@@ -3349,6 +3300,71 @@ export function ProjectDetailPage({ id }: { id: string }) {
           onClose={() => setJournalLightbox(null)}
           onIndex={setJournalLightbox}
         />
+      )}
+
+      {!readOnly && (
+        <MobileBottomBar>
+          {!finished ? (
+            <>
+              <Button
+                variant="outlined"
+                aria-label={t("Завершить изделие")}
+                onClick={openComplete}
+                sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+              >
+                {t("Завершить")}
+              </Button>
+              {!mine ? (
+                <Button
+                  variant="contained"
+                  startIcon={<PlayArrowIcon />}
+                  onClick={() => void startTimerForThis()}
+                  sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+                >
+                  {activeSession ? t("Переключить таймер") : t("Запустить таймер")}
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    variant="contained"
+                    startIcon={mine.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
+                    onClick={() => void pauseOrResumeMine()}
+                    sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+                  >
+                    <span className="tabular-nums">{clock(elapsedNow)}</span>
+                  </Button>
+                  <IconButton
+                    aria-label={t("timer.stopSession")}
+                    onClick={() => void actTimer("complete", { session_id: mine.id }, null)}
+                    sx={{
+                      width: 46,
+                      height: 46,
+                      flexShrink: 0,
+                      border: `1px solid ${theme.md3.outlineVariant}`,
+                      bgcolor: theme.md3.surfaceContainerLow,
+                    }}
+                  >
+                    <StopIcon fontSize="small" />
+                  </IconButton>
+                </>
+              )}
+            </>
+          ) : (
+            <Button
+              variant="contained"
+              fullWidth
+              startIcon={<ContentCopyOutlinedIcon />}
+              sx={{ minHeight: 46 }}
+              onClick={async () => {
+                const copy = await post<AnyRec>(`/api/v1/projects/${id}/duplicate`, {});
+                qc.invalidateQueries({ queryKey: ["projects"] });
+                void navigate({ to: "/projects/$id", params: { id: copy.id } });
+              }}
+            >
+              {t("Повторить изделие")}
+            </Button>
+          )}
+        </MobileBottomBar>
       )}
     </Box>
   );

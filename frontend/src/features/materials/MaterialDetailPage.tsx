@@ -48,6 +48,8 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { MobileBottomBar } from "../../components/MobileBottomBar";
+
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
@@ -578,32 +580,6 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   {t("Открыть ссылку на товар")}
                 </Button>
               )}
-
-              <Stack direction="row" spacing={1} justifyContent="flex-end">
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={<CreateNewFolderOutlinedIcon />}
-                  sx={{ whiteSpace: "nowrap", px: 1.5 }}
-                  onClick={() => setIdeaOpen(true)}
-                >
-                  {t("В идею")}
-                </Button>
-                <Button
-                  variant="contained"
-                  size="small"
-                  startIcon={<ContentCutOutlinedIcon />}
-                  sx={{ whiteSpace: "nowrap", px: 1.5 }}
-                  onClick={() =>
-                    void navigate({
-                      to: "/projects",
-                      search: { tab: "projects", add: "project", materialId: id } as never,
-                    })
-                  }
-                >
-                  {t("Создать изделие")}
-                </Button>
-              </Stack>
             </Stack>
           ) : (
             <Grid container spacing={{ sm: 2, md: 2.5 }} alignItems="center">
@@ -1651,6 +1627,29 @@ export function MaterialDetailPage({ id }: { id: string }) {
           </Stack>
         </Lightbox>
       )}
+      <MobileBottomBar>
+        <Button
+          variant="outlined"
+          startIcon={<CreateNewFolderOutlinedIcon />}
+          onClick={() => setIdeaOpen(true)}
+          sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+        >
+          {t("В идею")}
+        </Button>
+        <Button
+          variant="contained"
+          startIcon={<ContentCutOutlinedIcon />}
+          onClick={() =>
+            void navigate({
+              to: "/projects",
+              search: { tab: "projects", add: "project", materialId: id } as never,
+            })
+          }
+          sx={{ flex: 1.35, minHeight: 46, whiteSpace: "nowrap" }}
+        >
+          {t("Создать изделие")}
+        </Button>
+      </MobileBottomBar>
     </Box>
   );
 }

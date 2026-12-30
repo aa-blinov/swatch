@@ -3,6 +3,7 @@ import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
@@ -88,6 +89,7 @@ export function OrdersSection({
   const [q, setQ] = usePersistentState("swatch.orders.q", "");
 
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AnyRec | null>(null);
   const [confirmPayOrder, setConfirmPayOrder] = useState<AnyRec | null>(null);
   const [partialOrderId, setPartialOrderId] = useState<string | null>(null);
@@ -382,16 +384,18 @@ export function OrdersSection({
       </Stack>
 
       <Box
-        className="no-scrollbar"
         sx={{
           display: "flex",
-          gap: 1,
-          overflowX: { xs: "auto", md: "visible" },
-          flexWrap: { xs: "nowrap", md: "wrap" },
+          gap: { xs: 0.5, sm: 0.75 },
+          flexWrap: "wrap",
           pb: 0.25,
-          pr: { xs: 2.5, md: 0 },
-          WebkitMaskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
-          maskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
+          "& .MuiChip-root": {
+            height: { xs: 30, sm: 32 },
+            fontSize: { xs: "0.75rem", sm: "0.8125rem" },
+          },
+          "& .MuiChip-label": {
+            px: { xs: 1, sm: 1.5 },
+          },
         }}
       >
         <Chip
@@ -427,32 +431,53 @@ export function OrdersSection({
           }}
           sx={{ flexShrink: 0 }}
         />
-        {Object.entries(ORDER_STATUSES).map(([k, v]) => (
+        {isSmUp ? (
+          <>
+            {Object.entries(ORDER_STATUSES).map(([k, v]) => (
+              <Chip
+                key={k}
+                label={v}
+                clickable
+                color={!specialFilter && status === k ? "primary" : "default"}
+                variant={!specialFilter && status === k ? "filled" : "outlined"}
+                onClick={() => {
+                  setSpecialFilter("");
+                  setStatus(status === k ? "" : k);
+                }}
+                sx={{ flexShrink: 0 }}
+              />
+            ))}
+            <Chip
+              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+              label={t("orders.archiveFilter")}
+              clickable
+              color={!specialFilter && archivedView ? "primary" : "default"}
+              variant={!specialFilter && archivedView ? "filled" : "outlined"}
+              onClick={() => {
+                setSpecialFilter("");
+                setStatus(archivedView ? "" : "archived");
+              }}
+              sx={{ flexShrink: 0 }}
+            />
+          </>
+        ) : (
           <Chip
-            key={k}
-            label={v}
+            label={
+              archivedView
+                ? t("orders.archiveFilter")
+                : status
+                  ? ORDER_STATUSES[status] || status
+                  : t("Статус")
+            }
             clickable
-            color={!specialFilter && status === k ? "primary" : "default"}
-            variant={!specialFilter && status === k ? "filled" : "outlined"}
-            onClick={() => {
-              setSpecialFilter("");
-              setStatus(status === k ? "" : k);
-            }}
-            sx={{ flexShrink: 0 }}
+            color={!specialFilter && status ? "primary" : "default"}
+            variant={!specialFilter && status ? "filled" : "outlined"}
+            onClick={() => setStatusSheetOpen(true)}
+            onDelete={() => setStatusSheetOpen(true)}
+            deleteIcon={<ExpandMoreIcon fontSize="small" />}
+            sx={{ flexShrink: 0, "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16 } }}
           />
-        ))}
-        <Chip
-          icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
-          label={t("orders.archiveFilter")}
-          clickable
-          color={!specialFilter && archivedView ? "primary" : "default"}
-          variant={!specialFilter && archivedView ? "filled" : "outlined"}
-          onClick={() => {
-            setSpecialFilter("");
-            setStatus(archivedView ? "" : "archived");
-          }}
-          sx={{ flexShrink: 0 }}
-        />
+        )}
       </Box>
 
       {query.isPending ? (
@@ -950,6 +975,42 @@ export function OrdersSection({
             );
           })}
         </Stack>
+      )}
+
+      {/* Мобильный выбор статуса заказа в компактной шторке */}
+      {statusSheetOpen && (
+        <ResponsiveSheet
+          open
+          onClose={() => setStatusSheetOpen(false)}
+          title={t("orders.status")}
+          maxWidth="xs"
+        >
+          <Stack spacing={0.5}>
+            {[
+              { key: "", label: t("Все статусы") },
+              ...Object.entries(ORDER_STATUSES).map(([k, v]) => ({ key: k, label: v })),
+              { key: "archived", label: t("orders.archiveFilter") },
+            ].map((opt) => {
+              const selected = !specialFilter && status === opt.key;
+              return (
+                <Button
+                  key={opt.key || "all"}
+                  fullWidth
+                  variant={selected ? "contained" : "text"}
+                  color={selected ? "primary" : "inherit"}
+                  onClick={() => {
+                    setSpecialFilter("");
+                    setStatus(opt.key);
+                    setStatusSheetOpen(false);
+                  }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                >
+                  {opt.label}
+                </Button>
+              );
+            })}
+          </Stack>
+        </ResponsiveSheet>
       )}
 
       {/* Подтверждение полной оплаты заказа */}

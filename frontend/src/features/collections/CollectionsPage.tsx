@@ -48,6 +48,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { EmptyState } from "../../components/EmptyState";
+import { MobileBottomBar } from "../../components/MobileBottomBar";
+import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
@@ -186,15 +188,16 @@ export function CollectionsPage() {
           >
             {isDesktop ? t("Доски Pinterest") : t("Pinterest")}
           </Button>
-          <Button
-            variant="contained"
-            size={isDesktop ? "medium" : "small"}
-            startIcon={<AddIcon />}
-            onClick={() => setOpen(true)}
-            sx={{ whiteSpace: "nowrap" }}
-          >
-            {isDesktop ? t("Новая идея") : t("Идея")}
-          </Button>
+          {isDesktop && (
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setOpen(true)}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {t("Новая идея")}
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -448,6 +451,7 @@ export function CollectionsPage() {
           onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
         />
       )}
+      <MobileFab label={t("Идея")} onClick={() => setOpen(true)} />
     </Stack>
   );
 }
@@ -455,6 +459,7 @@ export function CollectionsPage() {
 export function CollectionDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const qc = useQueryClient();
   const navigate = useNavigate();
   const categories = useCategories();
@@ -736,30 +741,34 @@ export function CollectionDetailPage({ id }: { id: string }) {
               {syncingPinterest ? t("Синхронизация…") : t("Синхронизировать")}
             </Button>
           )}
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
-            {t("Добавить элемент")}
-          </Button>
-          <Button
-            variant="contained"
-            disabled={creatingProject}
-            sx={{ whiteSpace: "nowrap" }}
-            onClick={async () => {
-              if (creatingProjectRef.current) return;
-              creatingProjectRef.current = true;
-              setCreatingProject(true);
-              try {
-                const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
-                qc.invalidateQueries({ queryKey: ["projects"] });
-                toast(t("Изделие создано из идеи"));
-                void navigate({ to: "/projects/$id", params: { id: p.id } });
-              } finally {
-                creatingProjectRef.current = false;
-                setCreatingProject(false);
-              }
-            }}
-          >
-            {creatingProject ? t("Сохранение…") : t("Создать изделие")}
-          </Button>
+          {isDesktop && (
+            <>
+              <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
+                {t("Добавить элемент")}
+              </Button>
+              <Button
+                variant="contained"
+                disabled={creatingProject}
+                sx={{ whiteSpace: "nowrap" }}
+                onClick={async () => {
+                  if (creatingProjectRef.current) return;
+                  creatingProjectRef.current = true;
+                  setCreatingProject(true);
+                  try {
+                    const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
+                    qc.invalidateQueries({ queryKey: ["projects"] });
+                    toast(t("Изделие создано из идеи"));
+                    void navigate({ to: "/projects/$id", params: { id: p.id } });
+                  } finally {
+                    creatingProjectRef.current = false;
+                    setCreatingProject(false);
+                  }
+                }}
+              >
+                {creatingProject ? t("Сохранение…") : t("Создать изделие")}
+              </Button>
+            </>
+          )}
         </Stack>
       </Stack>
 
@@ -1329,6 +1338,38 @@ export function CollectionDetailPage({ id }: { id: string }) {
           onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
         />
       )}
+
+      <MobileBottomBar>
+        <Button
+          variant="outlined"
+          startIcon={<AddIcon />}
+          onClick={() => setAddOpen(true)}
+          sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+        >
+          {t("+ Элемент")}
+        </Button>
+        <Button
+          variant="contained"
+          disabled={creatingProject}
+          onClick={async () => {
+            if (creatingProjectRef.current) return;
+            creatingProjectRef.current = true;
+            setCreatingProject(true);
+            try {
+              const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
+              qc.invalidateQueries({ queryKey: ["projects"] });
+              toast(t("Изделие создано из идеи"));
+              void navigate({ to: "/projects/$id", params: { id: p.id } });
+            } finally {
+              creatingProjectRef.current = false;
+              setCreatingProject(false);
+            }
+          }}
+          sx={{ flex: 1.25, minHeight: 46, whiteSpace: "nowrap" }}
+        >
+          {creatingProject ? t("Сохранение…") : t("Создать изделие")}
+        </Button>
+      </MobileBottomBar>
     </Stack>
   );
 }
