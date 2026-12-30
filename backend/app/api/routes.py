@@ -2812,6 +2812,8 @@ def pinterest_status(request: Request, db: Session = Depends(get_db), user: User
         "username": conn.pinterest_username if conn else "",
         "account_type": conn.pinterest_account_type if conn else "",
         "last_error": conn.last_error if conn else "",
+        "worker_running": is_worker_running(),
+        "sync_interval_minutes": 30,
         "links": [_serialize_pinterest_link(db, lk) for lk in links],
     }
 

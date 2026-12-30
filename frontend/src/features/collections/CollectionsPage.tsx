@@ -614,8 +614,9 @@ export function CollectionsPage() {
                           overflow: "hidden",
                           cursor: "pointer",
                           bgcolor: theme.md3.surfaceContainerLow,
-                          transition: "transform 140ms ease",
+                          transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                           "&:hover": { transform: isDesktop ? "translateY(-2px)" : "none" },
+                          "&:active": { transform: "scale(0.985)" },
                         }}
                       >
                         <SwatchImage
@@ -1240,6 +1241,19 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </MenuItem>
           {c.pinterest_link_id && (
             <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                setAddOpen(true);
+              }}
+            >
+              <ListItemIcon>
+                <AddIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t("Добавить элемент")}</ListItemText>
+            </MenuItem>
+          )}
+          {c.pinterest_link_id && (
+            <MenuItem
               disabled={syncingPinterest}
               onClick={() => {
                 setMenuAnchor(null);
@@ -1320,7 +1334,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
         </Box>
         <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
-          {c.pinterest_link_id && (
+          {isDesktop && c.pinterest_link_id && (
             <Button
               variant="outlined"
               disabled={syncingPinterest || Boolean(c.pinterest_syncing)}
@@ -1333,9 +1347,11 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
           {isDesktop && (
             <>
-              <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
-                {t("Добавить элемент")}
-              </Button>
+              {!c.pinterest_link_id && (
+                <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
+                  {t("Добавить элемент")}
+                </Button>
+              )}
               <Button
                 variant="contained"
                 disabled={creatingProject}
@@ -1632,6 +1648,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           overflow: "hidden",
                           cursor: "pointer",
                           bgcolor: theme.md3.surfaceContainerLow,
+                          transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
+                          "&:active": { transform: "scale(0.985)" },
                         }}
                       >
                         <SwatchImage
@@ -2272,14 +2290,26 @@ export function CollectionDetailPage({ id }: { id: string }) {
       })()}
 
       <MobileBottomBar>
-        <Button
-          variant="outlined"
-          startIcon={<AddIcon />}
-          onClick={() => setAddOpen(true)}
-          sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
-        >
-          {t("+ Элемент")}
-        </Button>
+        {c.pinterest_link_id ? (
+          <Button
+            variant="outlined"
+            disabled={syncingPinterest || Boolean(c.pinterest_syncing)}
+            startIcon={c.pinterest_syncing ? <CircularProgress size={16} color="inherit" /> : <SyncIcon />}
+            onClick={() => void syncLinkedBoard()}
+            sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+          >
+            {syncingPinterest || c.pinterest_syncing ? t("Синхронизация…") : t("Синхронизировать")}
+          </Button>
+        ) : (
+          <Button
+            variant="outlined"
+            startIcon={<AddIcon />}
+            onClick={() => setAddOpen(true)}
+            sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+          >
+            {t("Элемент")}
+          </Button>
+        )}
         <Button
           variant="contained"
           disabled={creatingProject}

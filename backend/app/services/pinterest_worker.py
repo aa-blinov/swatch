@@ -28,6 +28,7 @@ _lock = threading.Lock()
 _wake = threading.Event()
 _stop = threading.Event()
 _started = False
+_thread: threading.Thread | None = None
 _queued_ids: set[uuid.UUID] = set()
 _active_ids: set[uuid.UUID] = set()
 _link_locks: dict[uuid.UUID, threading.Lock] = {}
@@ -44,7 +45,7 @@ def get_link_lock(link_id: uuid.UUID) -> threading.Lock:
 
 def is_worker_running() -> bool:
     with _lock:
-        return _started and not _stop.is_set()
+        return _started and not _stop.is_set() and _thread is not None and _thread.is_alive()
 
 
 def is_link_syncing(link_id: uuid.UUID) -> bool:
@@ -57,6 +58,7 @@ def enqueue_board_sync(link_id: uuid.UUID) -> bool:
         return False
     with _lock:
         _queued_ids.add(link_id)
+    logger.info("Pinterest background worker enqueued 1 board(s) link=%s", link_id)
     _wake.set()
     return True
 
@@ -69,6 +71,7 @@ def enqueue_boards_sync(link_ids: Iterable[uuid.UUID]) -> int:
         return 0
     with _lock:
         _queued_ids.update(ids)
+    logger.info("Pinterest background worker enqueued %d board(s)", len(ids))
     _wake.set()
     return len(ids)
 
@@ -176,11 +179,16 @@ def _pop_next_link_id() -> uuid.UUID | None:
 def _worker_loop() -> None:
     if _stop.wait(1.0):
         return
-    initial = _enqueue_due_boards(only_unsynced=True)
-    if initial:
-        logger.info("Pinterest background worker queued %d unsynced board(s) at startup", initial)
+    initial = _enqueue_due_boards(only_unsynced=False)
+    logger.info(
+        "Pinterest background worker started (interval=%ds, stale=%ds, due=%d)",
+        PERIODIC_INTERVAL_SECONDS,
+        STALE_AFTER_SECONDS,
+        initial,
+    )
     last_sweep = time.monotonic()
     while not _stop.is_set():
+        _wake.clear()
         next_id = _pop_next_link_id()
         if next_id is not None:
             sync_board_to_completion(next_id)
@@ -189,20 +197,39 @@ def _worker_loop() -> None:
         now_m = time.monotonic()
         if now_m - last_sweep >= PERIODIC_INTERVAL_SECONDS:
             last_sweep = now_m
-            _enqueue_due_boards(only_unsynced=False)
+            queued = _enqueue_due_boards(only_unsynced=False)
+            logger.info("Pinterest periodic sweep queued %d due board(s)", queued)
             continue
         remaining = max(1.0, min(60.0, PERIODIC_INTERVAL_SECONDS - (now_m - last_sweep)))
+        with _lock:
+            has_work = bool(_queued_ids)
+        if has_work:
+            continue
         _wake.wait(timeout=remaining)
-        _wake.clear()
 
 
 def start_pinterest_worker() -> None:
-    global _started
+    global _started, _thread
     with _lock:
-        if _started and not _stop.is_set():
+        if _started and not _stop.is_set() and _thread is not None and _thread.is_alive():
             return
         _started = True
         _stop.clear()
         _wake.clear()
-    t = threading.Thread(target=_worker_loop, daemon=True, name="pinterest-auto-sync")
+        t = threading.Thread(target=_worker_loop, daemon=True, name="pinterest-auto-sync")
+        _thread = t
     t.start()
+
+
+def stop_pinterest_worker(timeout: float = 2.0) -> None:
+    global _started, _thread
+    with _lock:
+        t = _thread
+        _stop.set()
+        _wake.set()
+    if t is not None and t.is_alive():
+        t.join(timeout=timeout)
+    with _lock:
+        _started = False
+        _thread = None
+        _queued_ids.clear()

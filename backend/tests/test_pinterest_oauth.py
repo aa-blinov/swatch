@@ -1012,3 +1012,65 @@ def test_collections_inspiration_feed_pagination_filter_and_dimensions(auth_clie
     media_rows = [it for it in col_detail["items"] if it["kind"] == "media"]
     assert len(media_rows) == 2
     assert all(it["width"] == 64 and it["height"] == 80 for it in media_rows)
+
+
+def test_pinterest_worker_real_thread_wakes_and_syncs_in_background(
+    auth_client,
+    unconfigured_pinterest,
+    monkeypatch,
+):
+    import time
+
+    from app.database.models import PinterestBoardLink
+    from app.services import pinterest_worker as worker
+
+    png = _make_png_bytes()
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_public_bytes",
+        lambda url, *, max_bytes=6 * 1024 * 1024, timeout=12: (
+            SAMPLE_PUBLIC_PIDGETS.encode("utf-8"),
+            "application/json",
+            url,
+        ),
+    )
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_image_bytes",
+        lambda url, *, max_bytes=10 * 1024 * 1024, timeout=10: (png, "image/png"),
+    )
+
+    lk = auth_client.post(
+        "/api/v1/pinterest/public-links",
+        json={"url": "https://www.pinterest.com/anastasia/real-thread-test/", "auto_sync": True},
+    )
+    assert lk.status_code == 200, lk.text
+    link_id = lk.json()["id"]
+    col_id = lk.json()["collection_id"]
+    link_uuid = uuid.UUID(link_id)
+
+    worker.start_pinterest_worker()
+    try:
+        status_resp = auth_client.get("/api/v1/pinterest/status")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["worker_running"] is True
+        assert status_resp.json()["sync_interval_minutes"] == 30
+
+        assert worker.enqueue_board_sync(link_uuid) is True
+
+        deadline = time.monotonic() + 5.0
+        synced = False
+        while time.monotonic() < deadline:
+            with SessionLocal() as db:
+                row = db.get(PinterestBoardLink, link_uuid)
+                if row and row.last_synced_at is not None:
+                    synced = True
+                    break
+            time.sleep(0.05)
+        assert synced is True, "Background worker thread did not sync board within 5s"
+        assert worker.is_link_syncing(link_uuid) is False
+
+        col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+        assert len(col["items"]) == 2
+    finally:
+        worker.stop_pinterest_worker()
