@@ -25,6 +25,8 @@ import Select from "@mui/material/Select";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -57,10 +59,18 @@ function contactHref(raw: string): { href: string; external?: boolean } | null {
 
 export function OrdersSection({
   autoOpenAdd = false,
+  preselectProjectId,
   onAutoOpenHandled,
+  focusOrderId,
+  onFocusOrderHandled,
+  initialFilter = "",
 }: {
   autoOpenAdd?: boolean;
+  preselectProjectId?: string;
   onAutoOpenHandled?: () => void;
+  focusOrderId?: string;
+  onFocusOrderHandled?: () => void;
+  initialFilter?: "" | "overdue" | "unplanned" | "unlinked";
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -72,6 +82,8 @@ export function OrdersSection({
   const curSym = currencySymbol();
 
   const [status, setStatus] = usePersistentState("swatch.orders.status", "");
+  const [specialFilter, setSpecialFilter] = useState<"" | "overdue" | "unplanned" | "unlinked">(initialFilter);
+  const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
   const [sort, setSort] = usePersistentState<"created_desc" | "deadline">("swatch.orders.sort", "deadline");
   const [q, setQ] = usePersistentState("swatch.orders.q", "");
 
@@ -82,6 +94,9 @@ export function OrdersSection({
   const [partialAmount, setPartialAmount] = useState("");
   const [partialError, setPartialError] = useState("");
   const [createProjOrder, setCreateProjOrder] = useState<AnyRec | null>(null);
+  const [projSheetMode, setProjSheetMode] = useState<"new" | "existing">("new");
+  const [pickedProjId, setPickedProjId] = useState("");
+  const [linkingProj, setLinkingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [newProjType, setNewProjType] = useState("");
   const [newProjSize, setNewProjSize] = useState("");
@@ -103,10 +118,11 @@ export function OrdersSection({
   const listParams = new URLSearchParams({ page_size: "100", sort });
   if (archivedView) listParams.set("archived", "true");
   else if (status) listParams.set("status", status);
+  if (specialFilter) listParams.set("filter", specialFilter);
   if (q.trim()) listParams.set("q", q.trim());
 
   const query = useQuery({
-    queryKey: ["orders", status, q, sort],
+    queryKey: ["orders", status, specialFilter, q, sort],
     queryFn: () => get<AnyRec>(`/api/v1/orders?${listParams}`),
   });
   const items: AnyRec[] = query.data?.items || [];
@@ -114,13 +130,13 @@ export function OrdersSection({
   const allOrdersQuery = useQuery({
     queryKey: ["orders-all-links"],
     queryFn: () => get<AnyRec>("/api/v1/orders?page_size=200"),
-    enabled: sheetOpen,
+    enabled: sheetOpen || !!createProjOrder,
   });
 
   const projectsQuery = useQuery({
     queryKey: ["projects", "", "", false],
     queryFn: () => get<AnyRec>("/api/v1/projects?page_size=100"),
-    enabled: sheetOpen,
+    enabled: sheetOpen || !!createProjOrder,
   });
   const projects: AnyRec[] = projectsQuery.data?.items || [];
   const projectTypes: string[] = me.data?.settings?.project_types?.length
@@ -131,13 +147,22 @@ export function OrdersSection({
   // ошибочно блокировало его как «в другом заказе»!
   const linkedElsewhere = useMemo(() => {
     const source = (allOrdersQuery.data?.items || items) as AnyRec[];
+    const targetOrder = editing || createProjOrder;
     const set = new Set<string>();
     for (const o of source) {
-      if (editing && o.id === editing.id) continue;
+      if (targetOrder && o.id === targetOrder.id) continue;
       for (const pid of o.project_ids || []) set.add(String(pid));
     }
     return set;
-  }, [allOrdersQuery.data, items, editing]);
+  }, [allOrdersQuery.data, items, editing, createProjOrder]);
+
+  const availableProjectsForLink = useMemo(() => {
+    if (!createProjOrder) return [];
+    const ownIds = new Set((createProjOrder.project_ids || []).map(String));
+    return projects.filter(
+      (p) => !p.archived && p.status !== "cancelled" && !linkedElsewhere.has(String(p.id)) && !ownIds.has(String(p.id)),
+    );
+  }, [projects, linkedElsewhere, createProjOrder]);
 
   const toggleProject = (pid: string, checked: boolean) => {
     const next = checked ? [...selectedProjectIds, pid] : selectedProjectIds.filter((x) => x !== pid);
@@ -167,12 +192,43 @@ export function OrdersSection({
   };
 
   useEffect(() => {
+    if (initialFilter) {
+      setSpecialFilter(initialFilter);
+      setStatus("");
+      setQ("");
+    }
+  }, [initialFilter, setStatus, setQ]);
+
+  useEffect(() => {
     if (autoOpenAdd) {
       openCreate();
+      if (preselectProjectId) {
+        setSelectedProjectIds([preselectProjectId]);
+        setCurrentProjectId(preselectProjectId);
+      }
       onAutoOpenHandled?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpenAdd]);
+  }, [autoOpenAdd, preselectProjectId]);
+
+  useEffect(() => {
+    if (!focusOrderId) return;
+    setStatus("");
+    setSpecialFilter("");
+    setQ("");
+    setHighlightedOrderId(focusOrderId);
+    onFocusOrderHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusOrderId]);
+
+  useEffect(() => {
+    if (!highlightedOrderId) return;
+    if (!items.some((o) => o.id === highlightedOrderId)) return;
+    const el = document.getElementById(`order-card-${highlightedOrderId}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const timer = window.setTimeout(() => setHighlightedOrderId(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [highlightedOrderId, items]);
 
   const openEdit = (o: AnyRec) => {
     setEditing(o);
@@ -283,6 +339,8 @@ export function OrdersSection({
     const orderProjs: AnyRec[] = o.projects?.length ? o.projects : [];
     const base = (o.description || "").trim().split("\n")[0].slice(0, 60) || o.client_name;
     setCreateProjOrder(o);
+    setProjSheetMode("new");
+    setPickedProjId("");
     setNewProjName(orderProjs.length ? `${base} ${orderProjs.length + 1}` : base);
     setNewProjType(projectTypes[0] || "Прочее");
     setNewProjSize("");
@@ -339,9 +397,34 @@ export function OrdersSection({
         <Chip
           label={t("Все")}
           clickable
-          color={!status ? "primary" : "default"}
-          variant={!status ? "filled" : "outlined"}
-          onClick={() => setStatus("")}
+          color={!status && !specialFilter ? "primary" : "default"}
+          variant={!status && !specialFilter ? "filled" : "outlined"}
+          onClick={() => {
+            setStatus("");
+            setSpecialFilter("");
+          }}
+          sx={{ flexShrink: 0 }}
+        />
+        <Chip
+          label={t("Просроченные")}
+          clickable
+          color={specialFilter === "overdue" ? "error" : "default"}
+          variant={specialFilter === "overdue" ? "filled" : "outlined"}
+          onClick={() => {
+            setStatus("");
+            setSpecialFilter(specialFilter === "overdue" ? "" : "overdue");
+          }}
+          sx={{ flexShrink: 0 }}
+        />
+        <Chip
+          label={t("Без изделия")}
+          clickable
+          color={specialFilter === "unplanned" ? "primary" : "default"}
+          variant={specialFilter === "unplanned" ? "filled" : "outlined"}
+          onClick={() => {
+            setStatus("");
+            setSpecialFilter(specialFilter === "unplanned" ? "" : "unplanned");
+          }}
           sx={{ flexShrink: 0 }}
         />
         {Object.entries(ORDER_STATUSES).map(([k, v]) => (
@@ -349,9 +432,12 @@ export function OrdersSection({
             key={k}
             label={v}
             clickable
-            color={status === k ? "primary" : "default"}
-            variant={status === k ? "filled" : "outlined"}
-            onClick={() => setStatus(status === k ? "" : k)}
+            color={!specialFilter && status === k ? "primary" : "default"}
+            variant={!specialFilter && status === k ? "filled" : "outlined"}
+            onClick={() => {
+              setSpecialFilter("");
+              setStatus(status === k ? "" : k);
+            }}
             sx={{ flexShrink: 0 }}
           />
         ))}
@@ -359,9 +445,12 @@ export function OrdersSection({
           icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
           label={t("orders.archiveFilter")}
           clickable
-          color={archivedView ? "primary" : "default"}
-          variant={archivedView ? "filled" : "outlined"}
-          onClick={() => setStatus(archivedView ? "" : "archived")}
+          color={!specialFilter && archivedView ? "primary" : "default"}
+          variant={!specialFilter && archivedView ? "filled" : "outlined"}
+          onClick={() => {
+            setSpecialFilter("");
+            setStatus(archivedView ? "" : "archived");
+          }}
           sx={{ flexShrink: 0 }}
         />
       </Box>
@@ -386,11 +475,11 @@ export function OrdersSection({
       ) : items.length === 0 ? (
         <EmptyState
           icon={<ReceiptLongOutlinedIcon />}
-          title={status || q ? t("Ничего не найдено") : t("orders.emptyTitle")}
-          text={status || q ? t("Измените поиск или фильтры.") : t("orders.emptyText")}
+          title={status || specialFilter || q ? t("Ничего не найдено") : t("orders.emptyTitle")}
+          text={status || specialFilter || q ? t("Измените поиск или фильтры.") : t("orders.emptyText")}
           action={
-            status || q ? (
-              <Button variant="outlined" onClick={() => { setStatus(""); setQ(""); }}>
+            status || specialFilter || q ? (
+              <Button variant="outlined" onClick={() => { setStatus(""); setSpecialFilter(""); setQ(""); }}>
                 {t("Сбросить")}
               </Button>
             ) : (
@@ -411,7 +500,15 @@ export function OrdersSection({
             const ordCur = o.currency || "KZT";
 
             return (
-              <Card key={o.id}>
+              <Card
+                key={o.id}
+                id={`order-card-${o.id}`}
+                sx={
+                  highlightedOrderId === o.id
+                    ? { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 }
+                    : undefined
+                }
+              >
                 <CardContent sx={{ p: { xs: 1, sm: 2 }, "&:last-child": { pb: { xs: 1, sm: 2 } } }}>
                   {/* Шапка карточки */}
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
@@ -874,7 +971,7 @@ export function OrdersSection({
         }}
       />
 
-      {/* Создать изделие прямо из заказа */}
+      {/* Создать новое изделие или привязать готовое прямо к заказу */}
       {!!createProjOrder && (
       <ResponsiveSheet
         open
@@ -882,76 +979,165 @@ export function OrdersSection({
         title={t("orders.createProjectTitle")}
         maxWidth="xs"
         footer={
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={async () => {
-              if (!createProjOrder) return;
-              if (!newProjName.trim()) {
-                setNewProjError(t("Укажите название"));
-                return;
-              }
-              const o = createProjOrder;
-              const existingIds = (o.project_ids || []).map(String);
-              const p = await post<AnyRec>("/api/v1/projects", {
-                name: newProjName.trim(),
-                project_type: newProjType || projectTypes[0] || "Прочее",
-                size: newProjSize.trim(),
-              });
-              await patch(`/api/v1/orders/${o.id}`, {
-                project_ids: [...existingIds, p.id],
-                current_project_id: p.id,
-              });
-              invalidate();
-              qc.invalidateQueries({ queryKey: ["projects"] });
-              qc.invalidateQueries({ queryKey: ["orders-projects"] });
-              setCreateProjOrder(null);
-              toast(t("orders.projectLinked"));
-              void navigate({ to: "/projects/$id", params: { id: p.id } });
-            }}
-          >
-            {t("orders.createAndOpen")}
-          </Button>
+          projSheetMode === "existing" && availableProjectsForLink.length > 0 ? (
+            <Button
+              variant="contained"
+              fullWidth
+              disabled={!pickedProjId || linkingProj}
+              onClick={async () => {
+                if (!createProjOrder || !pickedProjId || linkingProj) return;
+                setLinkingProj(true);
+                try {
+                  const o = createProjOrder;
+                  const existingIds = (o.project_ids || []).map(String);
+                  const nextIds = existingIds.includes(pickedProjId) ? existingIds : [...existingIds, pickedProjId];
+                  await patch(`/api/v1/orders/${o.id}`, {
+                    project_ids: nextIds,
+                    current_project_id: pickedProjId,
+                  });
+                  invalidate();
+                  qc.invalidateQueries({ queryKey: ["projects"] });
+                  qc.invalidateQueries({ queryKey: ["project", pickedProjId] });
+                  setCreateProjOrder(null);
+                  toast(t("orders.projectLinked"));
+                } catch (e) {
+                  toastError(e, t("common.error"));
+                } finally {
+                  setLinkingProj(false);
+                }
+              }}
+            >
+              {t("Привязать")}
+            </Button>
+          ) : (
+            <Button
+              variant="contained"
+              fullWidth
+              onClick={async () => {
+                if (!createProjOrder) return;
+                if (!newProjName.trim()) {
+                  setNewProjError(t("Укажите название"));
+                  return;
+                }
+                const o = createProjOrder;
+                const existingIds = (o.project_ids || []).map(String);
+                const p = await post<AnyRec>("/api/v1/projects", {
+                  name: newProjName.trim(),
+                  project_type: newProjType || projectTypes[0] || "Прочее",
+                  size: newProjSize.trim(),
+                });
+                await patch(`/api/v1/orders/${o.id}`, {
+                  project_ids: [...existingIds, p.id],
+                  current_project_id: p.id,
+                });
+                invalidate();
+                qc.invalidateQueries({ queryKey: ["projects"] });
+                qc.invalidateQueries({ queryKey: ["orders-projects"] });
+                setCreateProjOrder(null);
+                toast(t("orders.projectLinked"));
+                void navigate({ to: "/projects/$id", params: { id: p.id } });
+              }}
+            >
+              {t("orders.createAndOpen")}
+            </Button>
+          )
         }
       >
         <Stack spacing={2}>
           <Typography variant="body2" color="text.secondary">
             {t("orders.createProjectForClient", { name: createProjOrder?.client_name || "" })}
           </Typography>
-          <TextField
-            label={t("Название")}
-            value={newProjName}
-            onChange={(e) => {
-              setNewProjName(e.target.value);
-              setNewProjError("");
-            }}
-            error={!!newProjError}
-            helperText={newProjError}
-            fullWidth
-          />
-          <Stack direction="row" spacing={1.5}>
-            <FormControl fullWidth>
-              <InputLabel id="ord-new-proj-type">{t("Тип изделия")}</InputLabel>
-              <Select
-                labelId="ord-new-proj-type"
-                label={t("Тип изделия")}
-                value={newProjType}
-                onChange={(e) => setNewProjType(String(e.target.value))}
-              >
-                {projectTypes.map((pt) => (
-                  <MenuItem key={pt} value={pt}>
-                    {pt}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField
-              label={t("Размер")}
-              value={newProjSize}
-              onChange={(e) => setNewProjSize(e.target.value)}
-              sx={{ width: 130 }}
-            />
-          </Stack>
+          {availableProjectsForLink.length > 0 && (
+            <ToggleButtonGroup
+              exclusive
+              fullWidth
+              size="small"
+              value={projSheetMode}
+              onChange={(_e, next) => {
+                if (next) setProjSheetMode(next);
+              }}
+            >
+              <ToggleButton value="new">{t("Создать новое")}</ToggleButton>
+              <ToggleButton value="existing">{t("Выбрать готовое")}</ToggleButton>
+            </ToggleButtonGroup>
+          )}
+          {projSheetMode === "existing" && availableProjectsForLink.length > 0 ? (
+            <Stack spacing={0.75}>
+              {availableProjectsForLink.map((p) => {
+                const pid = String(p.id);
+                const selected = pickedProjId === pid;
+                return (
+                  <Stack
+                    key={pid}
+                    component="button"
+                    type="button"
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    onClick={() => setPickedProjId(pid)}
+                    sx={{
+                      border: 0,
+                      textAlign: "left",
+                      cursor: "pointer",
+                      px: 1.25,
+                      py: 1,
+                      borderRadius: "12px",
+                      bgcolor: selected ? theme.md3.primaryContainer : theme.md3.surfaceContainerLow,
+                      color: selected ? theme.md3.onPrimaryContainer : "inherit",
+                    }}
+                  >
+                    <Checkbox checked={selected} tabIndex={-1} sx={{ p: 0 }} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                        {p.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {PROJECT_STATUSES[p.status] || p.status}
+                        {p.project_type ? ` · ${p.project_type}` : ""}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                );
+              })}
+            </Stack>
+          ) : (
+            <>
+              <TextField
+                label={t("Название")}
+                value={newProjName}
+                onChange={(e) => {
+                  setNewProjName(e.target.value);
+                  setNewProjError("");
+                }}
+                error={!!newProjError}
+                helperText={newProjError}
+                fullWidth
+              />
+              <Stack direction="row" spacing={1.5}>
+                <FormControl fullWidth>
+                  <InputLabel id="ord-new-proj-type">{t("Тип изделия")}</InputLabel>
+                  <Select
+                    labelId="ord-new-proj-type"
+                    label={t("Тип изделия")}
+                    value={newProjType}
+                    onChange={(e) => setNewProjType(String(e.target.value))}
+                  >
+                    {projectTypes.map((pt) => (
+                      <MenuItem key={pt} value={pt}>
+                        {pt}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <TextField
+                  label={t("Размер")}
+                  value={newProjSize}
+                  onChange={(e) => setNewProjSize(e.target.value)}
+                  sx={{ width: 130 }}
+                />
+              </Stack>
+            </>
+          )}
         </Stack>
       </ResponsiveSheet>
       )}

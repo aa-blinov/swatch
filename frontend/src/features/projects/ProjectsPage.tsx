@@ -53,7 +53,14 @@ export function ProjectsPage() {
   const { t } = useTranslation();
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
-  const search = useSearch({ strict: false }) as { add?: string; tab?: string; materialId?: string };
+  const search = useSearch({ strict: false }) as {
+    add?: string;
+    tab?: string;
+    materialId?: string;
+    orderId?: string;
+    filter?: string;
+    projectId?: string;
+  };
   const navigate = useNavigate();
   const qc = useQueryClient();
   const me = useMe();
@@ -67,6 +74,9 @@ export function ProjectsPage() {
   const [q, setQ] = usePersistentState("swatch.projects.q", "");
 
   const [openOrderAdd, setOpenOrderAdd] = useState(false);
+  const [preselectProjectId, setPreselectProjectId] = useState<string | undefined>(undefined);
+  const [focusOrderId, setFocusOrderId] = useState<string | undefined>(undefined);
+  const [orderFilter, setOrderFilter] = useState<"" | "overdue" | "unplanned" | "unlinked">("");
   const [addOpen, setAddOpen] = useState(false);
   const [preselectMaterialId, setPreselectMaterialId] = useState<string | null>(null);
   const [preselectQty, setPreselectQty] = useState("");
@@ -85,12 +95,20 @@ export function ProjectsPage() {
   const preselectMaterial = preselectMaterialId ? preselectMaterialQuery.data : null;
 
   useEffect(() => {
-    if (search.tab === "orders" || search.add === "order") {
+    if (search.tab === "orders" || search.add === "order" || search.orderId || search.filter) {
       setTab("orders");
     } else {
       setTab("projects");
     }
-    if (search.add === "order") {
+    if (search.filter === "overdue" || search.filter === "unplanned" || search.filter === "unlinked") {
+      setOrderFilter(search.filter);
+    }
+    if (search.orderId) {
+      setFocusOrderId(search.orderId);
+      setOrderFilter("");
+      void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
+    } else if (search.add === "order") {
+      setPreselectProjectId(search.projectId || undefined);
       setOpenOrderAdd(true);
       void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
     } else if (search.add === "project") {
@@ -99,7 +117,7 @@ export function ProjectsPage() {
       setAddOpen(true);
       void navigate({ to: "/projects", search: { tab: "projects" } as never, replace: true });
     }
-  }, [search.tab, search.add, search.materialId, navigate, setTab]);
+  }, [search.tab, search.add, search.materialId, search.orderId, search.filter, search.projectId, navigate, setTab]);
 
   const listParams = new URLSearchParams({ page_size: "100" });
   if (archived) listParams.set("archived", "true");
@@ -209,7 +227,14 @@ export function ProjectsPage() {
         <Suspense fallback={null}>
           <OrdersSection
             autoOpenAdd={openOrderAdd}
-            onAutoOpenHandled={() => setOpenOrderAdd(false)}
+            preselectProjectId={preselectProjectId}
+            onAutoOpenHandled={() => {
+              setOpenOrderAdd(false);
+              setPreselectProjectId(undefined);
+            }}
+            focusOrderId={focusOrderId}
+            onFocusOrderHandled={() => setFocusOrderId(undefined)}
+            initialFilter={orderFilter}
           />
         </Suspense>
       ) : (

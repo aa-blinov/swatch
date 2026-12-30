@@ -1286,6 +1286,11 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                 "deadline": order.deadline.isoformat() if order.deadline else None,
                 "total_price": float(order.total_price) if order.total_price is not None else None,
                 "prepayment": float(order.prepayment) if order.prepayment is not None else None,
+                "balance_due": (
+                    float(max(Decimal(0), Decimal(order.total_price) - Decimal(order.prepayment or 0)))
+                    if order.total_price is not None
+                    else None
+                ),
                 "currency": order.currency,
                 "archived": bool(order.archived),
                 "is_current": bool(link.is_current),
@@ -1842,10 +1847,35 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
     if request.query_params.get("status"):
         stmt = stmt.where(Order.status == request.query_params["status"])
     q = (request.query_params.get("q") or "").lower()
+    flt = (request.query_params.get("filter") or "").strip().lower()
     rows = db.execute(stmt.order_by(Order.created_at.desc())).scalars().all()
     if q:
         rows = [o for o in rows if q in o.client_name.lower()
                 or q in (o.contact or "").lower() or q in (o.description or "").lower()]
+    precomputed_extras: dict[uuid.UUID, dict] | None = None
+    active_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
+    if flt == "overdue":
+        now = datetime.now(UTC)
+        rows = [
+            o for o in rows
+            if not o.archived
+            and o.status in active_statuses
+            and o.deadline is not None
+            and inv.aware(o.deadline).replace(hour=23, minute=59, second=59) < now
+        ]
+    elif flt in ("unplanned", "unlinked"):
+        rows = [o for o in rows if not o.archived and o.status in active_statuses]
+        precomputed_extras = orders_extra_bulk(db, user, rows)
+        if flt == "unlinked":
+            rows = [o for o in rows if len(precomputed_extras[o.id].get("project_ids") or []) == 0]
+        else:
+            rows = [
+                o for o in rows
+                if not (
+                    precomputed_extras[o.id]["profit_basis"] == "snapshot"
+                    or (precomputed_extras[o.id]["planned_cost"] or 0) > 0
+                )
+            ]
     sort = request.query_params.get("sort") or "created_desc"
     if sort == "deadline":
         rows.sort(
@@ -1856,7 +1886,7 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
         )
     page, size = page_params(request)
     sliced = rows[(page - 1) * size: page * size]
-    extras_map = orders_extra_bulk(db, user, sliced)
+    extras_map = precomputed_extras if precomputed_extras is not None else orders_extra_bulk(db, user, sliced)
     out = [ser(o, extras_map[o.id]) for o in sliced]
     return paginate(request, out, len(rows))
 
@@ -2686,6 +2716,76 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
     return ser(p, project_extra(db, p))
 
 
+@router.post("/collections/{item_id}/items/{ci_id}/to-project")
+def collection_item_to_project(
+    item_id: str,
+    ci_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    c = own(db, Collection, user.id, item_id, "Подборка")
+    it = own(db, CollectionItem, user.id, ci_id, "Элемент подборки")
+    if it.collection_id != c.id:
+        raise err("not_found", "Элемент подборки не найден", 404)
+    mat = None
+    if it.kind == "material" and it.ref_id:
+        cand = db.get(Material, it.ref_id)
+        if cand and cand.user_id == user.id:
+            mat = cand
+    if mat:
+        name = mat.name
+    else:
+        first_line = next((ln.strip() for ln in (it.text or "").splitlines() if ln.strip()), "")
+        name = (it.title or "").strip()[:120] or first_line[:120] or c.name
+    primary_media_id = it.media_id or (mat.primary_media_id if mat else None) or c.cover_media_id
+    p = Project(
+        user_id=user.id,
+        name=name,
+        description=it.text or "",
+        tags=list(c.tags or []),
+        primary_media_id=primary_media_id,
+        status="idea",
+        hourly_rate=user.settings.hourly_rate if user.settings else None,
+    )
+    db.add(p)
+    db.flush()
+    if mat:
+        db.add(ProjectMaterial(
+            user_id=user.id,
+            project_id=p.id,
+            material_id=mat.id,
+            planned_qty=Decimal(0),
+            unit=mat.base_unit,
+        ))
+    if it.url:
+        note_text = f"{it.title}\n{it.url}".strip() if (it.title or "").strip() else it.url
+        db.add(JournalEntry(
+            user_id=user.id,
+            project_id=p.id,
+            kind="note",
+            text=note_text,
+            media_ids=[str(it.media_id)] if it.media_id else [],
+        ))
+    elif it.media_id:
+        db.add(JournalEntry(
+            user_id=user.id,
+            project_id=p.id,
+            kind="photo",
+            text=it.title or "",
+            media_ids=[str(it.media_id)],
+        ))
+    elif it.text:
+        db.add(JournalEntry(
+            user_id=user.id,
+            project_id=p.id,
+            kind="note",
+            text=it.text,
+            media_ids=[],
+        ))
+    db.commit()
+    return ser(p, project_extra(db, p))
+
+
 # ---------------------------------------------------------------- patterns
 @router.get("/patterns")
 def list_patterns(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -2895,11 +2995,13 @@ def deficit_items(db: Session, user: User) -> list[dict]:
                     "auto_key": f"deficit:temp:{key}", "name": pm.temp_name,
                     "material_id": None, "qty": Decimal(0), "unit": pm.unit,
                     "material_type": "fabric" if pm.unit == "m" else "accessory",
-                    "width_mm": None, "projects": [], "project_id": str(p.id)})
+                    "width_mm": None, "projects": [], "project_links": [], "project_id": str(p.id)})
                 entry["qty"] += qty
                 entry["_free"] = Decimal(0)
                 if p.name not in entry["projects"]:
                     entry["projects"].append(p.name)
+                if not any(pl["id"] == str(p.id) for pl in entry["project_links"]):
+                    entry["project_links"].append({"id": str(p.id), "name": p.name})
         for mat_id, (planned, unit) in planned_by_mat.items():
             reserved = res_by_pm_key.get((p.id, mat_id), Decimal(0))
             consumed = cons_by_pm_key.get((p.id, mat_id), Decimal(0))
@@ -2911,7 +3013,7 @@ def deficit_items(db: Session, user: User) -> list[dict]:
                 "auto_key": f"deficit:material:{mat_id}", "name": "",
                 "material_id": str(mat_id), "qty": Decimal(0),
                 "unit": unit, "material_type": "fabric", "width_mm": None,
-                "projects": [], "project_id": str(proj_by_id[p.id].id)})
+                "projects": [], "project_links": [], "project_id": str(proj_by_id[p.id].id)})
             m = mat_map.get(mat_id)
             entry["name"] = m.name if m else "Материал"
             entry["unit"] = m.base_unit if m else unit
@@ -2921,6 +3023,8 @@ def deficit_items(db: Session, user: User) -> list[dict]:
             entry["_free"] = free
             if p.name not in entry["projects"]:
                 entry["projects"].append(p.name)
+            if not any(pl["id"] == str(p.id) for pl in entry["project_links"]):
+                entry["project_links"].append({"id": str(p.id), "name": p.name})
     out = []
     for e in list(by_material.values()) + list(by_temp.values()):
         need = e["qty"] - e.pop("_free")

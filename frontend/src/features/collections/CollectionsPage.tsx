@@ -3,6 +3,7 @@ import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
@@ -486,6 +487,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const addingItemRef = useRef(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const creatingProjectRef = useRef(false);
+  const [creatingItemId, setCreatingItemId] = useState<string | null>(null);
+  const creatingItemRef = useRef(false);
   const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
 
   const existingMaterialIds = useMemo(() => {
@@ -579,6 +582,23 @@ export function CollectionDetailPage({ id }: { id: string }) {
       toast(t("Не удалось синхронизировать доску"), "error");
     } finally {
       setSyncingPinterest(false);
+    }
+  };
+
+  const createProjectFromItem = async (itemId: string) => {
+    if (creatingItemRef.current) return;
+    creatingItemRef.current = true;
+    setCreatingItemId(itemId);
+    try {
+      const p = await post<AnyRec>(`/api/v1/collections/${id}/items/${itemId}/to-project`, {});
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast(t("Изделие создано из идеи"));
+      void navigate({ to: "/projects/$id", params: { id: p.id } });
+    } catch {
+      toast(t("Не удалось создать изделие"), "error");
+    } finally {
+      creatingItemRef.current = false;
+      setCreatingItemId(null);
     }
   };
 
@@ -773,14 +793,28 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500, pl: 0.5 }}>
                     {t(KIND_LABELS[it.kind] || it.kind)}
                   </Typography>
-                  <IconButton
-                    size="small"
-                    aria-label={t("Действия с элементом")}
-                    onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
-                    sx={{ minWidth: 36, minHeight: 36, mr: -0.5 }}
-                  >
-                    <MoreVertIcon fontSize="small" />
-                  </IconButton>
+                  <Stack direction="row" alignItems="center" spacing={0}>
+                    {it.kind !== "project" && (
+                      <IconButton
+                        size="small"
+                        aria-label={t("Создать изделие")}
+                        title={t("Создать изделие")}
+                        disabled={creatingItemId === it.id}
+                        onClick={() => void createProjectFromItem(it.id)}
+                        sx={{ minWidth: 34, minHeight: 34 }}
+                      >
+                        <ContentCutOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                    <IconButton
+                      size="small"
+                      aria-label={t("Действия с элементом")}
+                      onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
+                      sx={{ minWidth: 34, minHeight: 34, mr: -0.5 }}
+                    >
+                      <MoreVertIcon fontSize="small" />
+                    </IconButton>
+                  </Stack>
                 </Box>
 
                 {/* Тело элемента: компактное без лишних заглушек, заметка видна целиком */}
@@ -902,6 +936,21 @@ export function CollectionDetailPage({ id }: { id: string }) {
         open={Boolean(itemMenu)}
         onClose={() => setItemMenu(null)}
       >
+        {itemMenu && itemMenu.kind !== "project" && (
+          <MenuItem
+            disabled={creatingItemId === itemMenu.id}
+            onClick={() => {
+              const targetId = itemMenu.id;
+              setItemMenu(null);
+              void createProjectFromItem(targetId);
+            }}
+          >
+            <ListItemIcon>
+              <ContentCutOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Создать изделие")}</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem
           disabled={!itemMenu || itemMenu.idx === 0}
           onClick={() => {

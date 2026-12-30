@@ -490,6 +490,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [completeCuts, setCompleteCuts] = useState<Record<string, string>>({});
   const completeKeysRef = useRef<Record<string, string>>({});
   const [completing, setCompleting] = useState(false);
+  const [postCompleteOrder, setPostCompleteOrder] = useState<AnyRec | null>(null);
+  const [closeOrderDebt, setCloseOrderDebt] = useState(true);
+  const [updatingOrder, setUpdatingOrder] = useState(false);
+  const [linkOrderOpen, setLinkOrderOpen] = useState(false);
+  const [linkingOrderId, setLinkingOrderId] = useState<string | null>(null);
 
   const [rowAction, setRowAction] = useState<{ kind: "plan" | "reserve" | "consume"; pm: AnyRec } | null>(null);
   const [rowQty, setRowQty] = useState("");
@@ -533,6 +538,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const availableBatchesForReserve: AnyRec[] = (consumeMatQuery.data?.batches || []).filter(
     (b: AnyRec) => Number(b.remaining_qty ?? b.qty_received) - Number(b.reserved_qty || 0) > 0,
   );
+
+  const activeOrdersForLinkQuery = useQuery({
+    queryKey: ["orders", "", "", "", "deadline"],
+    queryFn: () => get<AnyRec>("/api/v1/orders?page_size=100&sort=deadline"),
+    enabled: linkOrderOpen,
+  });
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["project", id] });
@@ -776,8 +787,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
         }));
       await post(`/api/v1/projects/${id}/complete`, { consumptions });
       setCompleteOpen(false);
+      const linkedOrder = p.order;
       invalidate();
-      toast(t("Изделие завершено, себестоимость зафиксирована"));
+      if (linkedOrder && !linkedOrder.archived && !["issued", "cancelled"].includes(linkedOrder.status)) {
+        setCloseOrderDebt(Number(linkedOrder.balance_due || 0) > 0);
+        setPostCompleteOrder(linkedOrder);
+      } else {
+        toast(t("Изделие завершено, себестоимость зафиксирована"));
+      }
     } catch (e) {
       toastError(e, t("Не удалось завершить изделие"));
     } finally {
@@ -834,6 +851,19 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </ListItemIcon>
             <ListItemText>{t("Повторить изделие")}</ListItemText>
           </MenuItem>
+          {!p.order && canEdit && p.status !== "cancelled" && p.status !== "archived" && (
+            <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                setLinkOrderOpen(true);
+              }}
+            >
+              <ListItemIcon>
+                <ReceiptLongOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t("Привязать к заказу")}</ListItemText>
+            </MenuItem>
+          )}
           {p.status === "archived" && (
             <MenuItem
               onClick={async () => {
@@ -1171,7 +1201,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               component="button"
               type="button"
               aria-label={`${t("Заказ")}: ${p.order.client_name}`}
-              onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+              onClick={() => void navigate({ to: "/projects", search: { tab: "orders", orderId: p.order.id } as never })}
               sx={{
                 mt: { xs: 1, md: 1.5 },
                 width: "100%",
@@ -1336,11 +1366,23 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           {!finished && (
                             <Box sx={{ mt: 0.5 }}>
                               {isTemp ? (
-                                <Chip size="small" label={t("Нет в каталоге")} sx={{ height: 24, fontWeight: 500, bgcolor: theme.md3.surfaceContainer }} />
+                                plannedVal > 0 ? (
+                                  <Chip
+                                    size="small"
+                                    clickable
+                                    label={`${t("Нет в каталоге")} ›`}
+                                    onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
+                                    sx={{ height: 24, fontWeight: 500, bgcolor: theme.md3.surfaceContainer }}
+                                  />
+                                ) : (
+                                  <Chip size="small" label={t("Нет в каталоге")} sx={{ height: 24, fontWeight: 500, bgcolor: theme.md3.surfaceContainer }} />
+                                )
                               ) : deficit > 0 ? (
                                 <Chip
                                   size="small"
-                                  label={`${t("Докупить")} ${num(deficit)} ${unitLabel}`}
+                                  clickable
+                                  label={`${t("Докупить")} ${num(deficit)} ${unitLabel} ›`}
+                                  onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
                                   sx={{
                                     height: 24,
                                     fontWeight: 600,
@@ -2049,6 +2091,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       </Stack>
                     ))}
                     {(() => {
+                      const toBuyNames: string[] = [];
                       const toBuyTotal = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
                         const done = consumedByPm[pm.id] || 0;
                         const plannedVal = Number(pm.planned_qty || 0);
@@ -2057,17 +2100,39 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         const uncovered = Math.max(0, plannedVal - reservedVal - done);
                         const buyQty = pm.material_id ? Math.max(0, uncovered - freeVal) : uncovered;
                         const unitCost = pm.planned_unit_cost ?? pm.unit_cost;
-                        if (buyQty <= 0 || unitCost == null) return sum;
+                        if (buyQty <= 0) return sum;
+                        const label = String(pm.material_name || pm.temp_name || "").trim();
+                        if (label && !toBuyNames.includes(label)) toBuyNames.push(label);
+                        if (unitCost == null) return sum;
                         return sum + buyQty * Number(unitCost);
                       }, 0);
-                      return toBuyTotal > 0 ? (
-                        <Stack direction="row" justifyContent="space-between" spacing={1}>
-                          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
-                            {t("К докупке по плану:")}
-                          </Typography>
-                          <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0, fontWeight: 600 }}>
-                            {money(toBuyTotal, cost.currency)}
-                          </Typography>
+                      return toBuyTotal > 0 || toBuyNames.length > 0 ? (
+                        <Stack spacing={0.25}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                            <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
+                              {t("К докупке по плану:")}
+                            </Typography>
+                            <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
+                              {toBuyTotal > 0 && (
+                                <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600 }}>
+                                  {money(toBuyTotal, cost.currency)}
+                                </Typography>
+                              )}
+                              <Button
+                                size="small"
+                                variant="text"
+                                onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
+                                sx={{ minHeight: 28, px: 0.75, fontSize: "0.78rem", whiteSpace: "nowrap" }}
+                              >
+                                {t("В покупки")} ›
+                              </Button>
+                            </Stack>
+                          </Stack>
+                          {toBuyNames.length > 0 && (
+                            <Typography variant="caption" color="text.secondary">
+                              {toBuyNames.join(", ")}
+                            </Typography>
+                          )}
                         </Stack>
                       ) : null;
                     })()}
@@ -3074,6 +3139,185 @@ export function ProjectDetailPage({ id }: { id: string }) {
         projectCompleted={finished}
         existingMaterialIds={visibleMaterials.map((x: AnyRec) => x.material_id).filter(Boolean)}
       />
+
+      {/* После завершения изделия — сразу перевести связанный заказ и закрыть долг */}
+      {postCompleteOrder && (() => {
+        const balance = Number(postCompleteOrder.balance_due || 0);
+        const ordCur = postCompleteOrder.currency || cost.currency || "KZT";
+        const updateLinkedOrder = async (nextStatus: "ready" | "issued") => {
+          if (updatingOrder) return;
+          setUpdatingOrder(true);
+          try {
+            const body: AnyRec = { status: nextStatus };
+            if (nextStatus === "issued" && closeOrderDebt && balance > 0) {
+              body.prepayment = postCompleteOrder.total_price;
+            }
+            await patch(`/api/v1/orders/${postCompleteOrder.id}`, body);
+            invalidate();
+            setPostCompleteOrder(null);
+            toast(nextStatus === "issued" ? t("Заказ отмечен как выданный") : t("Заказ переведён в «Готов»"));
+          } catch (e) {
+            toastError(e, t("common.error"));
+          } finally {
+            setUpdatingOrder(false);
+          }
+        };
+        return (
+          <ResponsiveSheet
+            open
+            onClose={() => setPostCompleteOrder(null)}
+            title={t("Изделие готово")}
+            maxWidth="xs"
+            footer={
+              <Stack spacing={1}>
+                <Button
+                  variant="contained"
+                  fullWidth
+                  disabled={updatingOrder}
+                  onClick={() => void updateLinkedOrder("issued")}
+                >
+                  {t("Выдан клиенту")}
+                </Button>
+                {postCompleteOrder.status !== "ready" && (
+                  <Button
+                    variant="outlined"
+                    fullWidth
+                    disabled={updatingOrder}
+                    onClick={() => void updateLinkedOrder("ready")}
+                  >
+                    {t("Заказ готов")}
+                  </Button>
+                )}
+                <Stack direction="row" spacing={1} justifyContent="flex-end">
+                  <Button
+                    variant="text"
+                    size="small"
+                    onClick={() => {
+                      const oid = postCompleteOrder.id;
+                      setPostCompleteOrder(null);
+                      void navigate({ to: "/projects", search: { tab: "orders", orderId: oid } as never });
+                    }}
+                  >
+                    {t("Открыть заказ")}
+                  </Button>
+                  <Button variant="text" size="small" color="inherit" onClick={() => setPostCompleteOrder(null)}>
+                    {t("Позже")}
+                  </Button>
+                </Stack>
+              </Stack>
+            }
+          >
+            <Stack spacing={1.25}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                {postCompleteOrder.client_name}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {t("Заказ")}: {ORDER_STATUSES[postCompleteOrder.status] || postCompleteOrder.status}
+                {" · "}
+                {balance > 0
+                  ? t("Остаток оплаты: {{sum}}", { sum: money(balance, ordCur) })
+                  : t("Оплачен полностью")}
+              </Typography>
+              {balance > 0 && (
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={closeOrderDebt}
+                      onChange={(e) => setCloseOrderDebt(e.target.checked)}
+                    />
+                  }
+                  label={t("Закрыть долг {{sum}}", { sum: money(balance, ordCur) })}
+                />
+              )}
+            </Stack>
+          </ResponsiveSheet>
+        );
+      })()}
+
+      {/* Привязать изделие к существующему или новому заказу */}
+      {linkOrderOpen && (
+        <ResponsiveSheet
+          open
+          onClose={() => setLinkOrderOpen(false)}
+          title={t("Привязать к заказу")}
+          maxWidth="xs"
+          footer={
+            <Button
+              variant="contained"
+              fullWidth
+              onClick={() => {
+                setLinkOrderOpen(false);
+                void navigate({ to: "/projects", search: { tab: "orders", add: "order", projectId: id } as never });
+              }}
+            >
+              {t("Новый заказ")}
+            </Button>
+          }
+        >
+          {activeOrdersForLinkQuery.isPending ? (
+            <Skeleton variant="rectangular" height={120} sx={{ borderRadius: 3 }} />
+          ) : (() => {
+            const list = ((activeOrdersForLinkQuery.data?.items || []) as AnyRec[]).filter(
+              (o) => !o.archived && !["issued", "cancelled"].includes(o.status),
+            );
+            if (list.length === 0) {
+              return (
+                <Typography variant="body2" color="text.secondary">
+                  {t("Активных заказов нет. Создайте новый заказ для этого изделия.")}
+                </Typography>
+              );
+            }
+            return (
+              <Stack spacing={1}>
+                {list.map((o) => {
+                  const existingIds = (o.project_ids || []).map(String);
+                  return (
+                    <Card key={o.id} variant="outlined">
+                      <CardActionArea
+                        disabled={linkingOrderId !== null}
+                        onClick={async () => {
+                          if (linkingOrderId !== null) return;
+                          setLinkingOrderId(o.id);
+                          try {
+                            const nextIds = existingIds.includes(id) ? existingIds : [...existingIds, id];
+                            await patch(`/api/v1/orders/${o.id}`, {
+                              project_ids: nextIds,
+                              current_project_id: id,
+                            });
+                            invalidate();
+                            setLinkOrderOpen(false);
+                            toast(t("orders.projectLinked"));
+                          } catch (e) {
+                            toastError(e, t("common.error"));
+                          } finally {
+                            setLinkingOrderId(null);
+                          }
+                        }}
+                      >
+                        <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography variant="subtitle2" noWrap sx={{ fontWeight: 600 }}>
+                                {o.client_name}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                {ORDER_STATUSES[o.status] || o.status}
+                                {o.deadline ? ` · ${t("срок")} ${dateRu(o.deadline)}` : ""}
+                                {existingIds.length > 0 ? ` · ${t("изделий")}: ${existingIds.length}` : ""}
+                              </Typography>
+                            </Box>
+                            <ChevronRightIcon color="action" fontSize="small" />
+                          </Stack>
+                        </CardContent>
+                      </CardActionArea>
+                    </Card>
+                  );
+                })}
+              </Stack>
+            );
+          })()}
+        </ResponsiveSheet>
+      )}
 
       {galleryIndex !== null && visibleGallery.length > 0 && (
         <Lightbox

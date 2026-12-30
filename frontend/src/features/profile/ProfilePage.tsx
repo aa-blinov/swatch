@@ -1,4 +1,5 @@
 import AddIcon from "@mui/icons-material/Add";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
@@ -334,7 +335,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <Box
                   component="button"
                   type="button"
-                  onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                  onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
                   sx={{
                     display: "block",
                     border: 0,
@@ -372,7 +373,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     </Typography>
                     <Button
                       size="small"
-                      onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                      onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
                     >
                       {t("Открыть заказы")}
                     </Button>
@@ -397,7 +398,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         }
                         onAlertClick={
                           a.orders.overdue > 0
-                            ? () => void navigate({ to: "/projects", search: { tab: "orders" } as never })
+                            ? () => void navigate({ to: "/projects", search: { tab: "orders", filter: "overdue" } as never })
                             : undefined
                         }
                       />
@@ -430,7 +431,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                           key={ord.id}
                           component="button"
                           type="button"
-                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
                           sx={{
                             border: 0,
                             px: 1.25,
@@ -773,8 +774,9 @@ function defaultDeficitState(d: AnyRec): DeficitState {
   return { qty: String(d.qty), cost: "", reserve: true, width, materialType: matType, file: null };
 }
 
-function ShoppingTab() {
+function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const curSym = currencySymbol();
   const q = useQuery({ queryKey: ["shopping"], queryFn: () => get<AnyRec>("/api/v1/shopping") });
@@ -787,19 +789,40 @@ function ShoppingTab() {
   const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
   const { isPending: isDeletePending, scheduleDelete } = useUndoDelete();
 
-  const invalidate = () => {
+  const invalidate = (projectId?: string | null) => {
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
     qc.invalidateQueries({ queryKey: ["projects"] });
+    if (projectId) qc.invalidateQueries({ queryKey: ["project", projectId] });
+    if (fromProject && fromProject !== projectId) qc.invalidateQueries({ queryKey: ["project", fromProject] });
   };
 
   if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
 
-  const deficits: AnyRec[] = q.data?.deficit || [];
+  const rawDeficits: AnyRec[] = q.data?.deficit || [];
+  const deficits: AnyRec[] = fromProject
+    ? [...rawDeficits].sort((a, b) => {
+        const aMatch = (a.project_links || []).some((pl: AnyRec) => pl.id === fromProject) || a.project_id === fromProject;
+        const bMatch = (b.project_links || []).some((pl: AnyRec) => pl.id === fromProject) || b.project_id === fromProject;
+        return Number(bMatch) - Number(aMatch);
+      })
+    : rawDeficits;
   const manualItems: AnyRec[] = (q.data?.items || []).filter((i: AnyRec) => !isDeletePending(`shop:${i.id}`));
 
   return (
     <Stack spacing={2.5}>
+      {fromProject && (
+        <Box>
+          <Button
+            startIcon={<ArrowBackIcon />}
+            size="small"
+            onClick={() => void navigate({ to: "/projects/$id", params: { id: fromProject } })}
+            sx={{ ml: -0.5 }}
+          >
+            {t("Вернуться к изделию")}
+          </Button>
+        </Box>
+      )}
       <Box>
         <Typography variant="h3" sx={{ mb: 1.5 }}>
           {t("Не хватает для изделий")}
@@ -824,9 +847,33 @@ function ShoppingTab() {
                     <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                       {d.name}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
-                      {t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}, {(d.projects || []).join(", ")}
-                    </Typography>
+                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25, mb: 1.5 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {t("Нужно ещё")} {num(d.qty)} {UNITS[d.unit] || d.unit}
+                      </Typography>
+                      {((d.project_links || []) as AnyRec[]).length > 0
+                        ? (d.project_links as AnyRec[]).map((pl) => (
+                            <Chip
+                              key={pl.id}
+                              size="small"
+                              clickable
+                              label={pl.name}
+                              onClick={() => void navigate({ to: "/projects/$id", params: { id: pl.id } })}
+                              sx={{ height: 22, fontSize: "0.75rem" }}
+                            />
+                          ))
+                        : d.project_id && (d.projects || []).length > 0
+                          ? (
+                              <Chip
+                                size="small"
+                                clickable
+                                label={(d.projects || []).join(", ")}
+                                onClick={() => void navigate({ to: "/projects/$id", params: { id: d.project_id } })}
+                                sx={{ height: 22, fontSize: "0.75rem" }}
+                              />
+                            )
+                          : null}
+                    </Stack>
                     <Grid container spacing={1}>
                       {!d.material_id && (
                         <Grid size={{ xs: 12, sm: 4 }}>
@@ -897,7 +944,7 @@ function ShoppingTab() {
                                 }
                                 toast(t("Материал добавлен на склад"));
                               }
-                              invalidate();
+                              invalidate(d.project_id);
                             } catch (e) {
                               toastError(e, t("common.error"));
                             }
@@ -1055,7 +1102,7 @@ function ShoppingTab() {
                                   t("queue.buyMaterial", { name: i.name }),
                                 );
                                 toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
-                                invalidate();
+                                invalidate(i.project_id);
                               } catch (e) {
                                 toastError(e, t("common.error"));
                               }
@@ -2121,7 +2168,7 @@ export function ProfilePage() {
   const { t } = useTranslation();
   const theme = useTheme();
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { tab?: string };
+  const search = useSearch({ strict: false }) as { tab?: string; fromProject?: string };
   const me = useMe();
 
   const validTab = (v?: string) => {
@@ -2202,7 +2249,7 @@ export function ProfilePage() {
       </Tabs>
 
       {activeKey === "stats" && <StatsTab onOpenShopping={() => setTabIdx(validTab("shopping"))} />}
-      {activeKey === "shopping" && <ShoppingTab />}
+      {activeKey === "shopping" && <ShoppingTab fromProject={search.fromProject} />}
       {activeKey === "patterns" && <PatternsTab />}
       {activeKey === "history" && <HistoryTab />}
       {activeKey === "settings" && <SettingsTab />}
