@@ -28,6 +28,8 @@ class Settings:
         self.pinterest_client_secret: str = os.getenv("PINTEREST_CLIENT_SECRET", "").strip()
         self.pinterest_redirect_uri: str = os.getenv("PINTEREST_REDIRECT_URI", "").strip()
         self.pinterest_api_base: str = os.getenv("PINTEREST_API_BASE", "https://api.pinterest.com/v5").rstrip("/")
+        # Временный токен одноразового переноса данных из D1/R2 (удаляется после миграции)
+        self.migration_token: str = os.getenv("MIGRATION_TOKEN", "").strip()
 
 
 @lru_cache

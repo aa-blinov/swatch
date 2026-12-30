@@ -328,7 +328,7 @@ export function PinterestIntegrationPanel({
             {t("Добавьте адрес возврата (Redirect URI) ниже в настройках приложения Pinterest.")}
           </Typography>
           <Typography component="li" variant="body2">
-            {t("Задайте переменные PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET в Cloudflare Workers (или backend env).")}
+            {t("Задайте переменные PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET в переменных окружения Dokploy (или backend .env).")}
           </Typography>
         </Stack>
         <TextField

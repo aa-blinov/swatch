@@ -13,9 +13,25 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password_hash: str, password: str) -> bool:
+    if password_hash.startswith("sha256$"):
+        parts = password_hash.split("$")
+        if len(parts) != 3:
+            return False
+        _, salt, expected = parts
+        actual = hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
+        return hmac.compare_digest(actual, expected)
     try:
         return _hasher.verify(password_hash, password)
     except (VerifyMismatchError, Exception):
+        return False
+
+
+def needs_rehash(password_hash: str) -> bool:
+    if password_hash.startswith("sha256$"):
+        return True
+    try:
+        return _hasher.check_needs_rehash(password_hash)
+    except Exception:
         return False
 
 

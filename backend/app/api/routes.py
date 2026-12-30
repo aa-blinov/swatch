@@ -60,7 +60,13 @@ from app.api.schemas import (
 )
 from app.core.config import get_settings
 from app.core.errors import err
-from app.core.security import hash_password, new_token, token_hash, verify_password
+from app.core.security import (
+    hash_password,
+    needs_rehash,
+    new_token,
+    token_hash,
+    verify_password,
+)
 from app.database.models import (
     Category,
     Collection,
@@ -299,6 +305,8 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if not user or not verify_password(user.password_hash, body.password):
         _rate_limit_hit(key)
         raise err("invalid_credentials", "Неверный логин или пароль", 401)
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(body.password)
     login_attempts.pop(key, None)
     issue_session(db, response, user)
     db.commit()

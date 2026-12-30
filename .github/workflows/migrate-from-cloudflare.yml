@@ -1,0 +1,220 @@
+name: Migrate Data From Cloudflare
+
+# Одноразовый ручной перенос данных из Cloudflare D1 (swatch-db) и R2 (swatch-media)
+# на studio.blinov.monster (Dokploy / PostgreSQL). Удаляется сразу после переноса.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Export D1 + R2 and import to studio.blinov.monster
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MIGRATION_TOKEN: ${{ secrets.MIGRATION_TOKEN }}
+          D1_DB_ID: "24aef4d1-17f2-4060-a9cf-aa990172f83c"
+          R2_BUCKET: "swatch-media"
+          TARGET_BASE: "https://studio.blinov.monster"
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import fs from "node:fs";
+          import os from "node:os";
+          import path from "node:path";
+
+          const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const CF_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
+          const MIG_TOKEN = process.env.MIGRATION_TOKEN;
+          const DB_ID = process.env.D1_DB_ID;
+          const BUCKET = process.env.R2_BUCKET;
+          const TARGET = process.env.TARGET_BASE;
+
+          if (!ACCOUNT_ID || !CF_TOKEN || !MIG_TOKEN) {
+            throw new Error("Missing required secrets");
+          }
+
+          const TABLES = [
+            "users",
+            "user_settings",
+            "categories",
+            "storage_locations",
+            "tags",
+            "media_assets",
+            "materials",
+            "material_batches",
+            "fabric_cuts",
+            "projects",
+            "project_materials",
+            "stock_movements",
+            "stock_reservations",
+            "work_stages",
+            "work_sessions",
+            "project_expenses",
+            "material_consumptions",
+            "project_cost_snapshots",
+            "collections",
+            "collection_items",
+            "patterns",
+            "project_patterns",
+            "journal_entries",
+            "shopping_items",
+            "orders",
+            "order_projects",
+            "pinterest_connections",
+            "pinterest_board_links",
+            "pinterest_synced_pins",
+          ];
+
+          async function queryD1(table) {
+            const sql = `SELECT * FROM ${table}`;
+            const resp = await fetch(
+              `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/d1/database/${DB_ID}/query`,
+              {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${CF_TOKEN}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ sql }),
+              },
+            );
+            const data = await resp.json().catch(() => null);
+            if (resp.ok && data?.success) {
+              return data.result?.[0]?.results || [];
+            }
+            const errMsg = JSON.stringify(data?.errors || []);
+            if (errMsg.includes("no such table")) {
+              return [];
+            }
+            // Fallback to wrangler CLI if REST API had an auth/format issue
+            const out = execFileSync(
+              "npx",
+              ["--yes", "wrangler@4.173.1", "d1", "execute", "swatch-db", "--remote", "--json", "--command", sql],
+              { cwd: "workers/api", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+            );
+            const start = out.indexOf("[");
+            const parsed = JSON.parse(out.slice(start));
+            return parsed?.[0]?.results || [];
+          }
+
+          const exported = {};
+          const counts = {};
+          for (const t of TABLES) {
+            try {
+              const rows = await queryD1(t);
+              exported[t] = rows;
+              counts[t] = rows.length;
+            } catch (e) {
+              const msg = String(e?.message || e);
+              if (msg.includes("no such table")) {
+                exported[t] = [];
+                counts[t] = 0;
+              } else {
+                throw new Error(`Failed querying table ${t}: ${msg.slice(0, 200)}`);
+              }
+            }
+          }
+          console.log("EXPORTED_D1_COUNTS:", JSON.stringify(counts));
+
+          const dbResp = await fetch(`${TARGET}/api/v1/admin/migrate-from-d1/db`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Migration-Token": MIG_TOKEN,
+            },
+            body: JSON.stringify({ tables: exported }),
+          });
+          const dbBody = await dbResp.text();
+          if (!dbResp.ok) {
+            throw new Error(`DB import failed HTTP ${dbResp.status}: ${dbBody.slice(0, 400)}`);
+          }
+          console.log("IMPORT_DB_RESULT:", dbBody);
+
+          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "r2-mig-"));
+          const mediaRows = exported.media_assets || [];
+          let uploaded = 0;
+          let missing = 0;
+          let failed = 0;
+
+          async function fetchR2Object(key) {
+            const encKey = key.split("/").map(encodeURIComponent).join("/");
+            const resp = await fetch(
+              `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/r2/buckets/${BUCKET}/objects/${encKey}`,
+              { headers: { Authorization: `Bearer ${CF_TOKEN}` } },
+            );
+            if (resp.ok) {
+              return new Uint8Array(await resp.arrayBuffer());
+            }
+            if (resp.status === 404) {
+              return null;
+            }
+            // Fallback to wrangler r2 object get
+            const tmpFile = path.join(tmpDir, "obj.bin");
+            try {
+              execFileSync(
+                "npx",
+                ["--yes", "wrangler@4.173.1", "r2", "object", "get", `${BUCKET}/${key}`, "--remote", `--file=${tmpFile}`],
+                { cwd: "workers/api", stdio: "pipe" },
+              );
+              const buf = new Uint8Array(fs.readFileSync(tmpFile));
+              fs.unlinkSync(tmpFile);
+              return buf;
+            } catch (e) {
+              const errTxt = String(e?.stderr || e?.message || e);
+              if (errTxt.includes("NoSuchKey") || errTxt.includes("404") || errTxt.includes("not found")) {
+                return null;
+              }
+              throw new Error(`R2 fetch failed for ${key} (REST HTTP ${resp.status}): ${errTxt.slice(0, 200)}`);
+            }
+          }
+
+          for (const row of mediaRows) {
+            const uid = row.user_id;
+            const names = [row.filename, row.thumb_filename].filter(Boolean);
+            for (const fname of names) {
+              const key = `${uid}/${fname}`;
+              let bytes;
+              try {
+                bytes = await fetchR2Object(key);
+              } catch (e) {
+                failed += 1;
+                console.error("R2_ERR:", String(e?.message || e));
+                continue;
+              }
+              if (!bytes) {
+                missing += 1;
+                console.warn("R2_MISSING:", key);
+                continue;
+              }
+              const qs = new URLSearchParams({ user_id: String(uid), filename: String(fname) });
+              const up = await fetch(`${TARGET}/api/v1/admin/migrate-from-d1/media?${qs.toString()}`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/octet-stream",
+                  "X-Migration-Token": MIG_TOKEN,
+                },
+                body: bytes,
+              });
+              if (!up.ok) {
+                failed += 1;
+                console.error(`MEDIA_UPLOAD_ERR ${key}: HTTP ${up.status}`);
+              } else {
+                uploaded += 1;
+              }
+            }
+          }
+
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+          console.log("MEDIA_MIGRATION_SUMMARY:", JSON.stringify({ media_rows: mediaRows.length, uploaded, missing, failed }));
+          if (failed > 0) {
+            throw new Error(`Media migration completed with ${failed} failure(s)`);
+          }
+          EOF
