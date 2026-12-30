@@ -449,8 +449,7 @@ export function MaterialsPage() {
                     display: "flex",
                     flexDirection: "row",
                     alignItems: "stretch",
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "auto 112px",
+                    ...(idx >= 12 ? { contentVisibility: "auto", containIntrinsicSize: "auto 110px" } : {}),
                   }}
                 >
                   <CardActionArea
@@ -593,8 +592,12 @@ export function MaterialsPage() {
                     height: "100%",
                     display: "flex",
                     flexDirection: "column",
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "auto 160px",
+                    ...(idx >= 12
+                      ? {
+                          contentVisibility: "auto",
+                          containIntrinsicSize: m.primary_media_url ? "auto 210px" : "auto 118px",
+                        }
+                      : {}),
                   }}
                 >
                   <CardActionArea
@@ -723,8 +726,7 @@ export function MaterialsPage() {
                   sx={{
                     gap: 1.75,
                     py: 1.25,
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "auto 80px",
+                    ...(i >= 12 ? { contentVisibility: "auto", containIntrinsicSize: "auto 80px" } : {}),
                   }}
                 >
                   <Box sx={{ width: 56, flexShrink: 0 }}>
