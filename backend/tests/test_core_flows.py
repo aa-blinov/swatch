@@ -478,6 +478,32 @@ def test_deficit_metadata_and_non_fabric_purchase(auth_client):
     assert linked_pm["reserved_qty"] == 1
 
 
+def test_purchase_without_price_keeps_cost(auth_client):
+    def silk(name, planned_cost):
+        m = make_material(auth_client, name=name, qty="1", unit_cost="4000")
+        p = make_project(auth_client, f"Платье {name}")
+        auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+            "material_id": m["id"], "planned_qty": "2.5", "unit": "m", "planned_unit_cost": planned_cost})
+        deficit = next(d for d in auth_client.get("/api/v1/shopping").json()["deficit"] if d["name"] == name)
+        return m, p, deficit
+
+    def buy(m, p, **extra):
+        r = auth_client.post("/api/v1/shopping/purchase-deficit", json={
+            "material_id": m["id"], "qty": "1.5", "unit": "m", "project_id": p["id"],
+            "reserve_for_project": True, **extra})
+        assert r.status_code == 200, r.text
+        return r.json()["batch"]["unit_cost"]
+
+    m, p, d = silk("Шёлк с планом", "5000")
+    assert d["unit_cost"] == 5000
+    assert buy(m, p) == 5000  # плановая цена изделия
+    m, p, d = silk("Шёлк без плана", None)
+    assert d["unit_cost"] == 4000
+    assert buy(m, p) == 4000  # цена последней партии
+    m, p, _ = silk("Шёлк в подарок", "5000")
+    assert buy(m, p, unit_cost="0") == 0  # явный ноль не подменяем
+
+
 def test_analytics_orders_summary(auth_client):
     m = make_material(auth_client, name="Костюмная для аналитики", qty="5", unit_cost="2000")
     p = make_project(auth_client, "Костюм для аналитики")

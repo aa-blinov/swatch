@@ -1259,5 +1259,8 @@
   "Оплачено за период": "Paid in this period",
   "Прибыль по плану активных": "Planned profit, active orders",
   "Как хранятся данные": "How data is stored",
-  "Списание по": "Consumed at"
+  "Списание по": "Consumed at",
+  "по {{price}}/{{unit}}": "at {{price}}/{{unit}}",
+  "Сколько стоило?": "How much did it cost?",
+  "Цена нужна для себестоимости. Если досталось бесплатно, укажите 0.": "The price is needed for the cost calculation. If it was free, enter 0."
 }

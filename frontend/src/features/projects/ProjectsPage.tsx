@@ -45,6 +45,7 @@ import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { parseDecimal } from "../../lib/decimal";
 import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
+import { useUndoDelete } from "../../lib/useUndoDelete";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { apiUrl } from "../../platform";
 const loadOrdersSection = () => import("./OrdersSection");
@@ -139,7 +140,8 @@ export function ProjectsPage() {
     queryFn: () => get<AnyRec>(`/api/v1/projects?${listParams}`),
     enabled: tab === "projects",
   });
-  const items: AnyRec[] = query.data?.items || [];
+  const { isPending: isArchivePending, scheduleDelete } = useUndoDelete();
+  const items: AnyRec[] = (query.data?.items || []).filter((p: AnyRec) => !isArchivePending(`arch:${p.id}`));
 
   const types: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
@@ -592,11 +594,21 @@ export function ProjectsPage() {
             onClick={async () => {
               const proj = cardMenu.project;
               setCardMenu(null);
-              await patch(`/api/v1/projects/${proj.id}`, {
-                status: proj.archived ? "idea" : "archived",
-              });
+              if (!proj.archived) {
+                scheduleDelete({
+                  key: `arch:${proj.id}`,
+                  message: t("Изделие в архиве"),
+                  onError: t("common.error"),
+                  commit: async () => {
+                    await patch(`/api/v1/projects/${proj.id}`, { status: "archived" });
+                    await qc.invalidateQueries({ queryKey: ["projects"] });
+                  },
+                });
+                return;
+              }
+              await patch(`/api/v1/projects/${proj.id}`, { status: "idea" });
               qc.invalidateQueries({ queryKey: ["projects"] });
-              toast(proj.archived ? t("Изделие восстановлено из архива") : t("Изделие в архиве"));
+              toast(t("Изделие восстановлено из архива"));
             }}
           >
             <ListItemIcon>

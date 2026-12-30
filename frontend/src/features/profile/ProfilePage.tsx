@@ -62,7 +62,7 @@ import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { TrashSheet } from "../../components/TrashSheet";
 import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol, setCurrency } from "../../lib/currency";
-import { parseDecimal } from "../../lib/decimal";
+import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
@@ -890,7 +890,7 @@ type DeficitState = { qty: string; cost: string; reserve: boolean; width: string
 function defaultDeficitState(d: AnyRec): DeficitState {
   const matType = d.material_type || (d.unit === "m" ? "fabric" : "accessory");
   const width = d.width_mm ? String(Math.round(Number(d.width_mm) / 10)) : d.unit === "m" && matType === "fabric" ? "150" : "";
-  return { qty: String(d.qty), cost: "", reserve: true, width, materialType: matType, file: null };
+  return { qty: String(d.qty), cost: formatEditableDecimal(d.unit_cost, 4), reserve: true, width, materialType: matType, file: null };
 }
 
 function ShoppingTab({ fromProject }: { fromProject?: string }) {
@@ -908,6 +908,9 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const [nameErr, setNameErr] = useState("");
   const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
   const [expandedDeficits, setExpandedDeficits] = useState<Record<string, boolean>>({});
+  const [priceAsk, setPriceAsk] = useState<{ name: string; unit: string; buy: (cost: number) => Promise<void> } | null>(null);
+  const [askedPrice, setAskedPrice] = useState("");
+  const [askedPriceErr, setAskedPriceErr] = useState("");
   const { isPending: isDeletePending, scheduleDelete } = useUndoDelete();
 
   const invalidate = (projectId?: string | null) => {
@@ -916,6 +919,71 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
     qc.invalidateQueries({ queryKey: ["projects"] });
     if (projectId) qc.invalidateQueries({ queryKey: ["project", projectId] });
     if (fromProject && fromProject !== projectId) qc.invalidateQueries({ queryKey: ["project", fromProject] });
+  };
+
+  // Без цены покупка выпадает из себестоимости и завышает прибыль, поэтому цену всегда спрашиваем
+  const buyWithPrice = (name: string, unit: string, rawCost: string | number | null | undefined, buy: (cost: number) => Promise<void>) => {
+    const known = parseDecimal(rawCost);
+    if (known !== null && known >= 0) return buy(known);
+    setAskedPrice("");
+    setAskedPriceErr("");
+    setPriceAsk({ name, unit, buy });
+    return Promise.resolve();
+  };
+
+  const buyDeficit = async (d: AnyRec, st: DeficitState, cost: number) => {
+    const showWidth = st.materialType === "fabric" && d.unit === "m";
+    try {
+      const res = await mutateOfflineSafe<AnyRec>(
+        "POST",
+        "/api/v1/shopping/purchase-deficit",
+        {
+          material_id: d.material_id || null,
+          name: d.name,
+          qty: String(parseDecimal(st.qty) || d.qty),
+          unit: d.unit,
+          unit_cost: String(cost),
+          project_id: d.project_id || null,
+          reserve_for_project: st.reserve,
+          width_mm: showWidth && parseDecimal(st.width) ? Math.round((parseDecimal(st.width) || 0) * 10) : null,
+          material_type: st.materialType,
+        },
+        t("queue.buyMaterial", { name: d.name }),
+      );
+      if (res.queued) {
+        toast(st.file ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"), "info");
+      } else {
+        if (st.file && res.data?.material?.id) {
+          await uploadMedia(st.file, "material", res.data.material.id);
+        }
+        toast(t("Материал добавлен на склад"));
+      }
+      invalidate(d.project_id);
+    } catch (e) {
+      toastError(e, t("common.error"));
+    }
+  };
+
+  const buyManual = async (i: AnyRec, cost: number) => {
+    try {
+      const res = await mutateOfflineSafe(
+        "POST",
+        `/api/v1/shopping/${i.id}/purchase`,
+        {
+          name: i.name,
+          qty: String(i.qty || 1),
+          unit: i.unit,
+          unit_cost: String(cost),
+          project_id: i.project_id || null,
+          material_type: i.unit === "m" ? "fabric" : "accessory",
+        },
+        t("queue.buyMaterial", { name: i.name }),
+      );
+      toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
+      invalidate(i.project_id);
+    } catch (e) {
+      toastError(e, t("common.error"));
+    }
   };
 
   if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
@@ -944,8 +1012,50 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
     : rawDeficits;
   const manualItems: AnyRec[] = (q.data?.items || []).filter((i: AnyRec) => !isDeletePending(`shop:${i.id}`));
 
+  const submitAskedPrice = () => {
+    const cost = parseDecimal(askedPrice);
+    if (!priceAsk || cost === null || cost < 0) {
+      setAskedPriceErr(t("orders.badMoney"));
+      return;
+    }
+    const { buy } = priceAsk;
+    setPriceAsk(null);
+    void buy(cost);
+  };
+
   return (
     <Stack spacing={2.5}>
+      <ResponsiveSheet
+        open={!!priceAsk}
+        onClose={() => setPriceAsk(null)}
+        title={t("Сколько стоило?")}
+        maxWidth="xs"
+        footer={
+          <Button variant="contained" fullWidth onClick={submitAskedPrice}>
+            {t("Купил(а)")}
+          </Button>
+        }
+      >
+        <Stack spacing={2} sx={{ pt: 0.5 }}>
+          <Typography variant="subtitle2">{priceAsk?.name}</Typography>
+          <TextField
+            autoFocus
+            label={`${t("Цена за ед., {{currency}}", { currency: curSym })} (${UNITS[priceAsk?.unit || ""] || priceAsk?.unit || ""})`}
+            value={askedPrice}
+            onChange={(e) => {
+              setAskedPrice(e.target.value);
+              setAskedPriceErr("");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitAskedPrice();
+            }}
+            error={!!askedPriceErr}
+            helperText={askedPriceErr || t("Цена нужна для себестоимости. Если досталось бесплатно, укажите 0.")}
+            slotProps={{ htmlInput: { inputMode: "decimal" } }}
+            fullWidth
+          />
+        </Stack>
+      </ResponsiveSheet>
       {fromProject && (
         <Box>
           <Button
@@ -994,7 +1104,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
               const setSt = (p: Partial<DeficitState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...p } });
               const showWidth = st.materialType === "fabric" && d.unit === "m";
               const expanded = Boolean(expandedDeficits[d.auto_key]);
-              const hasCustom = Boolean(st.cost || st.file || st.qty !== String(d.qty));
+              const hasCustom = Boolean(st.cost !== defaultDeficitState(d).cost || st.file || st.qty !== String(d.qty));
               return (
                 <Card key={d.auto_key}>
                   <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
@@ -1006,6 +1116,8 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
                           <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                             {num(st.qty || d.qty)} {UNITS[d.unit] || d.unit}
+                            {parseDecimal(st.cost) !== null &&
+                              ` ${t("по {{price}}/{{unit}}", { price: money(parseDecimal(st.cost) ?? 0), unit: UNITS[d.unit] || d.unit })}`}
                           </Typography>
                           {((d.project_links || []) as AnyRec[]).length > 0
                             ? (d.project_links as AnyRec[]).map((pl) => (
@@ -1050,37 +1162,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           size="small"
                           variant="contained"
                           sx={{ minHeight: 40, px: 1.75, whiteSpace: "nowrap" }}
-                          onClick={async () => {
-                            try {
-                              const res = await mutateOfflineSafe<AnyRec>(
-                                "POST",
-                                "/api/v1/shopping/purchase-deficit",
-                                {
-                                  material_id: d.material_id || null,
-                                  name: d.name,
-                                  qty: String(parseDecimal(st.qty) || d.qty),
-                                  unit: d.unit,
-                                  unit_cost: parseDecimal(st.cost) != null ? String(parseDecimal(st.cost)) : null,
-                                  project_id: d.project_id || null,
-                                  reserve_for_project: st.reserve,
-                                  width_mm: showWidth && parseDecimal(st.width) ? Math.round((parseDecimal(st.width) || 0) * 10) : null,
-                                  material_type: st.materialType,
-                                },
-                                t("queue.buyMaterial", { name: d.name }),
-                              );
-                              if (res.queued) {
-                                toast(st.file ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"), "info");
-                              } else {
-                                if (st.file && res.data?.material?.id) {
-                                  await uploadMedia(st.file, "material", res.data.material.id);
-                                }
-                                toast(t("Материал добавлен на склад"));
-                              }
-                              invalidate(d.project_id);
-                            } catch (e) {
-                              toastError(e, t("common.error"));
-                            }
-                          }}
+                          onClick={() => void buyWithPrice(d.name, d.unit, st.cost, (cost) => buyDeficit(d, st, cost))}
                         >
                           {t("Купил(а)")}
                         </Button>
@@ -1264,27 +1346,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           <Button
                             size="small"
                             variant="outlined"
-                            onClick={async () => {
-                              try {
-                                const res = await mutateOfflineSafe(
-                                  "POST",
-                                  `/api/v1/shopping/${i.id}/purchase`,
-                                  {
-                                    name: i.name,
-                                    qty: String(i.qty || 1),
-                                    unit: i.unit,
-                                    unit_cost: i.estimated_cost != null ? String(i.estimated_cost) : null,
-                                    project_id: i.project_id || null,
-                                    material_type: i.unit === "m" ? "fabric" : "accessory",
-                                  },
-                                  t("queue.buyMaterial", { name: i.name }),
-                                );
-                                toast(res.queued ? t("queue.savedOffline") : t("Материал добавлен на склад"), res.queued ? "info" : "success");
-                                invalidate(i.project_id);
-                              } catch (e) {
-                                toastError(e, t("common.error"));
-                              }
-                            }}
+                            onClick={() => void buyWithPrice(i.name, i.unit, i.estimated_cost, (cost) => buyManual(i, cost))}
                           >
                             {t("Купил(а)")}
                           </Button>

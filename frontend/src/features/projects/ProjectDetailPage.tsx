@@ -659,7 +659,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const cost = p.cost;
   const finished = p.status === "completed";
-  const readOnly = p.status === "archived" || p.status === "cancelled";
+  const readOnly = p.status === "archived" || p.status === "cancelled" || isUndoPending("archive");
   const canEdit = !readOnly;
   const openRowAction = (kind: RowActionKind, pm: AnyRec) => {
     const planned = Number(pm.planned_qty || 0);
@@ -957,14 +957,20 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <ListItemText>{t("Отменить проект")}</ListItemText>
             </MenuItem>
           )}
-          {p.status !== "archived" && (
+          {p.status !== "archived" && !isUndoPending("archive") && (
             <MenuItem
               sx={{ color: "error.main" }}
-              onClick={async () => {
+              onClick={() => {
                 setMenuAnchor(null);
-                await patch(`/api/v1/projects/${id}`, { status: "archived" });
-                invalidate();
-                toast(t("Изделие в архиве"));
+                scheduleDelete({
+                  key: "archive",
+                  message: t("Изделие в архиве"),
+                  onError: t("common.error"),
+                  commit: async () => {
+                    await patch(`/api/v1/projects/${id}`, { status: "archived" });
+                    invalidate();
+                  },
+                });
               }}
             >
               <ListItemIcon sx={{ color: "error.main" }}>
@@ -1432,7 +1438,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                     color: theme.md3.onSurface,
                                   }}
                                 />
-                              ) : plannedVal > 0 ? (
+                              ) : plannedVal > 0 && reservedVal > 0 ? (
                                 <Chip
                                   size="small"
                                   label={t("Отложено полностью")}

@@ -4052,6 +4052,19 @@ def deficit_items(db: Session, user: User) -> list[dict]:
         ).all():
             reserved_total_by_mat[mid] = Decimal(rsum or 0)
 
+    # Цена для покупки: плановая из изделия, иначе цена последней партии
+    last_cost: dict[tuple[uuid.UUID, str], Decimal] = {}
+    for chunk in _chunked(mat_ids, 400):
+        for b in db.execute(
+            select(MaterialBatch).where(
+                MaterialBatch.user_id == user.id,
+                MaterialBatch.material_id.in_(chunk),
+                MaterialBatch.unit_cost.is_not(None),
+            ).order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
+        ).scalars().all():
+            last_cost[(b.material_id, b.unit)] = Decimal(b.unit_cost)
+    planned_cost: dict[tuple[uuid.UUID, str], Decimal] = {}
+
     for p in projects:
         planned_by_mat: dict[uuid.UUID, tuple[Decimal, str]] = {}
         for pm in pms_by_proj.get(p.id, []):
@@ -4061,6 +4074,8 @@ def deficit_items(db: Session, user: User) -> list[dict]:
             if pm.material_id:
                 cur_qty, cur_unit = planned_by_mat.get(pm.material_id, (Decimal(0), pm.unit))
                 planned_by_mat[pm.material_id] = (cur_qty + qty, cur_unit)
+                if pm.planned_unit_cost is not None:
+                    planned_cost.setdefault((pm.material_id, pm.unit), Decimal(pm.planned_unit_cost))
             elif pm.temp_name:
                 key = pm.temp_name.strip().lower()
                 entry = by_temp.setdefault(key, {
@@ -4069,6 +4084,8 @@ def deficit_items(db: Session, user: User) -> list[dict]:
                     "material_type": "fabric" if pm.unit == "m" else "accessory",
                     "width_mm": None, "projects": [], "project_links": [], "project_id": str(p.id)})
                 entry["qty"] += qty
+                if entry.get("unit_cost") is None and pm.planned_unit_cost is not None and pm.unit == entry["unit"]:
+                    entry["unit_cost"] = float(pm.planned_unit_cost)
                 entry["_free"] = Decimal(0)
                 if p.name not in entry["projects"]:
                     entry["projects"].append(p.name)
@@ -4091,6 +4108,9 @@ def deficit_items(db: Session, user: User) -> list[dict]:
             entry["unit"] = m.base_unit if m else unit
             entry["material_type"] = m.material_type if m else "fabric"
             entry["width_mm"] = m.width_mm if m else None
+            cost_key = (mat_id, entry["unit"])
+            cost = planned_cost.get(cost_key, last_cost.get(cost_key))
+            entry["unit_cost"] = float(cost) if cost is not None else None
             entry["qty"] += uncovered
             entry["_free"] = free
             if p.name not in entry["projects"]:
@@ -4103,6 +4123,7 @@ def deficit_items(db: Session, user: User) -> list[dict]:
         if need > 0:
             e["qty"] = float(need)
             e["source"] = "deficit"
+            e.setdefault("unit_cost", None)
             out.append(e)
     return out
 
@@ -4149,6 +4170,25 @@ def delete_shopping(item_id: str, db: Session = Depends(get_db), user: User = De
     return {"ok": True}
 
 
+def fallback_unit_cost(db: Session, user: User, material: Material, project_id, unit: str):
+    """Цена, если клиент её не прислал (старая вкладка, офлайн-очередь): без цены партия занижает себестоимость."""
+    if project_id:
+        planned = db.execute(select(ProjectMaterial.planned_unit_cost).where(
+            ProjectMaterial.user_id == user.id,
+            ProjectMaterial.project_id == uq(project_id),
+            ProjectMaterial.material_id == material.id,
+            ProjectMaterial.unit == unit,
+            ProjectMaterial.planned_unit_cost.is_not(None))).scalars().first()
+        if planned is not None:
+            return planned
+    return db.execute(select(MaterialBatch.unit_cost).where(
+        MaterialBatch.user_id == user.id,
+        MaterialBatch.material_id == material.id,
+        MaterialBatch.unit == unit,
+        MaterialBatch.unit_cost.is_not(None),
+    ).order_by(MaterialBatch.purchased_at.desc(), MaterialBatch.created_at.desc())).scalars().first()
+
+
 def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
     material = None
     if body.material_id:
@@ -4182,8 +4222,11 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
     cuts = []
     if material.material_type == "fabric" and body.unit == "m" and body.width_mm:
         cuts = [{"length_mm": int(Decimal(body.qty) * 1000), "width_mm": body.width_mm}]
+    unit_cost = body.unit_cost
+    if unit_cost is None:
+        unit_cost = fallback_unit_cost(db, user, material, body.project_id, body.unit)
     batch = inv.receive_batch(db, user_id=user.id, material=material, qty=Decimal(body.qty),
-                              unit=body.unit, unit_cost=body.unit_cost, cuts=cuts)
+                              unit=body.unit, unit_cost=unit_cost, cuts=cuts)
     if body.project_id and body.reserve_for_project:
         proj_id = uq(body.project_id)
         pm = db.execute(select(ProjectMaterial).where(
