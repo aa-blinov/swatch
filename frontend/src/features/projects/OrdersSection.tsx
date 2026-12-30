@@ -1,12 +1,11 @@
-import AddIcon from "@mui/icons-material/Add";
 import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined";
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
 import SearchIcon from "@mui/icons-material/Search";
@@ -21,7 +20,6 @@ import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import FormControl from "@mui/material/FormControl";
-import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import InputLabel from "@mui/material/InputLabel";
@@ -116,7 +114,7 @@ export function OrdersSection({
   } | null>(null);
   const [editing, setEditing] = useState<AnyRec | null>(null);
   const [confirmPayOrder, setConfirmPayOrder] = useState<AnyRec | null>(null);
-  const [partialOrderId, setPartialOrderId] = useState<string | null>(null);
+  const [moneyOrder, setMoneyOrder] = useState<AnyRec | null>(null);
   const [partialAmount, setPartialAmount] = useState("");
   const [partialError, setPartialError] = useState("");
   const [createProjOrder, setCreateProjOrder] = useState<AnyRec | null>(null);
@@ -334,7 +332,7 @@ export function OrdersSection({
       ),
     onSuccess: (res) => {
       invalidate();
-      setPartialOrderId(null);
+      setMoneyOrder(null);
       setPartialAmount("");
       setPartialError("");
       toast(res.queued ? t("queue.savedOffline") : t("orders.paidToast"), res.queued ? "info" : "success");
@@ -560,7 +558,7 @@ export function OrdersSection({
           }
         />
       ) : (
-        <Stack spacing={{ xs: 0.9, sm: 1 }}>
+        <Stack spacing={1.5}>
           {items.map((o) => {
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
@@ -569,7 +567,6 @@ export function OrdersSection({
             const cLink = contactHref(String(o.contact || ""));
             const waUrl = buildWhatsAppUrl(String(o.contact || ""), buildOrderClientMessage(o, ordCur));
             const tgUrl = buildTelegramUrl(String(o.contact || ""));
-            const hasCostBasis = o.profit_basis === "snapshot" || Number(o.planned_cost || 0) > 0;
 
             return (
               <Card
@@ -581,7 +578,7 @@ export function OrdersSection({
                     : undefined
                 }
               >
-                <CardContent sx={{ p: { xs: 1.25, sm: 1.35 }, "&:last-child": { pb: { xs: 1.25, sm: 1.35 } } }}>
+                <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
                   {/* Шапка карточки */}
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -636,7 +633,7 @@ export function OrdersSection({
                         </Box>
                         {o.contact && (
                           <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-                            {cLink ? (
+                            {!isSmUp && (waUrl || tgUrl) ? null : cLink ? (
                               <Link
                                 href={cLink.href}
                                 target={cLink.external ? "_blank" : undefined}
@@ -660,9 +657,9 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в WhatsApp")}
-                                sx={{ p: 0.25, color: theme.md3.success }}
+                                sx={{ width: 36, height: 36, my: -0.75, color: theme.md3.success }}
                               >
-                                <ChatOutlinedIcon sx={{ fontSize: 16 }} />
+                                <ChatOutlinedIcon sx={{ fontSize: 18 }} />
                               </IconButton>
                             )}
                             {tgUrl && !waUrl && (
@@ -673,9 +670,9 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в Telegram")}
-                                sx={{ p: 0.25, color: theme.palette.primary.main }}
+                                sx={{ width: 36, height: 36, my: -0.75, color: theme.palette.primary.main }}
                               >
-                                <SendOutlinedIcon sx={{ fontSize: 15 }} />
+                                <SendOutlinedIcon sx={{ fontSize: 18 }} />
                               </IconButton>
                             )}
                           </Stack>
@@ -752,336 +749,54 @@ export function OrdersSection({
                     ) : null}
                   </Stack>
 
-                  {/* Компактная финансовая полоса; на десктопе кнопки оплаты рядом справа в одной строке */}
+                  {/* Деньги одной строкой: цена, оплачено и прибыль открываются по кнопке */}
                   {o.total_price != null && (
-                    <Box
-                      sx={{
-                        mt: { xs: 1.25, sm: 1 },
-                        py: { xs: 0.75, sm: 0.65 },
-                        px: { xs: 1, sm: 1.25 },
-                        borderRadius: "12px",
-                        bgcolor: theme.md3.surfaceContainerLow,
-                      }}
-                    >
-                      {isDesktop ? (
-                        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-                          <Grid container spacing={1.5} sx={{ flex: 1, maxWidth: 760 }}>
-                            <Grid size={{ md: 2.5 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("Цена")}
-                              </Typography>
-                              <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
-                                {money(o.total_price, ordCur)}
-                              </Typography>
-                            </Grid>
-                            <Grid size={{ md: 2.5 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("orders.prepaymentLabel")}
-                              </Typography>
-                              <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
-                                {money(o.prepayment || 0, ordCur)}
-                              </Typography>
-                            </Grid>
-                            <Grid size={{ md: 2.5 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("Долг")}
-                              </Typography>
-                              <Typography
-                                variant="body2"
-                                className="tabular-nums"
-                                sx={{
-                                  fontWeight: 700,
-                                  whiteSpace: "nowrap",
-                                  color: Number(o.balance_due) > 0 ? "text.primary" : theme.md3.success,
-                                }}
-                              >
-                                {money(o.balance_due, ordCur)}
-                              </Typography>
-                            </Grid>
-                            <Grid size={{ md: 4.5 }}>
-                              <Typography variant="caption" color="text.secondary" component="div" sx={{ whiteSpace: "nowrap" }}>
-                                {o.profit_basis === "snapshot"
-                                  ? t("orders.profitSnapshot")
-                                  : o.planned_labor_is_actual_only
-                                    ? t("orders.profitPlannedNoHours")
-                                    : t("orders.profitPlanned")}
-                              </Typography>
-                              {hasCostBasis && o.profit != null ? (
-                                <Typography
-                                  variant="body2"
-                                  className="tabular-nums"
-                                  sx={{
-                                    fontWeight: 700,
-                                    whiteSpace: "nowrap",
-                                    color:
-                                      o.profit < 0
-                                        ? "error.main"
-                                        : o.profit_basis === "planned" && o.planned_labor_is_actual_only
-                                          ? "text.primary"
-                                          : theme.md3.success,
-                                  }}
-                                >
-                                  {money(o.profit, ordCur)}
-                                </Typography>
-                              ) : (
-                                <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500, whiteSpace: "nowrap" }}>
-                                  {orderProjects.length === 0
-                                    ? activeOrder
-                                      ? t("Нет изделия")
-                                      : t("Нет")
-                                    : t("нет цен материалов")}
-                                </Typography>
-                              )}
-                            </Grid>
-                          </Grid>
-                          {hasBalance && (
-                            <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
-                              <Button
-                                variant="outlined"
-                                size="small"
-                                onClick={() => {
-                                  setPartialOrderId(partialOrderId === o.id ? null : o.id);
-                                  setPartialAmount("");
-                                  setPartialError("");
-                                }}
-                                sx={{
-                                  height: 38,
-                                  whiteSpace: "nowrap",
-                                  px: 1.75,
-                                  bgcolor: theme.palette.background.paper,
-                                  boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
-                                  "&:hover": { bgcolor: theme.md3.surfaceContainer },
-                                }}
-                              >
-                                {t("Внести часть")}
-                              </Button>
-                              <Button
-                                variant="outlined"
-                                size="small"
-                                disabled={markPaid.isPending}
-                                onClick={() => setConfirmPayOrder(o)}
-                                sx={{
-                                  height: 38,
-                                  whiteSpace: "nowrap",
-                                  px: 1.75,
-                                  bgcolor: theme.palette.background.paper,
-                                  boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
-                                  "&:hover": { bgcolor: theme.md3.surfaceContainer },
-                                }}
-                              >
-                                {t("Закрыть долг")}
-                              </Button>
-                            </Stack>
-                          )}
-                        </Stack>
-                      ) : (
-                        <>
-                          <Grid container spacing={1}>
-                            <Grid size={{ xs: 4 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("Цена")}
-                              </Typography>
-                              <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
-                                {money(o.total_price, ordCur)}
-                              </Typography>
-                            </Grid>
-                            <Grid size={{ xs: 4 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("orders.prepaymentLabel")}
-                              </Typography>
-                              <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
-                                {money(o.prepayment || 0, ordCur)}
-                              </Typography>
-                            </Grid>
-                            <Grid size={{ xs: 4 }}>
-                              <Typography variant="caption" color="text.secondary" component="div">
-                                {t("Долг")}
-                              </Typography>
-                              <Typography
-                                variant="body2"
-                                className="tabular-nums"
-                                sx={{
-                                  fontWeight: 700,
-                                  whiteSpace: "nowrap",
-                                  color: Number(o.balance_due) > 0 ? "text.primary" : theme.md3.success,
-                                }}
-                              >
-                                {money(o.balance_due, ordCur)}
-                              </Typography>
-                            </Grid>
-                          </Grid>
-                          {!(activeOrder && orderProjects.length === 0) && (
-                            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.45, pt: 0.45, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
-                              <Typography variant="caption" color="text.secondary">
-                                {o.profit_basis === "snapshot"
-                                  ? t("orders.profitSnapshot")
-                                  : o.planned_labor_is_actual_only
-                                    ? t("orders.profitPlannedNoHours")
-                                    : t("orders.profitPlanned")}
-                              </Typography>
-                              {hasCostBasis && o.profit != null ? (
-                                <Typography
-                                  variant="body2"
-                                  className="tabular-nums"
-                                  sx={{
-                                    fontWeight: 700,
-                                    whiteSpace: "nowrap",
-                                    color:
-                                      o.profit < 0
-                                        ? "error.main"
-                                        : o.profit_basis === "planned" && o.planned_labor_is_actual_only
-                                          ? "text.primary"
-                                          : theme.md3.success,
-                                  }}
-                                >
-                                  {money(o.profit, ordCur)}
-                                </Typography>
-                              ) : (
-                                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500, whiteSpace: "nowrap" }}>
-                                  {orderProjects.length === 0
-                                    ? "-"
-                                    : t("нет цен материалов")}
-                                </Typography>
-                              )}
-                            </Stack>
-                          )}
-                        </>
-                      )}
-                    </Box>
-                  )}
-
-                  {/* На телефоне кнопки оплаты 38px по правому краю; поле доплаты на всех экранах */}
-                  {hasBalance && (!isDesktop || partialOrderId === o.id) && (
-                    <Box sx={{ mt: { xs: 1.25, sm: 0.75 } }}>
-                      {!isDesktop && (
-                        <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            onClick={() => {
-                              setPartialOrderId(partialOrderId === o.id ? null : o.id);
-                              setPartialAmount("");
-                              setPartialError("");
-                            }}
-                            sx={{ height: 38, minHeight: 38, whiteSpace: "nowrap", px: 1.5, fontSize: "0.8125rem", minWidth: 0 }}
-                          >
-                            {t("Внести часть")}
-                          </Button>
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            disabled={markPaid.isPending}
-                            onClick={() => setConfirmPayOrder(o)}
-                            sx={{ height: 38, minHeight: 38, whiteSpace: "nowrap", px: 1.5, fontSize: "0.8125rem", minWidth: 0 }}
-                          >
-                            {t("Закрыть долг")}
-                          </Button>
-                        </Stack>
-                      )}
-                      {partialOrderId === o.id && (
-                        <Stack direction="row" spacing={1} sx={{ mt: isDesktop ? 0.5 : 1 }} alignItems="flex-start" justifyContent="flex-end">
-                          <TextField
-                            size="small"
-                            label={t("orders.partialAmount")}
-                            value={partialAmount}
-                            onChange={(e) => {
-                              setPartialAmount(e.target.value);
-                              setPartialError("");
-                            }}
-                            error={!!partialError}
-                            helperText={partialError}
-                            slotProps={{ htmlInput: { inputMode: "decimal" } }}
-                            sx={{ flex: 1, maxWidth: 220 }}
-                          />
-                          <Button
-                            variant="contained"
-                            size="small"
-                            disabled={payPartial.isPending}
-                            sx={{ height: 40, whiteSpace: "nowrap" }}
-                            onClick={() => {
-                              const amt = parseDecimal(partialAmount);
-                              if (amt === null || amt <= 0) {
-                                setPartialError(t("orders.badMoney"));
-                                return;
-                              }
-                              if (amt > Number(o.balance_due)) {
-                                setPartialError(t("orders.partialTooBig"));
-                                return;
-                              }
-                              payPartial.mutate({ order: o, amount: amt });
-                            }}
-                          >
-                            {t("orders.recordPay")}
-                          </Button>
-                        </Stack>
-                      )}
-                    </Box>
-                  )}
-
-                  {/* Слот для привязки изделия в том же компактном стиле, что и полоса изделия */}
-                  {activeOrder && orderProjects.length === 0 && (
-                    <Stack
-                      direction="row"
-                      alignItems="center"
-                      spacing={1}
-                      sx={{
-                        mt: { xs: 1.25, sm: 1 },
-                        px: 1.25,
-                        py: 0.4,
-                        borderRadius: "12px",
-                        bgcolor: theme.md3.surfaceContainer,
-                        color: theme.md3.onSurface,
-                        border: `1px solid ${theme.md3.outlineVariant}`,
-                      }}
-                    >
-                      <ContentCutOutlinedIcon sx={{ fontSize: 18, flexShrink: 0 }} />
-                      <Typography variant="body2" sx={{ fontWeight: 500, flex: 1, minWidth: 0 }} noWrap>
-                        {t("Изделие не привязано")}
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mt: 1.5 }}>
+                      <Typography variant="body2" color="text.secondary" className="tabular-nums" sx={{ minWidth: 0 }}>
+                        {Number(o.balance_due) > 0 ? t("Долг") : t("orders.prepaymentLabel")}{" "}
+                        <Box component="span" sx={{ fontWeight: 700, fontSize: "1rem", color: "text.primary", whiteSpace: "nowrap" }}>
+                          {money(Number(o.balance_due) > 0 ? o.balance_due : o.prepayment || 0, ordCur)}
+                        </Box>
+                        {Number(o.balance_due) > 0 && Number(o.prepayment || 0) > 0 && (
+                          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                            {" "}{t("из {{sum}}", { sum: money(o.total_price, ordCur) })}
+                          </Box>
+                        )}
                       </Typography>
                       <Button
+                        variant={hasBalance ? "outlined" : "text"}
                         size="small"
-                        variant="outlined"
-                        onClick={() => openCreateProject(o)}
-                        sx={{
-                          height: 32,
-                          minHeight: 32,
-                          flexShrink: 0,
-                          whiteSpace: "nowrap",
-                          px: 1.25,
-                          fontSize: "0.78rem",
-                          bgcolor: theme.palette.background.paper,
-                          color: theme.md3.onSurface,
-                          boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
-                          "&:hover": {
-                            bgcolor: theme.md3.surfaceContainer,
-                          },
+                        onClick={() => {
+                          setMoneyOrder(o);
+                          setPartialAmount("");
+                          setPartialError("");
                         }}
+                        sx={{ minHeight: 40, flexShrink: 0, whiteSpace: "nowrap" }}
                       >
-                        {t("+ Изделие")}
+                        {hasBalance ? t("Оплата") : t("Подробнее")}
                       </Button>
                     </Stack>
                   )}
 
-                  {/* Связанные изделия — «Сейчас в работе» только для активных, не завершённых изделий */}
+                  {activeOrder && orderProjects.length === 0 && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      startIcon={<ContentCutOutlinedIcon />}
+                      onClick={() => openCreateProject(o)}
+                      sx={{ mt: 0.5, ml: -1, minHeight: 40, whiteSpace: "nowrap" }}
+                    >
+                      {t("Привязать изделие")}
+                    </Button>
+                  )}
+
                   {orderProjects.length > 0 && (
-                    <Stack spacing={0.5} sx={{ mt: 0.85 }}>
+                    <Stack sx={{ mt: 0.5 }}>
                       {orderProjects.map((p: AnyRec) => {
-                        const isLiveCurrent =
-                          activeOrder && p.is_current && !["completed", "cancelled", "archived"].includes(p.status);
+                        const open = activeOrder && !["completed", "cancelled", "archived"].includes(p.status);
+                        const several = orderProjects.length > 1;
                         return (
-                          <Stack
-                            key={p.project_id}
-                            direction="row"
-                            alignItems="center"
-                            spacing={1}
-                            sx={{
-                              px: 1.25,
-                              py: 0.5,
-                              borderRadius: "12px",
-                              bgcolor: isLiveCurrent ? theme.md3.primaryContainer : theme.md3.surfaceContainerLow,
-                              color: isLiveCurrent ? theme.md3.onPrimaryContainer : "inherit",
-                            }}
-                          >
+                          <Stack key={p.project_id} direction="row" alignItems="center" spacing={1}>
                             <Box
                               component="button"
                               type="button"
@@ -1089,35 +804,32 @@ export function OrdersSection({
                               sx={{
                                 flex: 1,
                                 minWidth: 0,
+                                minHeight: 40,
                                 border: 0,
+                                p: 0,
                                 bgcolor: "transparent",
-                                color: "inherit",
+                                color: "text.primary",
+                                fontFamily: "inherit",
                                 display: "flex",
                                 alignItems: "center",
                                 gap: 1,
                                 textAlign: "left",
                                 cursor: "pointer",
-                                p: 0.25,
                               }}
                             >
-                              <ContentCutOutlinedIcon sx={{ fontSize: 18, flexShrink: 0 }} />
+                              <ContentCutOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, color: "text.secondary" }} />
                               <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
-                                {isLiveCurrent
-                                  ? p.name
-                                  : `${p.name}, ${(PROJECT_STATUSES[p.status] || p.status).toLocaleLowerCase()}`}
+                                {p.name}
                               </Typography>
+                              {!(several && open) && <ChevronRightIcon sx={{ fontSize: 18, flexShrink: 0, color: "text.secondary" }} />}
                             </Box>
-                            {isLiveCurrent ? (
-                              <Chip
-                                size="small"
-                                label={t("orders.currentNow")}
-                                sx={{ bgcolor: theme.palette.background.paper, fontWeight: 600 }}
-                              />
-                            ) : activeOrder && !["completed", "cancelled", "archived"].includes(p.status) ? (
+                            {/* Выбор текущего изделия нужен, только когда их в заказе несколько */}
+                            {several && open && p.is_current ? (
+                              <Chip size="small" label={t("orders.currentNow")} />
+                            ) : several && open ? (
                               <Button
                                 size="small"
-                                variant="outlined"
-                                startIcon={<PlayArrowIcon fontSize="small" />}
+                                variant="text"
                                 onClick={async () => {
                                   await post(`/api/v1/orders/${o.id}/current-project`, {
                                     project_id: p.project_id,
@@ -1176,6 +888,97 @@ export function OrdersSection({
           </Stack>
         </ResponsiveSheet>
       )}
+
+      {/* Деньги по заказу: детали и запись оплаты */}
+      {moneyOrder && (() => {
+        const o = moneyOrder;
+        const cur = o.currency || "KZT";
+        const canPay = !o.archived && ACTIVE_STATUSES.includes(o.status) && Number(o.balance_due) > 0;
+        const hasCostBasis = o.profit_basis === "snapshot" || Number(o.planned_cost || 0) > 0;
+        const rows: [string, string][] = [
+          [t("Цена"), money(o.total_price, cur)],
+          [t("orders.prepaymentLabel"), money(o.prepayment || 0, cur)],
+          [t("Долг"), money(o.balance_due, cur)],
+        ];
+        if (hasCostBasis && o.profit != null) {
+          rows.push([
+            o.profit_basis === "snapshot"
+              ? t("orders.profitSnapshot")
+              : o.planned_labor_is_actual_only
+                ? t("orders.profitPlannedNoHours")
+                : t("orders.profitPlanned"),
+            money(o.profit, cur),
+          ]);
+        } else if (o.projects?.length) {
+          rows.push([t("orders.profitPlanned"), t("нет цен материалов")]);
+        }
+        return (
+          <ResponsiveSheet open onClose={() => setMoneyOrder(null)} title={o.client_name} maxWidth="xs">
+            <Stack spacing={2}>
+              <Stack spacing={1}>
+                {rows.map(([label, value]) => (
+                  <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
+                    <Typography variant="body2" color="text.secondary">
+                      {label}
+                    </Typography>
+                    <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                      {value}
+                    </Typography>
+                  </Stack>
+                ))}
+              </Stack>
+              {canPay && (
+                <>
+                  <Stack direction="row" spacing={1} alignItems="flex-start">
+                    <TextField
+                      label={t("orders.partialAmount")}
+                      value={partialAmount}
+                      onChange={(e) => {
+                        setPartialAmount(e.target.value);
+                        setPartialError("");
+                      }}
+                      error={!!partialError}
+                      helperText={partialError}
+                      slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                      sx={{ flex: 1 }}
+                    />
+                    <Button
+                      variant="contained"
+                      disabled={payPartial.isPending}
+                      sx={{ height: 56, whiteSpace: "nowrap" }}
+                      onClick={() => {
+                        const amt = parseDecimal(partialAmount);
+                        if (amt === null || amt <= 0) {
+                          setPartialError(t("orders.badMoney"));
+                          return;
+                        }
+                        if (amt > Number(o.balance_due)) {
+                          setPartialError(t("orders.partialTooBig"));
+                          return;
+                        }
+                        payPartial.mutate({ order: o, amount: amt });
+                      }}
+                    >
+                      {t("orders.recordPay")}
+                    </Button>
+                  </Stack>
+                  <Button
+                    variant="outlined"
+                    fullWidth
+                    disabled={markPaid.isPending}
+                    onClick={() => {
+                      setMoneyOrder(null);
+                      setConfirmPayOrder(o);
+                    }}
+                  >
+                    {t("Закрыть долг")}
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </ResponsiveSheet>
+        );
+      })()}
 
       {/* Подтверждение полной оплаты заказа */}
       <ConfirmDialog

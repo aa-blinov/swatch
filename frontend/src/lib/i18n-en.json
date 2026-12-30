@@ -1249,5 +1249,15 @@
   "В календарь (.ics)": "Add to calendar (.ics)",
   "Статус заказа": "Order status",
   "Статус изделия": "Project status",
-  "Статус обновлён": "Status updated"
+  "Статус обновлён": "Status updated",
+  "из {{sum}}": "of {{sum}}",
+  "Оплата": "Payment",
+  "Привязать изделие": "Link a project",
+  "Указать план": "Set plan",
+  "Как считается": "How it's calculated",
+  "Сумма активных заказов": "Active orders total",
+  "Оплачено за период": "Paid in this period",
+  "Прибыль по плану активных": "Planned profit, active orders",
+  "Как хранятся данные": "How data is stored",
+  "Списание по": "Consumed at"
 }

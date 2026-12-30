@@ -84,11 +84,27 @@ import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
 
+type RowActionKind = "plan" | "reserve" | "consume";
+
 const SESSION_STATUS: Record<string, string> = {
   completed: "Завершено",
   running: "В работе",
   paused: "Пауза",
 };
+
+/** Остаток, длина куска и цена: нужны в момент действия, а не в списке. */
+function rowActionHint(pm: AnyRec, kind: RowActionKind, t: (key: string) => string): string | undefined {
+  if (!pm.material_id) return undefined;
+  const unit = UNITS[pm.unit] || pm.unit;
+  const free = Number(pm.free_qty || 0);
+  const piece = Number(pm.max_free_piece || 0);
+  const parts = [`${t("Всего свободно")} ${num(free)} ${unit}`];
+  if (Number(pm.pieces_count || 0) > 1 && piece > 0 && piece < free) {
+    parts[0] += ` (${t("до")} ${num(piece)} ${unit} ${t("куском")})`;
+  }
+  if (kind === "consume" && pm.unit_cost != null) parts.push(`${t("Списание по")} ${money(pm.unit_cost)}/${unit}`);
+  return parts.join(", ");
+}
 
 function AddMaterialDialog({
   projectId,
@@ -502,7 +518,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [linkOrderOpen, setLinkOrderOpen] = useState(false);
   const [linkingOrderId, setLinkingOrderId] = useState<string | null>(null);
 
-  const [rowAction, setRowAction] = useState<{ kind: "plan" | "reserve" | "consume"; pm: AnyRec } | null>(null);
+  const [rowAction, setRowAction] = useState<{ kind: RowActionKind; pm: AnyRec } | null>(null);
   const [rowQty, setRowQty] = useState("");
   const [rowWaste, setRowWaste] = useState("");
   const [rowBatchId, setRowBatchId] = useState("");
@@ -645,6 +661,27 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const finished = p.status === "completed";
   const readOnly = p.status === "archived" || p.status === "cancelled";
   const canEdit = !readOnly;
+  const openRowAction = (kind: RowActionKind, pm: AnyRec) => {
+    const planned = Number(pm.planned_qty || 0);
+    const reserved = Number(pm.reserved_qty || 0);
+    const rest = Math.max(0, planned - reserved - (consumedByPm[pm.id] || 0));
+    const qty = kind === "plan" ? planned : kind === "reserve" ? Math.min(rest, Number(pm.free_qty || 0)) : reserved;
+    setRowAction({ kind, pm });
+    setRowQty(qty > 0 ? formatEditableDecimal(qty) : "");
+    setRowWaste("");
+    setRowBatchId("");
+    setRowCutId("");
+  };
+  const mainActionSx = {
+    minHeight: 40,
+    px: 2,
+    flexShrink: 0,
+    whiteSpace: "nowrap",
+    border: "none",
+    bgcolor: theme.md3.primaryContainer,
+    color: theme.md3.onPrimaryContainer,
+    "&:hover": { bgcolor: theme.md3.primaryContainer, border: "none" },
+  };
   const allowedNext = ALLOWED_PROJECT_TRANSITIONS[p.status] || [];
   const statusChoices = [p.status, ...allowedNext].filter((v, i, arr) => arr.indexOf(v) === i);
 
@@ -1295,6 +1332,21 @@ export function ProjectDetailPage({ id }: { id: string }) {
               const uncovered = Math.max(0, plannedVal - reservedVal - done);
               const deficit = !isTemp ? Math.max(0, uncovered - freeVal) : 0;
               const canReserve = !finished && !isTemp && uncovered > 0 && freeVal > 0;
+              // Одна главная кнопка по ситуации, остальные действия в меню «⋮»
+              const mainAction: RowActionKind | null = !canEdit
+                ? null
+                : canReserve
+                  ? "reserve"
+                  : !isTemp && actualVal > 0 && (finished ? done === 0 : reservedVal > 0)
+                    ? "consume"
+                    : plannedVal <= 0
+                      ? "plan"
+                      : null;
+              const mainQty = mainAction === "reserve" ? Math.min(uncovered, freeVal) : mainAction === "consume" ? reservedVal : 0;
+              const mainLabel =
+                mainAction === "plan"
+                  ? t("Указать план")
+                  : `${mainAction === "reserve" ? t("Отложить") : t("Списать")}${mainQty > 0 ? ` ${num(mainQty)} ${unitLabel}` : ""}`;
                 return (
                   <SwipeToDeleteCard
                     key={pm.id}
@@ -1365,7 +1417,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                     color: theme.md3.onWarningContainer,
                                   }}
                                 />
-                              ) : uncovered > 0 ? (
+                              ) : uncovered > 0 && mainAction === "reserve" ? null : uncovered > 0 ? (
                                 <Chip
                                   size="small"
                                   label={
@@ -1403,44 +1455,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             </Typography>
                             {!isTemp && (
                               <>
-                                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
-                                  {t("Отложено")}{" "}
-                                  <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
-                                    {num(reservedVal)} {unitLabel}
-                                  </Box>
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
-                                  {t("Всего свободно")}{" "}
-                                  <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
-                                    {num(freeVal)} {unitLabel}
-                                  </Box>
-                                  {pm.max_free_piece != null &&
-                                    Number(pm.pieces_count || 0) > 1 &&
-                                    Number(pm.max_free_piece) > 0 &&
-                                    Number(pm.max_free_piece) < freeVal && (
-                                      <Box component="span" sx={{ color: "text.secondary" }}>
-                                        {" "}({t("до")} {num(pm.max_free_piece)} {unitLabel} {t("куском")})
-                                      </Box>
-                                    )}
-                                </Typography>
-                                {freeVal > 0 && pm.unit_cost != null && (() => {
-                                  const hasRange =
-                                    pm.min_unit_cost != null &&
-                                    pm.max_unit_cost != null &&
-                                    Number(pm.min_unit_cost) !== Number(pm.max_unit_cost);
-                                  return (
-                                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
-                                      {hasRange ? t("Списание по") : t("Цена")}{" "}
-                                      <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
-                                        {money(pm.unit_cost)}/{unitLabel}
-                                      </Box>
-                                      {hasRange ? ` (${t("партии")} ${num(pm.min_unit_cost)}–${num(pm.max_unit_cost)})` : ""}
-                                    </Typography>
-                                  );
-                                })()}
-                                {actualVal <= 0 && (
+                                {reservedVal > 0 && (
                                   <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
-                                    {t("Нет на складе - сначала покупка")}
+                                    {t("Отложено")}{" "}
+                                    <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
+                                      {num(reservedVal)} {unitLabel}
+                                    </Box>
                                   </Typography>
                                 )}
                                 {done > 0 && (
@@ -1455,96 +1475,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             )}
                           </Box>
                         </Box>
-                        {canEdit && (
-                          <Stack direction="row" spacing={0.75} sx={{ display: { xs: "none", md: "flex" }, flexShrink: 0, alignItems: "center", justifyContent: "flex-end" }}>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              sx={{
-                                minWidth: 0,
-                                px: 1.5,
-                                whiteSpace: "nowrap",
-                                bgcolor: "transparent",
-                                color: "text.primary",
-                                border: `1px solid ${theme.md3.outlineVariant}`,
-                                "&:hover": { bgcolor: theme.md3.surfaceContainerLow, borderColor: theme.md3.outline },
-                              }}
-                              onClick={() => {
-                                setRowAction({ kind: "plan", pm });
-                                setRowQty(pm.planned_qty ? formatEditableDecimal(pm.planned_qty) : "");
-                                setRowWaste("");
-                                setRowBatchId("");
-                                setRowCutId("");
-                              }}
-                            >
-                              {t("Изменить план")}
-                            </Button>
-                            {pm.material_id && actualVal > 0 && (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                aria-label={t("Записать расход")}
-                                sx={{
-                                  minWidth: 0,
-                                  px: 1.5,
-                                  whiteSpace: "nowrap",
-                                  border: "none",
-                                  bgcolor: theme.md3.surfaceContainer,
-                                  color: theme.md3.onSurface,
-                                  "&:hover": { bgcolor: theme.md3.surfaceContainerHigh, border: "none" },
-                                }}
-                                onClick={() => {
-                                  setRowAction({ kind: "consume", pm });
-                                  setRowQty(reservedVal > 0 ? formatEditableDecimal(reservedVal) : "");
-                                  setRowWaste("");
-                                  setRowBatchId("");
-                                  setRowCutId("");
-                                }}
-                              >
-                                {reservedVal > 0 ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}` : t("Списать")}
-                              </Button>
-                            )}
-                            {pm.material_id && !finished && freeVal > 0 && (() => {
-                              const reserveRest = Math.max(0, Math.min(plannedVal - reservedVal, freeVal));
-                              const reserveLabel = reserveRest > 0
-                                ? `${t("Отложить")} ${num(reserveRest)} ${unitLabel}`
-                                : t("Отложить");
-                              return (
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Отложить")}
-                                  sx={{
-                                    minWidth: 0,
-                                    px: 1.5,
-                                    whiteSpace: "nowrap",
-                                    border: "none",
-                                    boxShadow: "none",
-                                    ...(canReserve
-                                      ? {
-                                          bgcolor: theme.md3.primaryContainer,
-                                          color: theme.md3.onPrimaryContainer,
-                                          "&:hover": { bgcolor: theme.md3.primaryContainer, boxShadow: "none" },
-                                        }
-                                      : {
-                                          bgcolor: theme.md3.surfaceContainer,
-                                          color: theme.md3.onSurface,
-                                          "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
-                                        }),
-                                  }}
-                                  onClick={() => {
-                                    setRowAction({ kind: "reserve", pm });
-                                    setRowQty(reserveRest > 0 ? formatEditableDecimal(reserveRest) : "");
-                                    setRowWaste("");
-                                    setRowBatchId("");
-                                    setRowCutId("");
-                                  }}
-                                >
-                                  {reserveLabel}
-                                </Button>
-                              );
-                            })()}
-                          </Stack>
+                        {mainAction && isDesktop && (
+                          <Button size="small" variant="outlined" sx={mainActionSx} onClick={() => openRowAction(mainAction, pm)}>
+                            {mainLabel}
+                          </Button>
                         )}
                         {canEdit && (
                           <IconButton
@@ -1558,211 +1492,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         )}
                       </Stack>
 
-                      {canEdit && (() => {
-                        const openRowAction = (kind: "plan" | "reserve" | "consume") => {
-                          setRowAction({ kind, pm });
-                          if (kind === "plan") {
-                            setRowQty(pm.planned_qty ? formatEditableDecimal(pm.planned_qty) : "");
-                          } else if (kind === "reserve") {
-                            const rest = Math.max(0, plannedVal - reservedVal);
-                            setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, freeVal)) : "");
-                          } else {
-                            setRowQty(reservedVal > 0 ? formatEditableDecimal(reservedVal) : "");
-                          }
-                          setRowWaste("");
-                          setRowBatchId("");
-                          setRowCutId("");
-                        };
-                        const planBtnSx = {
-                          minWidth: 0,
-                          minHeight: 34,
-                          px: 1.25,
-                          fontSize: "0.75rem",
-                          whiteSpace: "nowrap",
-                          bgcolor: "transparent",
-                          color: "text.primary",
-                          border: `1px solid ${theme.md3.outlineVariant}`,
-                          "&:hover": { bgcolor: theme.md3.surfaceContainerLow, borderColor: theme.md3.outline },
-                        };
-                        const consumeLabel = reservedVal > 0
-                          ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}`
-                          : t("Списать");
-                        const reserveRest = Math.max(0, Math.min(plannedVal - reservedVal, freeVal));
-                        const reserveLabel = reserveRest > 0
-                          ? `${t("Отложить")} ${num(reserveRest)} ${unitLabel}`
-                          : t("Отложить");
-                        if (finished) {
-                          const canConsume = !isTemp && actualVal > 0;
-                          return (
-                            <Stack direction="row" spacing={0} flexWrap="wrap" justifyContent="flex-end" sx={{ mt: 1.25, gap: 1, display: { xs: "flex", md: "none" } }}>
-                              {(isTemp || !canConsume) ? (
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  onClick={() => openRowAction("plan")}
-                                  sx={planBtnSx}
-                                >
-                                  {t("Изменить план")}
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Записать расход")}
-                                  onClick={() => openRowAction("consume")}
-                                  sx={{
-                                    minWidth: 0,
-                                    minHeight: 34,
-                                    px: 1.25,
-                                    fontSize: "0.75rem",
-                                    whiteSpace: "nowrap",
-                                    border: "none",
-                                    ...(done === 0
-                                      ? {
-                                          bgcolor: theme.md3.primaryContainer,
-                                          color: theme.md3.onPrimaryContainer,
-                                          "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                        }
-                                      : {
-                                          bgcolor: theme.md3.surfaceContainer,
-                                          color: theme.md3.onSurface,
-                                          "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
-                                        }),
-                                  }}
-                                >
-                                  {consumeLabel}
-                                </Button>
-                              )}
-                            </Stack>
-                          );
-                        }
-                        const showConsumeAndReserve = !isTemp && canReserve && actualVal > 0;
-                        const showConsumeOnly = !isTemp && !canReserve && actualVal > 0 && reservedVal > 0;
-                        const showReserveOnly = !isTemp && canReserve && actualVal <= 0;
-                        return (
-                          <Stack direction="row" spacing={0} flexWrap="wrap" justifyContent="flex-end" sx={{ mt: 1.25, gap: 1, display: { xs: "flex", md: "none" } }}>
-                            {showConsumeAndReserve ? (
-                              <>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  onClick={() => openRowAction("plan")}
-                                  sx={planBtnSx}
-                                >
-                                  {t("Изменить план")}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Записать расход")}
-                                  onClick={() => openRowAction("consume")}
-                                  sx={{
-                                    minWidth: 0,
-                                    minHeight: 34,
-                                    px: 1.25,
-                                    fontSize: "0.75rem",
-                                    whiteSpace: "nowrap",
-                                    border: "none",
-                                    bgcolor: theme.md3.surfaceContainer,
-                                    color: theme.md3.onSurface,
-                                    "&:hover": { bgcolor: theme.md3.surfaceContainerHigh },
-                                  }}
-                                >
-                                  {consumeLabel}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Отложить")}
-                                  onClick={() => openRowAction("reserve")}
-                                  sx={{
-                                    minWidth: 0,
-                                    minHeight: 34,
-                                    px: 1.25,
-                                    fontSize: "0.75rem",
-                                    whiteSpace: "nowrap",
-                                    bgcolor: theme.md3.primaryContainer,
-                                    color: theme.md3.onPrimaryContainer,
-                                    border: "none",
-                                    "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                  }}
-                                >
-                                  {reserveLabel}
-                                </Button>
-                              </>
-                            ) : showReserveOnly ? (
-                              <>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  onClick={() => openRowAction("plan")}
-                                  sx={planBtnSx}
-                                >
-                                  {t("Изменить план")}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Отложить")}
-                                  onClick={() => openRowAction("reserve")}
-                                  sx={{
-                                    minWidth: 0,
-                                    minHeight: 34,
-                                    px: 1.25,
-                                    fontSize: "0.75rem",
-                                    whiteSpace: "nowrap",
-                                    bgcolor: theme.md3.primaryContainer,
-                                    color: theme.md3.onPrimaryContainer,
-                                    border: "none",
-                                    "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                  }}
-                                >
-                                  {reserveLabel}
-                                </Button>
-                              </>
-                            ) : showConsumeOnly ? (
-                              <>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  onClick={() => openRowAction("plan")}
-                                  sx={planBtnSx}
-                                >
-                                  {t("Изменить план")}
-                                </Button>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  aria-label={t("Записать расход")}
-                                  onClick={() => openRowAction("consume")}
-                                  sx={{
-                                    minWidth: 0,
-                                    minHeight: 34,
-                                    px: 1.25,
-                                    fontSize: "0.75rem",
-                                    whiteSpace: "nowrap",
-                                    bgcolor: theme.md3.primaryContainer,
-                                    color: theme.md3.onPrimaryContainer,
-                                    border: "none",
-                                    "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                  }}
-                                >
-                                  {consumeLabel}
-                                </Button>
-                              </>
-                            ) : (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                onClick={() => openRowAction("plan")}
-                                sx={planBtnSx}
-                              >
-                                {t("Изменить план")}
-                              </Button>
-                            )}
-                          </Stack>
-                        );
-                      })()}
+                      {mainAction && !isDesktop && (
+                        <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}>
+                          <Button size="small" variant="outlined" sx={mainActionSx} onClick={() => openRowAction(mainAction, pm)}>
+                            {mainLabel}
+                          </Button>
+                        </Stack>
+                      )}
                     </CardContent>
                   </Card>
                   </SwipeToDeleteCard>
@@ -3059,7 +2795,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           rowAction?.kind === "plan"
             ? t("Плановый расход")
             : rowAction?.kind === "reserve"
-              ? t("Зарезервировать")
+              ? t("Отложить")
               : t("Списать факт")
         }
         maxWidth="xs"
@@ -3146,6 +2882,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               label={`${t("Количество")} (${UNITS[rowAction.pm.unit] || rowAction.pm.unit})`}
               value={rowQty}
               onChange={(e) => setRowQty(e.target.value)}
+              helperText={rowActionHint(rowAction.pm, rowAction.kind, t)}
               slotProps={{ htmlInput: { inputMode: "decimal" } }}
               fullWidth
             />
@@ -3238,30 +2975,21 @@ export function ProjectDetailPage({ id }: { id: string }) {
             onClick={() => {
               const targetPm = matMenu.pm;
               setMatMenu(null);
-              setRowAction({ kind: "plan", pm: targetPm });
-              setRowQty(targetPm.planned_qty ? formatEditableDecimal(targetPm.planned_qty) : "");
-              setRowWaste("");
-              setRowBatchId("");
-              setRowCutId("");
+              openRowAction("plan", targetPm);
             }}
           >
             <ListItemIcon>
               <EditOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("План")}</ListItemText>
+            <ListItemText>{t("Изменить план")}</ListItemText>
           </MenuItem>
         )}
         {matMenu?.pm?.material_id && canEdit && !finished && Number(matMenu.pm.free_qty || 0) > 0 && (
           <MenuItem
             onClick={() => {
               const targetPm = matMenu.pm;
-              const rest = Math.max(0, Number(targetPm.planned_qty || 0) - Number(targetPm.reserved_qty || 0));
               setMatMenu(null);
-              setRowAction({ kind: "reserve", pm: targetPm });
-              setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, Number(targetPm.free_qty || 0))) : "");
-              setRowWaste("");
-              setRowBatchId("");
-              setRowCutId("");
+              openRowAction("reserve", targetPm);
             }}
           >
             <ListItemIcon>
@@ -3275,11 +3003,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             onClick={() => {
               const targetPm = matMenu.pm;
               setMatMenu(null);
-              setRowAction({ kind: "consume", pm: targetPm });
-              setRowQty("");
-              setRowWaste("");
-              setRowBatchId("");
-              setRowCutId("");
+              openRowAction("consume", targetPm);
             }}
           >
             <ListItemIcon>

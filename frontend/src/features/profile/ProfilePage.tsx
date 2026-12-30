@@ -8,7 +8,6 @@ import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import FileUploadOutlinedIcon from "@mui/icons-material/FileUploadOutlined";
-import FolderZipOutlinedIcon from "@mui/icons-material/FolderZipOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
@@ -19,8 +18,6 @@ import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import ShareOutlinedIcon from "@mui/icons-material/ShareOutlined";
-import StorageOutlinedIcon from "@mui/icons-material/StorageOutlined";
-import WifiOffOutlinedIcon from "@mui/icons-material/WifiOffOutlined";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
@@ -33,7 +30,6 @@ import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
-import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Grid from "@mui/material/Grid";
@@ -160,6 +156,27 @@ function KpiItem({
   );
 }
 
+function DetailsToggle({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Button
+        size="small"
+        variant="text"
+        color="inherit"
+        aria-expanded={open}
+        endIcon={<ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 150ms ease" }} />}
+        onClick={onToggle}
+        sx={{ minHeight: 40, ml: -1, color: "text.secondary" }}
+      >
+        {label}
+      </Button>
+      <Collapse in={open} unmountOnExit>
+        <Box sx={{ pt: 0.5 }}>{children}</Box>
+      </Collapse>
+    </Box>
+  );
+}
+
 function PurchasesBarChart({
   data,
   currency,
@@ -261,6 +278,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   const [period, setPeriod] = usePersistentState("swatch.stats.period", "month");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
 
   const analyticsUrl =
     period === "custom" && customFrom && customTo
@@ -344,47 +362,15 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
         {a.orders && a.orders.total > 0 && (() => {
           const hasFact = a.orders.profit_fact != null;
           const hasPlan = a.orders.profit_planned != null;
-          const profitLabel = hasFact ? t("Прибыль по факту") : hasPlan ? t("Прибыль по плану") : t("Прибыль по факту");
+          const profitLabel = hasFact ? t("Прибыль по факту") : hasPlan ? (a.orders.planned_profit_missing_hours ? t("orders.profitPlannedNoHours") : t("orders.profitPlanned")) : t("Прибыль по факту");
           const profitValue = hasFact
             ? money(a.orders.profit_fact, a.currency)
             : hasPlan
               ? money(a.orders.profit_planned, a.currency)
               : "—";
-          const profitSub = hasFact && hasPlan ? (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.35, mt: 0.5 }}>
-              <Box component="span" sx={{ display: "block", lineHeight: 1.35 }}>
-                {t("в плане по активным")}{" "}
-                <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 500, color: "text.primary" }}>
-                  {money(a.orders.profit_planned, a.currency)}
-                </Box>
-              </Box>
-              {Number(a.orders.unplanned_active_orders || 0) > 0 && (
-                <Box
-                  component="button"
-                  type="button"
-                  onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
-                  sx={{
-                    display: "block",
-                    border: 0,
-                    bgcolor: "transparent",
-                    p: 0,
-                    fontFamily: "inherit",
-                    fontSize: "inherit",
-                    fontWeight: 400,
-                    color: "text.secondary",
-                    cursor: "pointer",
-                    textAlign: "left",
-                    lineHeight: 1.35,
-                    "&:hover": { color: "primary.main", textDecoration: "underline" },
-                  }}
-                >
-                  {isRu
-                    ? `${a.orders.unplanned_active_orders} ${pluralRu(a.orders.unplanned_active_orders, "заказ", "заказа", "заказов")} без изделия`
-                    : `${a.orders.unplanned_active_orders} ${Number(a.orders.unplanned_active_orders) === 1 ? "order" : "orders"} without project`} ›
-                </Box>
-              )}
-            </Box>
-          ) : undefined;
+          const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
+          const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
+          const unplanned = Number(a.orders.unplanned_active_orders || 0);
           const activeOrderLabel = isRu
             ? pluralRu(Number(a.orders.active || 0), "активный заказ", "активных заказа", "активных заказов")
             : Number(a.orders.active) === 1
@@ -394,7 +380,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             <Grid size={{ xs: 12 }}>
               <Card>
                 <CardContent sx={{ p: 2.5 }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                       {t("Заказы клиентов")}
                     </Typography>
@@ -405,21 +391,13 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       {t("Открыть заказы")}
                     </Button>
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.75 }}>
-                    {t("Прибыль по факту - только по завершённым заказам, за вычетом материалов и работы")}
-                  </Typography>
                   <Grid container spacing={2}>
                     <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem
                         label={activeOrderLabel}
                         value={num(a.orders.active)}
-                        sub={
-                          Number(a.orders.active_revenue) > 0
-                            ? t("на {{sum}}", { sum: money(a.orders.active_revenue, a.currency) })
-                            : undefined
-                        }
                         alertSub={
-                          a.orders.overdue > 0
+                          a.orders.overdue > overdueRows.length
                             ? t("просрочено {{count}}", { count: a.orders.overdue })
                             : undefined
                         }
@@ -434,23 +412,91 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem
                         label={t("Заказы за период")}
                         value={money(a.orders.revenue, a.currency)}
-                        sub={
-                          <>
-                            {t("оплачено")}{" "}
-                            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                              {money(a.orders.paid, a.currency)}
-                            </Box>
-                          </>
-                        }
                       />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem label={t("Ожидают оплаты")} value={money(a.orders.balance_due, a.currency)} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
-                      <KpiItem label={profitLabel} value={profitValue} sub={profitSub} />
+                      <KpiItem label={profitLabel} value={profitValue} />
                     </Grid>
                   </Grid>
+                  {overdueRows.length > 0 && (
+                    <Stack spacing={0.75} sx={{ mt: 2 }}>
+                      {overdueRows.map((ord) => (
+                        <Box
+                          key={`ov-${ord.id}`}
+                          component="button"
+                          type="button"
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "overdue" } as never })}
+                          sx={{
+                            border: 0,
+                            px: 1.25,
+                            py: 0.75,
+                            borderRadius: "10px",
+                            bgcolor: theme.md3.errorContainer,
+                            fontFamily: "inherit",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                            width: "100%",
+                            textAlign: "left",
+                            cursor: "pointer",
+                            color: theme.md3.onErrorContainer,
+                            fontSize: "0.75rem",
+                            lineHeight: 1.4,
+                            "&:hover": { filter: "brightness(0.97)" },
+                          }}
+                        >
+                          <Box component="span" sx={{ minWidth: 0 }}>
+                            {t("orders.overdue")}:{" "}
+                            <Box component="span" sx={{ fontWeight: 600 }}>
+                              {ord.client_name}
+                            </Box>
+                            {ord.deadline && (
+                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {" - "}{dateRu(ord.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
+                              </Box>
+                            )}
+                            {ord.balance_due != null && Number(ord.balance_due) > 0 && (
+                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {", "}{t("долг")}{"\u00A0"}{money(ord.balance_due, a.currency)}
+                              </Box>
+                            )}
+                          </Box>
+                          <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0 }} />
+                        </Box>
+                      ))}
+                    </Stack>
+                  )}
+                  <DetailsToggle label={t("Как считается")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary">
+                        {t("Прибыль по факту - только по завершённым заказам, за вычетом материалов и работы")}
+                      </Typography>
+                      {[
+                        [t("Сумма активных заказов"), money(a.orders.active_revenue, a.currency)],
+                        [t("Оплачено за период"), money(a.orders.paid, a.currency)],
+                        ...(hasFact && hasPlan ? [[t("Прибыль по плану активных"), money(a.orders.profit_planned, a.currency)]] : []),
+                      ].map(([label, value]) => (
+                        <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
+                          <Typography variant="caption" color="text.secondary">{label}</Typography>
+                          <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{value}</Typography>
+                        </Stack>
+                      ))}
+                      {unplanned > 0 && (
+                        <Button
+                          size="small"
+                          variant="text"
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
+                          sx={{ alignSelf: "flex-start", ml: -1 }}
+                        >
+                          {isRu
+                            ? `${unplanned} ${pluralRu(unplanned, "заказ", "заказа", "заказов")} без изделия`
+                            : `${unplanned} ${unplanned === 1 ? "order" : "orders"} without project`} ›
+                        </Button>
+                      )}
                   {hasPlan && a.orders.planned_profit_missing_hours && (
                     <Box
                       sx={{
@@ -499,54 +545,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       </Box>
                     </Box>
                   )}
-                  {((a.orders.overdue_orders_summary || []).length > 0 || (a.orders.issued_orders_summary || []).length > 0) && (
-                    <Stack spacing={0.75} sx={{ mt: 1.5, pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
-                      {(a.orders.overdue_orders_summary || []).map((ord: AnyRec) => (
-                        <Box
-                          key={`ov-${ord.id}`}
-                          component="button"
-                          type="button"
-                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "overdue" } as never })}
-                          sx={{
-                            border: 0,
-                            px: 1.25,
-                            py: 0.75,
-                            borderRadius: "10px",
-                            bgcolor: theme.md3.errorContainer,
-                            fontFamily: "inherit",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 1,
-                            width: "100%",
-                            textAlign: "left",
-                            cursor: "pointer",
-                            color: theme.md3.onErrorContainer,
-                            fontSize: "0.75rem",
-                            lineHeight: 1.4,
-                            "&:hover": { filter: "brightness(0.97)" },
-                          }}
-                        >
-                          <Box component="span" sx={{ minWidth: 0 }}>
-                            {t("orders.overdue")}:{" "}
-                            <Box component="span" sx={{ fontWeight: 600 }}>
-                              {ord.client_name}
-                            </Box>
-                            {ord.deadline && (
-                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                                {" - "}{dateRu(ord.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
-                              </Box>
-                            )}
-                            {ord.balance_due != null && Number(ord.balance_due) > 0 && (
-                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                                {", "}{t("долг")}{"\u00A0"}{money(ord.balance_due, a.currency)}
-                              </Box>
-                            )}
-                          </Box>
-                          <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0 }} />
-                        </Box>
-                      ))}
-                      {(a.orders.issued_orders_summary as AnyRec[]).map((ord) => (
+                      {issuedRows.map((ord) => (
                         <Box
                           key={ord.id}
                           component="button"
@@ -598,7 +597,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         </Box>
                       ))}
                     </Stack>
-                  )}
+                  </DetailsToggle>
                 </CardContent>
               </Card>
             </Grid>
@@ -1695,6 +1694,20 @@ function SettingsTab() {
   const activeCurrency = currency ?? s.currency ?? "KZT";
   const curSym = currencySymbol();
 
+  // Автокопия раз в сутки: старше трёх дней считаем остановившейся и снова просим копию на устройство
+  const autoAt: string | undefined = backupStatus.data?.last_auto_backup_at;
+  const autoFresh = !!autoAt && Date.now() - new Date(autoAt).getTime() < 3 * 86_400_000;
+  const autoLine = autoAt
+    ? t(backupStatus.data?.offsite_backup_enabled ? "settings.autoBackupWithS3At" : "settings.autoBackupAt", { date: dateRu(autoAt) })
+    : `${t("Автокопия:")} ${
+        backupStatus.data?.auto_backup_enabled
+          ? t("включена на сервере (база и фото, раз в сутки); первой копии на сервере пока нет.")
+          : t("не подключена на сервере - сохраняйте копию кнопкой выше.")
+      }`;
+  const deviceLine = lastBackupAt
+    ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
+    : t("Копии на устройстве ещё нет - сохраняйте раз в неделю для защиты от сбоя сервера.");
+
   return (
     <Stack spacing={2}>
       {/* Карточка доверия и резервной копии на первом экране Настроек */}
@@ -1703,64 +1716,15 @@ function SettingsTab() {
           <Typography variant="h3" sx={{ mb: 1 }}>
             {t("Данные и резервная копия")}
           </Typography>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              px: 1.25,
-              py: 0.85,
-              mb: backupStatus.data?.last_auto_backup_at ? 0.75 : 1.25,
-              borderRadius: "12px",
-              bgcolor: theme.md3.surfaceContainerLow,
-            }}
-          >
-            {lastBackupAt ? (
+          <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }}>
+            {autoFresh || lastBackupAt ? (
               <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
             ) : (
               <InfoOutlinedIcon fontSize="small" color="primary" sx={{ flexShrink: 0 }} />
             )}
-            <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
-              {lastBackupAt
-                ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
-                : t("Копии на устройстве ещё нет - сохраняйте раз в неделю для защиты от сбоя сервера.")}
-            </Typography>
-          </Box>
-          {backupStatus.data?.last_auto_backup_at && (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.25,
-                py: 0.7,
-                mb: 1.25,
-                borderRadius: "12px",
-                bgcolor: theme.md3.surfaceContainerLow,
-              }}
-            >
-              <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
-              <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
-                {backupStatus.data?.offsite_backup_enabled
-                  ? t("settings.autoBackupWithS3At", { date: dateRu(backupStatus.data.last_auto_backup_at) })
-                  : t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
-              </Typography>
-            </Box>
-          )}
-          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
-            <Button component="label" variant="outlined" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", px: 1.75 }}>
-              {t("Импортировать")}
-              <input
-                type="file"
-                accept=".zip,application/json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void doImport(f);
-                  e.target.value = "";
-                }}
-              />
-            </Button>
+            <Typography variant="body2">{autoFresh ? autoLine : deviceLine}</Typography>
+          </Stack>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
               <Button
                 variant="outlined"
@@ -1806,99 +1770,48 @@ function SettingsTab() {
               {t("Скачать копию")}
             </Button>
           </Stack>
-          <Stack spacing={0.65}>
-            {[
-              {
-                icon: <StorageOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
-                label: t("Хранение:"),
-                text: String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
-                  ? t("settings.storagePlainPostgres")
-                  : t("settings.storagePlain"),
-              },
-              {
-                icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
-                label: t("Удаление:"),
-                text: (
-                  <>
-                    {t("всё уходит в «Корзину» - отмена за 5 сек. или восстановление позже.")}{" "}
-                    <Box
-                      component="button"
-                      type="button"
-                      onClick={() => setTrashOpen(true)}
-                      sx={{
-                        border: 0,
-                        p: 0,
-                        bgcolor: "transparent",
-                        fontFamily: "inherit",
-                        fontSize: "inherit",
-                        fontWeight: 600,
-                        color: "primary.main",
-                        cursor: "pointer",
-                        whiteSpace: "nowrap",
-                        "&:hover": { textDecoration: "underline" },
-                      }}
-                    >
-                      {trashSummary.data?.total
-                        ? `${t("Открыть корзину")} (${trashSummary.data.total}) ›`
-                        : `${t("Открыть корзину")} ›`}
-                    </Box>
-                  </>
-                ),
-              },
-              {
-                icon: <WifiOffOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
-                label: t("Без сети:"),
-                text: t("settings.offlineQueueDesc"),
-              },
-              {
-                icon: <FolderZipOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
-                label: t("Копия:"),
-                text: t("один файл с записями и фото; импорт не стирает."),
-              },
-              ...(!backupStatus.data?.last_auto_backup_at
-                ? [
-                    {
-                      icon: <InfoOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
-                      label: t("Автокопия:"),
-                      text: backupStatus.data?.auto_backup_enabled
-                        ? t("включена на сервере (база и фото, раз в сутки); первой копии на сервере пока нет.")
-                        : t("не подключена на сервере - сохраняйте копию кнопкой выше."),
-                    },
-                  ]
-                : []),
-            ].map((row) => (
-              <Stack key={row.label} direction="row" spacing={0.85} alignItems="flex-start">
-                {row.icon}
-                <Typography variant="caption" color="text.secondary" sx={{ fontSize: "0.78rem", lineHeight: 1.35 }}>
-                  <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>
-                    {row.label}
-                  </Box>{" "}
-                  {row.text}
-                </Typography>
-              </Stack>
-            ))}
-          </Stack>
-          <Box sx={{ mt: 1 }}>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1, ml: -1 }}>
             <Button
-              size="small"
               variant="text"
-              color="inherit"
-              endIcon={
-                <ExpandMoreIcon
-                  sx={{
-                    fontSize: 18,
-                    transform: showTechDetails ? "rotate(180deg)" : "none",
-                    transition: "transform 150ms ease",
-                  }}
-                />
-              }
-              onClick={() => setShowTechDetails((v) => !v)}
-              sx={{ minHeight: 32, px: 0.5, ml: -0.5, fontSize: "0.75rem", color: "text.secondary" }}
+              size="small"
+              startIcon={<RestoreFromTrashOutlinedIcon />}
+              onClick={() => setTrashOpen(true)}
+              sx={{ whiteSpace: "nowrap", minHeight: 40 }}
             >
-              {t("Технические детали хранения")}
+              {t("Корзина")}{trashSummary.data?.total ? ` (${trashSummary.data.total})` : ""}
             </Button>
-            <Collapse in={showTechDetails}>
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", pt: 0.5, lineHeight: 1.45 }}>
+            <Button component="label" variant="text" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", minHeight: 40 }}>
+              {t("Импортировать")}
+              <input
+                type="file"
+                accept=".zip,application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void doImport(f);
+                  e.target.value = "";
+                }}
+              />
+            </Button>
+          </Stack>
+          <DetailsToggle label={t("Как хранятся данные")} open={showTechDetails} onToggle={() => setShowTechDetails((v) => !v)}>
+            <Stack spacing={1}>
+              {[
+                [t("Хранение:"), String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
+                  ? t("settings.storagePlainPostgres")
+                  : t("settings.storagePlain")],
+                [t("Удаление:"), t("всё уходит в «Корзину» - отмена за 5 сек. или восстановление позже.")],
+                [t("Без сети:"), t("settings.offlineQueueDesc")],
+                [t("Копия:"), t("один файл с записями и фото; импорт не стирает.")],
+                ["", autoLine],
+                ...(autoFresh ? [["", deviceLine]] : []),
+              ].map(([label, text]) => (
+                <Typography key={text} variant="caption" color="text.secondary">
+                  {label && <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>{label} </Box>}
+                  {text}
+                </Typography>
+              ))}
+              <Typography variant="caption" color="text.secondary">
                 {backupStatus.data
                   ? t("settings.storageTechLive", {
                       engine:
@@ -1907,14 +1820,12 @@ function SettingsTab() {
                           : "SQLite WAL (synchronous=FULL)",
                       media: backupStatus.data.media_dir || "/data/media",
                       count: backupStatus.data.backup_count ?? 0,
-                      last: backupStatus.data.last_auto_backup_at
-                        ? dateRu(backupStatus.data.last_auto_backup_at)
-                        : t("settings.autoBackupNone"),
+                      last: autoAt ? dateRu(autoAt) : t("settings.autoBackupNone"),
                     })
                   : t("SQLite WAL, synchronous=FULL (полная запись коммитов), резервная копия ZIP (JSON-таблицы + оригинальные WebP/PDF).")}
               </Typography>
-            </Collapse>
-          </Box>
+            </Stack>
+          </DetailsToggle>
         </CardContent>
       </Card>
       <TrashSheet open={trashOpen} onClose={() => setTrashOpen(false)} />
