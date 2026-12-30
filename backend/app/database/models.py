@@ -395,6 +395,7 @@ class Pattern(Base):
     instructions: Mapped[str] = mapped_column(Text, default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     primary_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
+    pdf_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at = ts_col()
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -439,12 +440,29 @@ class ShoppingItem(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class Client(Base):
+    """Карточка клиента с мерками и историей заказов."""
+
+    __tablename__ = "clients"
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    contact: Mapped[str] = mapped_column(String(300), default="")
+    measurements: Mapped[dict] = mapped_column(JSON, default=dict)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at = ts_col()
+    updated_at = ts_col(onupdate=utcnow)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class Order(Base):
     """Заказ клиента на пошив одного или нескольких изделий (см. OrderProject)."""
 
     __tablename__ = "orders"
     id = id_col()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"), index=True, nullable=True)
     client_name: Mapped[str] = mapped_column(String(200), nullable=False)
     contact: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")

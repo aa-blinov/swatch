@@ -79,6 +79,7 @@ export function SwatchImage({
           aspectRatio,
           width: "100%",
           overflow: "hidden",
+          isolation: "isolate",
           borderRadius,
           bgcolor: theme.md3.surfaceContainer,
         }}

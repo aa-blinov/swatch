@@ -60,12 +60,18 @@ export function ResponsiveSheet({
         open={open}
         onClose={onClose}
         fullWidth
-        maxWidth={maxWidth}
+        maxWidth={false}
+        PaperProps={{
+          sx: {
+            width: "100%",
+            maxWidth: maxWidth === "md" ? 760 : 620,
+          },
+        }}
         aria-labelledby={titleId}
         scroll="paper"
       >
         {header}
-        <Box sx={{ px: 2.5, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
+        <Box sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
         {footer && (
           <Box
             sx={{
@@ -115,6 +121,7 @@ export function ResponsiveSheet({
       <Box
         sx={{
           px: 2.5,
+          pt: 0.75,
           pb: footer ? 2 : "max(24px, env(safe-area-inset-bottom))",
           overflowY: "auto",
           flex: 1,

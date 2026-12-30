@@ -100,7 +100,7 @@ export function OnboardingDialog({
       open={open}
       onClose={dismiss}
       title={t("onboarding.title")}
-      maxWidth="xs"
+      maxWidth="sm"
       footer={
         <Stack spacing={1}>
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>

@@ -27,7 +27,7 @@ export function ConfirmDialog({
 }) {
   const { t } = useTranslation();
   return (
-    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth role="alertdialog">
+    <Dialog open={open} onClose={onCancel} maxWidth="sm" fullWidth role="alertdialog" PaperProps={{ sx: { maxWidth: 620 } }}>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
         <DialogContentText>{text}</DialogContentText>

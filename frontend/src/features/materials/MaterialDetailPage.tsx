@@ -324,7 +324,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const visibleMedia: AnyRec[] = (m.media || []).filter((x: AnyRec) => !isDeletePending(`photo:${x.id}`));
 
   return (
-    <Box sx={{ maxWidth: 1080, mx: "auto" }}>
+    <Box>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}>
         <Button
           startIcon={<ArrowBackIcon />}

@@ -297,6 +297,39 @@ class PatternIn(BaseModel):
     instructions: str = ""
     notes: str = ""
     primary_media_id: str | None = None
+    pdf_media_id: str | None = None
+
+
+class PatternToProjectIn(BaseModel):
+    name: str | None = None
+    size: str = ""
+    material_id: str | None = None
+    planned_qty: Decimal | None = None
+    cost_share: Decimal | None = None
+
+
+class ProjectPatternSharePatch(BaseModel):
+    cost_share: Decimal | None = None
+
+
+class ClientIn(BaseModel):
+    name: str
+    contact: str = ""
+    measurements: dict[str, Any] = Field(default_factory=dict)
+    notes: str = ""
+
+
+class ClientPatch(BaseModel):
+    name: str | None = None
+    contact: str | None = None
+    measurements: dict[str, Any] | None = None
+    notes: str | None = None
+    archived: bool | None = None
+
+
+class ClientResolveIn(BaseModel):
+    name: str
+    contact: str = ""
 
 
 class JournalIn(BaseModel):
@@ -331,6 +364,7 @@ class PurchaseIn(BaseModel):
 
 
 class OrderIn(BaseModel):
+    client_id: str | None = None
     client_name: str
     contact: str = ""
     description: str = ""
@@ -347,6 +381,7 @@ class OrderIn(BaseModel):
 
 
 class OrderPatch(BaseModel):
+    client_id: str | None = None
     client_name: str | None = None
     contact: str | None = None
     description: str | None = None

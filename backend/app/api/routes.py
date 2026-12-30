@@ -2,11 +2,12 @@ import csv
 import hashlib
 import io
 import json
+import re
 import uuid
 import zipfile
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
@@ -20,6 +21,9 @@ from app.api.schemas import (
     AdjustmentIn,
     BatchIn,
     ChangePasswordIn,
+    ClientIn,
+    ClientPatch,
+    ClientResolveIn,
     CollectionIn,
     CollectionItemIn,
     CompleteIn,
@@ -36,6 +40,7 @@ from app.api.schemas import (
     PasswordResetConfirmIn,
     PasswordResetRequestIn,
     PatternIn,
+    PatternToProjectIn,
     PinterestLinkCreateIn,
     PinterestLinkPatchIn,
     PinterestOAuthStartIn,
@@ -45,6 +50,7 @@ from app.api.schemas import (
     ProjectIn,
     ProjectMaterialIn,
     ProjectPatch,
+    ProjectPatternSharePatch,
     PurchaseIn,
     QuickMaterialIn,
     RegisterIn,
@@ -70,6 +76,7 @@ from app.core.security import (
 )
 from app.database.models import (
     Category,
+    Client,
     Collection,
     CollectionItem,
     FabricCut,
@@ -580,41 +587,7 @@ def _calc_actual_from_rows(rows: list[tuple[str, Decimal]]) -> Decimal:
 
 
 def material_extra(db: Session, m: Material) -> dict:
-    batches = db.execute(
-        select(MaterialBatch).where(MaterialBatch.material_id == m.id)
-        .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
-    ).scalars().all()
-    actual = inv.actual_stock(db, m.user_id, m.id)
-    reserved = inv.reserved_stock(db, m.user_id, m.id)
-    priced_in_stock = [
-        float(b.unit_cost) for b in batches
-        if b.unit_cost is not None and inv.actual_stock(db, m.user_id, m.id, b.id) > 0
-    ]
-    priced_all = [float(b.unit_cost) for b in batches if b.unit_cost is not None]
-    priced = priced_in_stock or priced_all
-    unit_cost = priced[0] if priced else None
-    min_unit_cost = min(priced) if priced else None
-    max_unit_cost = max(priced) if priced else None
-    last_used = db.execute(select(func.max(StockMovement.created_at)).where(
-        StockMovement.material_id == m.id, StockMovement.type == "consumption")).scalar_one()
-    cuts = db.execute(select(FabricCut).where(
-        FabricCut.material_id == m.id, FabricCut.status == "active")).scalars().all()
-    media = db.get(MediaAsset, m.primary_media_id) if m.primary_media_id else None
-    media_dims = {"primary_media_width": media.width, "primary_media_height": media.height} if media else {}
-    media_url = f"/api/v1/media/{media.id}/content?variant=thumb" if media else None
-    return {
-        "actual_qty": float(actual),
-        "reserved_qty": float(reserved),
-        "free_qty": float(actual - reserved),
-        "unit_cost": unit_cost,
-        "min_unit_cost": min_unit_cost,
-        "max_unit_cost": max_unit_cost,
-        **media_dims,
-        "primary_media_url": media_url,
-        "cuts": [ser(c) for c in cuts],
-        "last_used_at": last_used.isoformat() if last_used else None,
-        "batches_count": len(batches),
-    }
+    return materials_extra_bulk(db, m.user_id, [m])[m.id]
 
 
 def _chunked(seq: list, size: int = 400):
@@ -665,15 +638,28 @@ def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Materi
                 actual_by_batch[(mid, bid)] += delta
 
     reserved_by_mat: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
-    sr_stmt = select(StockReservation.material_id, func.coalesce(func.sum(StockReservation.qty), 0)).where(
+    reserved_by_batch: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = defaultdict(Decimal)
+    reserved_by_cut: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    sr_stmt = select(
+        StockReservation.material_id,
+        StockReservation.batch_id,
+        StockReservation.cut_id,
+        StockReservation.qty,
+    ).where(
         StockReservation.user_id == user_id,
         StockReservation.status == "active",
     )
     if not use_user_scan:
         sr_stmt = sr_stmt.where(StockReservation.material_id.in_(mat_ids))
-    for mid, rsum in db.execute(sr_stmt.group_by(StockReservation.material_id)).all():
-        if not use_user_scan or mid in mat_set:
-            reserved_by_mat[mid] = Decimal(rsum or 0)
+    for mid, bid, cid, rqty in db.execute(sr_stmt).all():
+        if use_user_scan and mid not in mat_set:
+            continue
+        q_dec = Decimal(rqty or 0)
+        reserved_by_mat[mid] += q_dec
+        if bid:
+            reserved_by_batch[(mid, bid)] += q_dec
+        if cid:
+            reserved_by_cut[cid] += q_dec
 
     cuts_by_mat: dict[uuid.UUID, list[dict]] = defaultdict(list)
     for chunk in _chunked(mat_ids, 400):
@@ -696,6 +682,36 @@ def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Materi
         batches = batches_by_mat.get(m.id, [])
         actual = actual_by_mat.get(m.id, Decimal(0))
         reserved = reserved_by_mat.get(m.id, Decimal(0))
+        free_dec = max(Decimal(0), actual - reserved)
+        mat_cuts = cuts_by_mat.get(m.id, [])
+        in_stock_batches = [
+            b for b in batches if actual_by_batch.get((m.id, b.id), Decimal(0)) > 0
+        ]
+        if mat_cuts and m.base_unit == "m":
+            cut_frees: list[Decimal] = []
+            for c in mat_cuts:
+                cut_len = Decimal(c.get("remaining_length_mm") or 0) / Decimal(1000)
+                cut_res = reserved_by_cut.get(uuid.UUID(c["id"]), Decimal(0))
+                cf = max(Decimal(0), cut_len - cut_res)
+                if c.get("batch_id"):
+                    bid = uuid.UUID(c["batch_id"])
+                    batch_act = actual_by_batch.get((m.id, bid), Decimal(0))
+                    if batch_act > 0:
+                        batch_free = max(Decimal(0), batch_act - reserved_by_batch.get((m.id, bid), Decimal(0)))
+                        cf = min(cf, batch_free)
+                cut_frees.append(min(cf, free_dec))
+            max_free_piece = max(cut_frees, default=Decimal(0))
+            pieces_count = len(mat_cuts)
+        elif len(in_stock_batches) > 1:
+            batch_frees = [
+                min(free_dec, max(Decimal(0), actual_by_batch[(m.id, b.id)] - reserved_by_batch.get((m.id, b.id), Decimal(0))))
+                for b in in_stock_batches
+            ]
+            max_free_piece = max(batch_frees, default=Decimal(0))
+            pieces_count = len(in_stock_batches)
+        else:
+            max_free_piece = free_dec
+            pieces_count = 1 if free_dec > 0 else 0
         priced_in_stock = [
             float(b.unit_cost) for b in batches
             if b.unit_cost is not None and actual_by_batch.get((m.id, b.id), Decimal(0)) > 0
@@ -709,12 +725,14 @@ def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Materi
             "actual_qty": float(actual),
             "reserved_qty": float(reserved),
             "free_qty": float(actual - reserved),
+            "max_free_piece": round(float(max_free_piece), 3),
+            "pieces_count": pieces_count,
             "unit_cost": priced[0] if priced else None,
             "min_unit_cost": min(priced) if priced else None,
             "max_unit_cost": max(priced) if priced else None,
             **media_dims,
             "primary_media_url": f"/api/v1/media/{media.id}/content?variant=thumb" if media else None,
-            "cuts": cuts_by_mat.get(m.id, []),
+            "cuts": mat_cuts,
             "last_used_at": last_used.isoformat() if last_used else None,
             "batches_count": len(batches),
         }
@@ -742,6 +760,7 @@ def list_materials(request: Request, db: Session = Depends(get_db),
     archived = request.query_params.get("archived") == "true"
     has_stock = request.query_params.get("has_stock")
     min_cut = request.query_params.get("min_cut_length_mm")
+    min_free_piece = request.query_params.get("min_free_piece")
     min_width = request.query_params.get("min_width_mm")
     tag = request.query_params.get("tag") or ""
     min_price = request.query_params.get("min_price")
@@ -770,6 +789,13 @@ def list_materials(request: Request, db: Session = Depends(get_db),
             continue
         if min_cut and not any(c["remaining_length_mm"] >= int(min_cut) for c in extra["cuts"]):
             continue
+        if min_free_piece:
+            try:
+                mfp_val = float(min_free_piece.replace(",", "."))
+                if extra["max_free_piece"] < mfp_val - 1e-6:
+                    continue
+            except ValueError:
+                pass
         if min_price and (extra["unit_cost"] is None or extra["unit_cost"] < float(min_price)):
             continue
         if max_price and (extra["unit_cost"] is None or extra["unit_cost"] > float(max_price)):
@@ -883,11 +909,14 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     )).scalars().all()
     reserved_total = Decimal(0)
     reserved_by_batch: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    reserved_by_cut: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
     res_proj_ids: set[uuid.UUID] = set()
     batch_res_map: dict[uuid.UUID, dict[uuid.UUID, Decimal]] = defaultdict(dict)
     for r in active_res:
         rq = Decimal(r.qty)
         reserved_total += rq
+        if r.cut_id:
+            reserved_by_cut[r.cut_id] += rq
         if r.batch_id:
             reserved_by_batch[r.batch_id] += rq
             if r.project_id:
@@ -919,10 +948,39 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
         if primary_media else {}
     )
     active_cuts = [ser(c) for c in cuts if c.status == "active"]
+    free_dec = max(Decimal(0), actual_total - reserved_total)
+    in_stock_batches = [b for b in batches if actual_by_batch.get(b.id, Decimal(0)) > 0]
+    if active_cuts and m.base_unit == "m":
+        cut_frees: list[Decimal] = []
+        for c in active_cuts:
+            cut_len = Decimal(c.get("remaining_length_mm") or 0) / Decimal(1000)
+            cut_res = reserved_by_cut.get(uuid.UUID(c["id"]), Decimal(0))
+            cf = max(Decimal(0), cut_len - cut_res)
+            if c.get("batch_id"):
+                bid = uuid.UUID(c["batch_id"])
+                batch_act = actual_by_batch.get(bid, Decimal(0))
+                if batch_act > 0:
+                    batch_free = max(Decimal(0), batch_act - reserved_by_batch.get(bid, Decimal(0)))
+                    cf = min(cf, batch_free)
+            cut_frees.append(min(cf, free_dec))
+        max_free_piece = max(cut_frees, default=Decimal(0))
+        pieces_count = len(active_cuts)
+    elif len(in_stock_batches) > 1:
+        batch_frees = [
+            min(free_dec, max(Decimal(0), actual_by_batch[b.id] - reserved_by_batch.get(b.id, Decimal(0))))
+            for b in in_stock_batches
+        ]
+        max_free_piece = max(batch_frees, default=Decimal(0))
+        pieces_count = len(in_stock_batches)
+    else:
+        max_free_piece = free_dec
+        pieces_count = 1 if free_dec > 0 else 0
     mat_extra = {
         "actual_qty": float(actual_total),
         "reserved_qty": float(reserved_total),
         "free_qty": float(actual_total - reserved_total),
+        "max_free_piece": round(float(max_free_piece), 3),
+        "pieces_count": pieces_count,
         "unit_cost": priced[0] if priced else None,
         "min_unit_cost": min(priced) if priced else None,
         "max_unit_cost": max(priced) if priced else None,
@@ -1267,6 +1325,42 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
     journal = db.execute(select(JournalEntry).where(
         JournalEntry.project_id == p.id).order_by(JournalEntry.created_at)).scalars().all()
     patterns = db.execute(select(ProjectPattern).where(ProjectPattern.project_id == p.id)).scalars().all()
+    pattern_links_out: list[dict] = []
+    if patterns:
+        pat_ids = list({x.pattern_id for x in patterns})
+        pat_rows = db.execute(select(Pattern).where(Pattern.id.in_(pat_ids))).scalars().all()
+        pat_by_id = {pt.id: pt for pt in pat_rows}
+        pat_media_ids = list({
+            mid
+            for pt in pat_rows
+            for mid in (pt.primary_media_id, pt.pdf_media_id)
+            if mid is not None
+        })
+        pat_media_map: dict[uuid.UUID, MediaAsset] = {}
+        if pat_media_ids:
+            for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(pat_media_ids))).scalars().all():
+                pat_media_map[asset.id] = asset
+        for x in patterns:
+            pt = pat_by_id.get(x.pattern_id)
+            cover_asset = pat_media_map.get(pt.primary_media_id) if (pt and pt.primary_media_id) else None
+            if cover_asset and cover_asset.kind != "image":
+                legacy_pdf = cover_asset
+                cover_asset = None
+            else:
+                legacy_pdf = None
+            pdf_asset = (pat_media_map.get(pt.pdf_media_id) if (pt and pt.pdf_media_id) else None) or legacy_pdf
+            pattern_links_out.append(ser(x, {
+                "pattern_name": pt.name if pt else "",
+                "project_type": pt.project_type if pt else "",
+                "sizes": pt.sizes if pt else "",
+                "recommended_usage": pt.recommended_usage if pt else "",
+                "purchase_cost": float(pt.purchase_cost) if (pt and pt.purchase_cost is not None) else None,
+                "url": pt.url if pt else "",
+                "notes": pt.notes if pt else "",
+                "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None,
+                "pdf_media_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
+                "pdf_original_name": pdf_asset.original_name if pdf_asset else None,
+            }))
     snap = db.execute(select(ProjectCostSnapshot).where(
         ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
     order_info = None
@@ -1312,7 +1406,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         "expenses": [ser(e) for e in expenses],
         "sessions": [session_ser(db, user, s) for s in sessions],
         "journal": [ser(j) for j in journal],
-        "pattern_links": [ser(x) for x in patterns],
+        "pattern_links": pattern_links_out,
         "cost_snapshot": ser(snap) if snap else None,
         "cost": projects_cost_bulk(
             db,
@@ -1610,6 +1704,20 @@ def link_pattern(item_id: str, body: dict, db: Session = Depends(get_db),
     return ser(link)
 
 
+@router.patch("/projects/{item_id}/patterns/{link_id}")
+def patch_project_pattern(item_id: str, link_id: str, body: ProjectPatternSharePatch,
+                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    p = get_project(db, user.id, uq(item_id))
+    link = own(db, ProjectPattern, user.id, link_id, "Привязка выкройки")
+    if link.project_id != p.id:
+        raise err("not_found", "Привязка выкройки не найдена", 404)
+    link.cost_share = body.cost_share
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
+    db.commit()
+    return ser(link)
+
+
 @router.delete("/projects/{item_id}/patterns/{link_id}")
 def unlink_pattern(item_id: str, link_id: str, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
@@ -1698,6 +1806,15 @@ def orders_extra_bulk(
         if proj_map else {}
     )
 
+    client_ids = list({o.client_id for o in orders if o.client_id is not None})
+    client_has_meas_map: dict[uuid.UUID, bool] = {}
+    if client_ids:
+        for chunk in _chunked(client_ids, 400):
+            for cid, meas in db.execute(
+                select(Client.id, Client.measurements).where(Client.id.in_(chunk), Client.user_id == user.id)
+            ).all():
+                client_has_meas_map[cid] = bool(meas and any(str(v).strip() for v in meas.values() if v is not None))
+
     out: dict[uuid.UUID, dict] = {}
     for o in orders:
         extra: dict = {
@@ -1706,6 +1823,7 @@ def orders_extra_bulk(
             "project_ids": [], "projects": [],
             "balance_due": None, "planned_cost": None, "actual_cost": None,
             "profit": None, "profit_basis": None, "has_unknown_costs": False,
+            "client_has_measurements": client_has_meas_map.get(o.client_id, False) if o.client_id else False,
         }
         if o.total_price is not None:
             extra["balance_due"] = float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
@@ -1891,13 +2009,80 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
     return paginate(request, out, len(rows))
 
 
+def _find_or_create_client(db: Session, user_id: uuid.UUID, name: str, contact: str = "") -> Client:
+    clean_name = name.strip()
+    target_key = clean_name.casefold()
+    clients = db.execute(
+        select(Client).where(Client.user_id == user_id, ~Client.archived)
+    ).scalars().all()
+    existing = next((c for c in clients if c.name.strip().casefold() == target_key), None)
+    if existing:
+        if not existing.contact and contact.strip():
+            existing.contact = contact.strip()
+        return existing
+    c = Client(user_id=user_id, name=clean_name, contact=contact.strip())
+    db.add(c)
+    db.flush()
+    return c
+
+
+def _client_orders_payload(db: Session, user_id: uuid.UUID, c: Client) -> list[dict]:
+    target_key = c.name.strip().casefold()
+    candidates = db.execute(
+        select(Order)
+        .where(
+            Order.user_id == user_id,
+            (Order.client_id == c.id) | Order.client_id.is_(None),
+        )
+        .order_by(Order.created_at.desc())
+    ).scalars().all()
+    rows = [
+        o for o in candidates
+        if o.client_id == c.id or o.client_name.strip().casefold() == target_key
+    ]
+    out = []
+    for o in rows:
+        bal = (
+            float(money(Decimal(o.total_price) - Decimal(o.prepayment or 0)))
+            if o.total_price is not None
+            else None
+        )
+        out.append({
+            "id": str(o.id),
+            "status": o.status,
+            "description": o.description,
+            "deadline": o.deadline.isoformat() if o.deadline else None,
+            "total_price": float(o.total_price) if o.total_price is not None else None,
+            "prepayment": float(o.prepayment) if o.prepayment is not None else None,
+            "balance_due": bal,
+            "currency": o.currency,
+            "archived": bool(o.archived),
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+        })
+    return out
+
+
+def _client_detail_payload(db: Session, user_id: uuid.UUID, c: Client) -> dict:
+    orders = _client_orders_payload(db, user_id, c)
+    meas = c.measurements or {}
+    return ser(c, {
+        "has_measurements": bool(any(str(v).strip() for v in meas.values() if v is not None)),
+        "orders": orders,
+        "orders_count": len(orders),
+    })
+
+
 @router.post("/orders")
 def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     payload = body.model_dump()
     data = validate_order(db, user, payload)
     project_ids, current_id = resolve_order_projects(
         db, user, payload, current_explicit="current_project_id" in payload)
-    o = Order(user_id=user.id, archived=bool(body.archived), **data)
+    if body.client_id:
+        client_obj = own(db, Client, user.id, body.client_id, "Клиент")
+    else:
+        client_obj = _find_or_create_client(db, user.id, data["client_name"], data["contact"])
+    o = Order(user_id=user.id, client_id=client_obj.id, archived=bool(body.archived), **data)
     db.add(o)
     db.flush()
     sync_order_projects(db, user, o, project_ids, current_id)
@@ -1931,6 +2116,14 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
         current_explicit="current_project_id" in updates)
     for k, v in data.items():
         setattr(o, k, v)
+    if "client_id" in updates:
+        if updates["client_id"]:
+            cobj = own(db, Client, user.id, updates["client_id"], "Клиент")
+            o.client_id = cobj.id
+        else:
+            o.client_id = None
+    elif o.client_id is None and data["client_name"]:
+        o.client_id = _find_or_create_client(db, user.id, data["client_name"], data["contact"]).id
     if body.archived is not None:
         o.archived = body.archived
     o.version += 1
@@ -1965,6 +2158,125 @@ def delete_order(item_id: str, db: Session = Depends(get_db), user: User = Depen
     o.version += 1
     db.commit()
     return ser(o, order_extra(db, user, o))
+
+
+# ---------------------------------------------------------------- clients
+@router.get("/clients")
+def list_clients(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = db.execute(
+        select(Client).where(Client.user_id == user.id, ~Client.archived).order_by(Client.name)
+    ).scalars().all()
+    q = (request.query_params.get("q") or "").strip().lower()
+    if q:
+        rows = [c for c in rows if q in c.name.lower() or q in (c.contact or "").lower()]
+    if not rows:
+        return []
+    orders = db.execute(
+        select(Order.client_id, Order.status, Order.total_price, Order.archived, Order.created_at)
+        .where(Order.user_id == user.id, Order.client_id.is_not(None))
+    ).all()
+    active_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
+    stats: dict[uuid.UUID, dict] = defaultdict(lambda: {
+        "orders_count": 0, "active_orders_count": 0, "total_spent": Decimal(0), "last_order_at": None,
+    })
+    for cid, st, tp, arch, cat in orders:
+        if cid is None:
+            continue
+        s = stats[cid]
+        s["orders_count"] += 1
+        if not arch and st in active_statuses:
+            s["active_orders_count"] += 1
+        if not arch and st != "cancelled" and tp is not None:
+            s["total_spent"] += Decimal(tp)
+        if cat and (s["last_order_at"] is None or inv.aware(cat) > inv.aware(s["last_order_at"])):
+            s["last_order_at"] = cat
+    out = []
+    for c in rows:
+        s = stats[c.id]
+        meas = c.measurements or {}
+        out.append(ser(c, {
+            "has_measurements": bool(any(str(v).strip() for v in meas.values() if v is not None)),
+            "orders_count": s["orders_count"],
+            "active_orders_count": s["active_orders_count"],
+            "total_spent": float(money(s["total_spent"])),
+            "last_order_at": s["last_order_at"].isoformat() if s["last_order_at"] else None,
+        }))
+    return out
+
+
+@router.post("/clients")
+def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    clean_name = body.name.strip()
+    if not clean_name:
+        raise err("invalid_client", "Укажите имя клиента", 400)
+    c = Client(
+        user_id=user.id,
+        name=clean_name,
+        contact=body.contact.strip(),
+        measurements=dict(body.measurements or {}),
+        notes=body.notes.strip(),
+    )
+    db.add(c)
+    db.commit()
+    return _client_detail_payload(db, user.id, c)
+
+
+@router.post("/clients/resolve")
+def resolve_client(body: ClientResolveIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    clean_name = body.name.strip()
+    if not clean_name:
+        raise err("invalid_client", "Укажите имя клиента", 400)
+    c = _find_or_create_client(db, user.id, clean_name, body.contact)
+    # Attach legacy orders matching the exact name (Unicode case-insensitive) where client_id is null
+    target_key = clean_name.casefold()
+    legacy_orders = db.execute(
+        select(Order).where(
+            Order.user_id == user.id,
+            Order.client_id.is_(None),
+        )
+    ).scalars().all()
+    for lo in legacy_orders:
+        if lo.client_name.strip().casefold() == target_key:
+            lo.client_id = c.id
+    db.commit()
+    return _client_detail_payload(db, user.id, c)
+
+
+@router.get("/clients/{item_id}")
+def get_client_ep(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    c = own(db, Client, user.id, item_id, "Клиент")
+    return _client_detail_payload(db, user.id, c)
+
+
+@router.patch("/clients/{item_id}")
+def patch_client(item_id: str, body: ClientPatch, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    c = own(db, Client, user.id, item_id, "Клиент")
+    updates = body.model_dump(exclude_unset=True)
+    if "name" in updates and updates["name"] is not None:
+        if not updates["name"].strip():
+            raise err("invalid_client", "Укажите имя клиента", 400)
+        c.name = updates["name"].strip()
+    if "contact" in updates and updates["contact"] is not None:
+        c.contact = updates["contact"].strip()
+    if "measurements" in updates and updates["measurements"] is not None:
+        c.measurements = dict(updates["measurements"])
+    if "notes" in updates and updates["notes"] is not None:
+        c.notes = updates["notes"]
+    if "archived" in updates and updates["archived"] is not None:
+        c.archived = bool(updates["archived"])
+    c.version += 1
+    db.commit()
+    return _client_detail_payload(db, user.id, c)
+
+
+@router.delete("/clients/{item_id}")
+def delete_client(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    c = own(db, Client, user.id, item_id, "Клиент")
+    c.archived = True
+    c.version += 1
+    db.commit()
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- timer
@@ -2114,7 +2426,11 @@ def _collection_item_media_url(
         elif it.kind == "pattern":
             pat = pat_map.get(it.ref_id)
             if pat:
-                return primary_media_url(db, pat.primary_media_id), pat.name
+                if pat.primary_media_id:
+                    asset = db.get(MediaAsset, pat.primary_media_id)
+                    if asset and asset.kind == "image":
+                        return f"/api/v1/media/{asset.id}/content?variant=thumb", pat.name
+                return None, pat.name
     return None, it.title
 
 
@@ -2224,11 +2540,40 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
     ).scalars().first()
     thumb_urls = []
     out_items = []
+    pat_media_ids = list({
+        mid
+        for pat in pat_map.values()
+        for mid in (pat.primary_media_id, pat.pdf_media_id)
+        if mid is not None
+    })
+    pat_media_map: dict[uuid.UUID, MediaAsset] = {}
+    if pat_media_ids:
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(pat_media_ids))).scalars().all():
+            pat_media_map[asset.id] = asset
     for idx, it in enumerate(items):
-        thumb_url, ref_name = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
+        if it.kind == "pattern" and it.ref_id and it.ref_id in pat_map and not it.media_id:
+            pat = pat_map[it.ref_id]
+            cover_asset = pat_media_map.get(pat.primary_media_id) if pat.primary_media_id else None
+            legacy_pdf = cover_asset if (cover_asset and cover_asset.kind != "image") else None
+            if legacy_pdf:
+                cover_asset = None
+            pdf_asset = (pat_media_map.get(pat.pdf_media_id) if pat.pdf_media_id else None) or legacy_pdf
+            thumb_url = f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None
+            ref_name = pat.name
+            extra_item = {
+                "thumb_url": thumb_url,
+                "ref_name": ref_name,
+                "pdf_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
+                "sizes": pat.sizes,
+                "recommended_usage": pat.recommended_usage,
+                "pattern_url": pat.url,
+            }
+        else:
+            thumb_url, ref_name = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
+            extra_item = {"thumb_url": thumb_url, "ref_name": ref_name}
         if idx < 6 and thumb_url:
             thumb_urls.append(thumb_url)
-        out_items.append(ser(it, {"thumb_url": thumb_url, "ref_name": ref_name}))
+        out_items.append(ser(it, extra_item))
     col_extra = {
         "items_count": len(items),
         "thumb_urls": thumb_urls,
@@ -2277,10 +2622,10 @@ def add_collection_item(item_id: str, body: CollectionItemIn, db: Session = Depe
                         user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
     ref_id = uq(body.ref_id)
-    if body.kind == "material" and ref_id:
+    if body.kind in ("material", "pattern") and ref_id:
         existing = db.execute(select(CollectionItem).where(
             CollectionItem.collection_id == c.id,
-            CollectionItem.kind == "material",
+            CollectionItem.kind == body.kind,
             CollectionItem.ref_id == ref_id)).scalars().first()
         if existing:
             return ser(existing)
@@ -2698,6 +3043,7 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
     db.add(p)
     db.flush()
     seen_material_ids: set[uuid.UUID] = set()
+    seen_pattern_ids: set[uuid.UUID] = set()
     for it in db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)).scalars().all():
         if it.kind == "material" and it.ref_id:
             if it.ref_id in seen_material_ids:
@@ -2706,6 +3052,13 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
             db.add(ProjectMaterial(user_id=user.id, project_id=p.id, material_id=it.ref_id,
                                    planned_qty=Decimal(0),
                                    unit=(db.get(Material, it.ref_id).base_unit if db.get(Material, it.ref_id) else "m")))
+        if it.kind == "pattern" and it.ref_id:
+            if it.ref_id in seen_pattern_ids:
+                continue
+            pat = db.get(Pattern, it.ref_id)
+            if pat and pat.user_id == user.id:
+                seen_pattern_ids.add(it.ref_id)
+                db.add(ProjectPattern(user_id=user.id, project_id=p.id, pattern_id=pat.id, cost_share=None))
         if it.kind in ("link", "note"):
             db.add(JournalEntry(user_id=user.id, project_id=p.id, kind="note",
                                 text=it.text or it.url, media_ids=[]))
@@ -2728,19 +3081,32 @@ def collection_item_to_project(
     if it.collection_id != c.id:
         raise err("not_found", "Элемент подборки не найден", 404)
     mat = None
+    pat = None
     if it.kind == "material" and it.ref_id:
         cand = db.get(Material, it.ref_id)
         if cand and cand.user_id == user.id:
             mat = cand
+    elif it.kind == "pattern" and it.ref_id:
+        cand_pat = db.get(Pattern, it.ref_id)
+        if cand_pat and cand_pat.user_id == user.id:
+            pat = cand_pat
     if mat:
         name = mat.name
+    elif pat:
+        name = pat.name
     else:
         first_line = next((ln.strip() for ln in (it.text or "").splitlines() if ln.strip()), "")
         name = (it.title or "").strip()[:120] or first_line[:120] or c.name
-    primary_media_id = it.media_id or (mat.primary_media_id if mat else None) or c.cover_media_id
+    pat_cover_id = None
+    if pat and pat.primary_media_id:
+        asset = db.get(MediaAsset, pat.primary_media_id)
+        if asset and asset.kind == "image":
+            pat_cover_id = asset.id
+    primary_media_id = it.media_id or (mat.primary_media_id if mat else None) or pat_cover_id or c.cover_media_id
     p = Project(
         user_id=user.id,
         name=name,
+        project_type=(pat.project_type or "Прочее") if pat else "Прочее",
         description=it.text or "",
         tags=list(c.tags or []),
         primary_media_id=primary_media_id,
@@ -2756,6 +3122,13 @@ def collection_item_to_project(
             material_id=mat.id,
             planned_qty=Decimal(0),
             unit=mat.base_unit,
+        ))
+    if pat:
+        db.add(ProjectPattern(
+            user_id=user.id,
+            project_id=p.id,
+            pattern_id=pat.id,
+            cost_share=None,
         ))
     if it.url:
         note_text = f"{it.title}\n{it.url}".strip() if (it.title or "").strip() else it.url
@@ -2787,50 +3160,224 @@ def collection_item_to_project(
 
 
 # ---------------------------------------------------------------- patterns
+def _parse_usage_meters(text: str) -> Decimal | None:
+    if not text:
+        return None
+    vals: list[Decimal] = []
+    for raw in re.findall(r"\d+(?:[.,]\d+)?", text):
+        try:
+            d = Decimal(raw.replace(",", "."))
+            if Decimal(0) < d <= Decimal(100):
+                vals.append(d)
+        except (InvalidOperation, ValueError):
+            pass
+    return max(vals) if vals else None
+
+
+def _serialize_patterns_bulk(db: Session, user_id: uuid.UUID, rows: list[Pattern]) -> list[dict]:
+    if not rows:
+        return []
+    media_ids = list({
+        mid
+        for p in rows
+        for mid in (p.primary_media_id, p.pdf_media_id)
+        if mid is not None
+    })
+    media_map: dict[uuid.UUID, MediaAsset] = {}
+    for chunk in _chunked(media_ids, 400):
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk))).scalars().all():
+            media_map[asset.id] = asset
+    pat_ids = [p.id for p in rows]
+    proj_counts: dict[uuid.UUID, int] = {}
+    for chunk in _chunked(pat_ids, 400):
+        for pid, cnt in db.execute(
+            select(ProjectPattern.pattern_id, func.count(ProjectPattern.id))
+            .join(Project, Project.id == ProjectPattern.project_id)
+            .where(ProjectPattern.user_id == user_id, ProjectPattern.pattern_id.in_(chunk), ~Project.archived)
+            .group_by(ProjectPattern.pattern_id)
+        ).all():
+            proj_counts[pid] = int(cnt)
+    out = []
+    for p in rows:
+        cover_asset = media_map.get(p.primary_media_id) if p.primary_media_id else None
+        legacy_pdf = cover_asset if (cover_asset and cover_asset.kind != "image") else None
+        if legacy_pdf:
+            cover_asset = None
+        pdf_asset = (media_map.get(p.pdf_media_id) if p.pdf_media_id else None) or legacy_pdf
+        parsed = _parse_usage_meters(p.recommended_usage or "")
+        out.append(ser(p, {
+            "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None,
+            "primary_media_kind": cover_asset.kind if cover_asset else (pdf_asset.kind if pdf_asset else None),
+            "primary_media_content_url": (
+                f"/api/v1/media/{pdf_asset.id}/content"
+                if pdf_asset
+                else (f"/api/v1/media/{cover_asset.id}/content" if cover_asset else None)
+            ),
+            "pdf_media_id": str(pdf_asset.id) if pdf_asset else None,
+            "pdf_media_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
+            "pdf_original_name": pdf_asset.original_name if pdf_asset else None,
+            "projects_count": proj_counts.get(p.id, 0),
+            "parsed_usage_m": float(parsed) if parsed is not None else None,
+        }))
+    return out
+
+
 @router.get("/patterns")
 def list_patterns(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    stmt = select(Pattern).where(Pattern.user_id == user.id, ~Pattern.archived)
+    stmt = select(Pattern).where(Pattern.user_id == user.id, ~Pattern.archived).order_by(Pattern.created_at.desc())
     if request.query_params.get("project_type"):
         stmt = stmt.where(Pattern.project_type == request.query_params["project_type"])
     rows = db.execute(stmt).scalars().all()
-    out = []
-    for p in rows:
-        kind = None
-        content_url = None
-        if p.primary_media_id:
-            asset = db.get(MediaAsset, p.primary_media_id)
-            kind = asset.kind if asset else None
-            content_url = f"/api/v1/media/{p.primary_media_id}/content"
-        out.append(ser(p, {
-            "primary_media_url": primary_media_url(db, p.primary_media_id),
-            "primary_media_kind": kind,
-            "primary_media_content_url": content_url,
-        }))
-    return out
+    q = (request.query_params.get("q") or "").strip().lower()
+    if q:
+        rows = [
+            p for p in rows
+            if q in p.name.lower()
+            or q in (p.author or "").lower()
+            or q in (p.project_type or "").lower()
+            or q in (p.sizes or "").lower()
+            or q in (p.notes or "").lower()
+        ]
+    return _serialize_patterns_bulk(db, user.id, rows)
+
+
+@router.get("/patterns/{item_id}")
+def get_pattern_ep(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    pat = own(db, Pattern, user.id, item_id, "Выкройка")
+    base = _serialize_patterns_bulk(db, user.id, [pat])[0]
+    links = db.execute(
+        select(ProjectPattern, Project)
+        .join(Project, Project.id == ProjectPattern.project_id)
+        .where(ProjectPattern.user_id == user.id, ProjectPattern.pattern_id == pat.id, ~Project.archived)
+        .order_by(Project.created_at.desc())
+    ).all()
+    proj_media_ids = list({proj.primary_media_id for _lk, proj in links if proj.primary_media_id})
+    proj_media_set: set[uuid.UUID] = set()
+    if proj_media_ids:
+        for mid, in db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(proj_media_ids), MediaAsset.kind == "image")).all():
+            proj_media_set.add(mid)
+    projects_out = [
+        {
+            "id": str(proj.id),
+            "link_id": str(lk.id),
+            "name": proj.name,
+            "status": proj.status,
+            "created_at": proj.created_at.isoformat() if proj.created_at else None,
+            "cost_share": float(lk.cost_share) if lk.cost_share is not None else None,
+            "primary_media_url": (
+                f"/api/v1/media/{proj.primary_media_id}/content?variant=thumb"
+                if (proj.primary_media_id and proj.primary_media_id in proj_media_set)
+                else None
+            ),
+        }
+        for lk, proj in links
+    ]
+
+    needed = _parse_usage_meters(pat.recommended_usage or "")
+    mats = db.execute(
+        select(Material).where(Material.user_id == user.id, ~Material.archived, Material.base_unit == "m")
+    ).scalars().all()
+    extras_map = materials_extra_bulk(db, user.id, mats)
+    matching: list[dict] = []
+    for m in mats:
+        ex = extras_map[m.id]
+        free_q = float(ex["free_qty"])
+        if free_q <= 0:
+            continue
+        if needed is not None and free_q < float(needed) - 1e-6:
+            continue
+        fits_single = True if needed is None else float(ex["max_free_piece"]) >= float(needed) - 1e-6
+        fits_width = (
+            True
+            if not pat.recommended_width_mm
+            else bool(m.width_mm and m.width_mm >= pat.recommended_width_mm)
+        )
+        matching.append({
+            "id": str(m.id),
+            "name": m.name,
+            "free_qty": free_q,
+            "max_free_piece": ex["max_free_piece"],
+            "pieces_count": ex["pieces_count"],
+            "width_mm": m.width_mm,
+            "unit_cost": ex["unit_cost"],
+            "primary_media_url": ex["primary_media_url"],
+            "fits_single_piece": fits_single,
+            "fits_width": fits_width,
+        })
+    matching.sort(key=lambda x: (1 if x["fits_single_piece"] else 0, 1 if x["fits_width"] else 0, x["free_qty"]), reverse=True)
+    return {
+        **base,
+        "projects": projects_out,
+        "matching_materials": matching[:8],
+    }
 
 
 @router.post("/patterns")
 def create_pattern(body: PatternIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = body.model_dump()
     data["primary_media_id"] = uq(data.get("primary_media_id"))
+    data["pdf_media_id"] = uq(data.get("pdf_media_id"))
     pat = Pattern(user_id=user.id, **data)
     db.add(pat)
     db.commit()
-    return ser(pat)
+    return _serialize_patterns_bulk(db, user.id, [pat])[0]
 
 
 @router.patch("/patterns/{item_id}")
 def patch_pattern(item_id: str, body: PatternIn, db: Session = Depends(get_db),
-                   user: User = Depends(get_current_user)):
+                  user: User = Depends(get_current_user)):
     pat = own(db, Pattern, user.id, item_id, "Выкройка")
     for k, v in body.model_dump().items():
-        if v is not None or k in ("primary_media_id", "purchase_cost", "recommended_width_mm"):
-            if k == "primary_media_id":
+        if v is not None or k in ("primary_media_id", "pdf_media_id", "purchase_cost", "recommended_width_mm"):
+            if k in ("primary_media_id", "pdf_media_id"):
                 v = uq(v)
             setattr(pat, k, v)
     pat.version += 1
     db.commit()
-    return ser(pat)
+    return _serialize_patterns_bulk(db, user.id, [pat])[0]
+
+
+@router.post("/patterns/{item_id}/to-project")
+def pattern_to_project(item_id: str, body: PatternToProjectIn, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    pat = own(db, Pattern, user.id, item_id, "Выкройка")
+    cover_id = None
+    if pat.primary_media_id:
+        asset = db.get(MediaAsset, pat.primary_media_id)
+        if asset and asset.kind == "image":
+            cover_id = asset.id
+    proj_name = (body.name or "").strip() or pat.name
+    p = Project(
+        user_id=user.id,
+        name=proj_name,
+        project_type=pat.project_type or "Прочее",
+        size=body.size or "",
+        primary_media_id=cover_id,
+        status="planned",
+        hourly_rate=user.settings.hourly_rate if user.settings else None,
+    )
+    db.add(p)
+    db.flush()
+    db.add(ProjectPattern(
+        user_id=user.id,
+        project_id=p.id,
+        pattern_id=pat.id,
+        cost_share=body.cost_share,
+    ))
+    if body.material_id:
+        mat = own(db, Material, user.id, body.material_id, "Материал")
+        qty = body.planned_qty if (body.planned_qty is not None and body.planned_qty > 0) else (
+            _parse_usage_meters(pat.recommended_usage or "") or Decimal(0)
+        )
+        db.add(ProjectMaterial(
+            user_id=user.id,
+            project_id=p.id,
+            material_id=mat.id,
+            planned_qty=qty,
+            unit=mat.base_unit,
+        ))
+    db.commit()
+    return ser(p, project_extra(db, p))
 
 
 @router.delete("/patterns/{item_id}")
@@ -2845,18 +3392,32 @@ def delete_pattern(item_id: str, db: Session = Depends(get_db), user: User = Dep
 @router.post("/media/upload")
 async def upload_media(file: UploadFile = File(...), owner_type: str | None = None,
                        owner_id: str | None = None,
+                       replace_primary: bool = False,
                        db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = await file.read()
     asset = process_upload(user.id, data, file.filename or "upload",
                            owner_type=owner_type, owner_id=uq(owner_id))
     db.add(asset)
     db.flush()
-    primary_model = {"material": Material, "project": Project, "pattern": Pattern,
-                     "collection": Collection}.get(owner_type or "")
-    if primary_model and owner_id:
-        obj = db.get(primary_model, uq(owner_id))
-        if obj and getattr(obj, "user_id", None) == user.id and not getattr(obj, "primary_media_id", None):
-            obj.primary_media_id = asset.id
+    if owner_type == "pattern" and owner_id:
+        pat = db.get(Pattern, uq(owner_id))
+        if pat and pat.user_id == user.id:
+            if asset.kind == "pdf":
+                pat.pdf_media_id = asset.id
+                if pat.primary_media_id:
+                    old_primary = db.get(MediaAsset, pat.primary_media_id)
+                    if old_primary and old_primary.kind == "pdf":
+                        pat.primary_media_id = None
+            else:
+                pat.primary_media_id = asset.id
+    else:
+        primary_model = {"material": Material, "project": Project, "collection": Collection}.get(owner_type or "")
+        if primary_model and owner_id:
+            obj = db.get(primary_model, uq(owner_id))
+            if obj and getattr(obj, "user_id", None) == user.id and (
+                replace_primary or not getattr(obj, "primary_media_id", None)
+            ):
+                obj.primary_media_id = asset.id
     db.commit()
     return ser(asset, {"url": f"/api/v1/media/{asset.id}/content?variant=thumb"})
 
@@ -3492,7 +4053,7 @@ BACKUP_TABLES = [
     UserSettings, Category, StorageLocation, Tag, MediaAsset, Material, MaterialBatch,
     FabricCut, Project, ProjectMaterial, StockMovement, StockReservation, WorkStage,
     WorkSession, ProjectExpense, MaterialConsumption, ProjectCostSnapshot, Collection,
-    CollectionItem, Pattern, ProjectPattern, JournalEntry, ShoppingItem, Order, OrderProject,
+    CollectionItem, Pattern, ProjectPattern, JournalEntry, ShoppingItem, Client, Order, OrderProject,
 ]
 
 

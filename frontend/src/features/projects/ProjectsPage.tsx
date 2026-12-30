@@ -3,6 +3,7 @@ import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import SearchIcon from "@mui/icons-material/Search";
@@ -42,8 +43,9 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { parseDecimal } from "../../lib/decimal";
-import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
-import { toast, useMe, usePersistentState } from "../../lib/hooks";
+import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
+import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
+import { mutateOfflineSafe } from "../../lib/offline";
 import { apiUrl } from "../../platform";
 const loadOrdersSection = () => import("./OrdersSection");
 const OrdersSection = lazy(() =>
@@ -54,6 +56,7 @@ export function ProjectsPage() {
   const { t } = useTranslation();
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
+  const isSmUp = useMediaQuery(theme.breakpoints.up("sm"));
   const search = useSearch({ strict: false }) as {
     add?: string;
     tab?: string;
@@ -87,6 +90,8 @@ export function ProjectsPage() {
   const [size, setSize] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [cardMenu, setCardMenu] = useState<{ anchor: HTMLElement; project: AnyRec } | null>(null);
+  const [filterStatusOpen, setFilterStatusOpen] = useState(false);
+  const [statusProject, setStatusProject] = useState<AnyRec | null>(null);
 
   const preselectMaterialQuery = useQuery({
     queryKey: ["material", preselectMaterialId],
@@ -236,16 +241,18 @@ export function ProjectsPage() {
           />
 
           <Box
-            className="no-scrollbar"
             sx={{
               display: "flex",
-              gap: 1,
-              overflowX: { xs: "auto", md: "visible" },
-              flexWrap: { xs: "nowrap", md: "wrap" },
+              gap: { xs: 0.5, sm: 0.75 },
+              flexWrap: "wrap",
               pb: 0.25,
-              pr: { xs: 2.5, md: 0 },
-              WebkitMaskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
-              maskImage: { xs: "linear-gradient(to right, #000 90%, transparent 100%)", md: "none" },
+              "& .MuiChip-root": {
+                height: { xs: 30, sm: 32 },
+                fontSize: { xs: "0.75rem", sm: "0.8125rem" },
+              },
+              "& .MuiChip-label": {
+                px: { xs: 1, sm: 1.5 },
+              },
             }}
           >
             <Chip
@@ -259,31 +266,84 @@ export function ProjectsPage() {
               }}
               sx={{ flexShrink: 0 }}
             />
-            {Object.entries(PROJECT_STATUSES)
-              .filter(([k]) => k !== "archived")
-              .map(([k, v]) => (
+            {isSmUp ? (
+              <>
+                {Object.entries(PROJECT_STATUSES)
+                  .filter(([k]) => k !== "archived")
+                  .map(([k, v]) => (
+                    <Chip
+                      key={k}
+                      label={v}
+                      clickable
+                      color={!archived && status === k ? "primary" : "default"}
+                      variant={!archived && status === k ? "filled" : "outlined"}
+                      onClick={() => {
+                        setArchived(false);
+                        setStatus(status === k ? "" : k);
+                      }}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  ))}
                 <Chip
-                  key={k}
-                  label={v}
+                  icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+                  label={t("Архив")}
                   clickable
-                  color={!archived && status === k ? "primary" : "default"}
-                  variant={!archived && status === k ? "filled" : "outlined"}
+                  color={archived ? "primary" : "default"}
+                  variant={archived ? "filled" : "outlined"}
+                  onClick={() => setArchived((v) => !v)}
+                  sx={{ flexShrink: 0 }}
+                />
+              </>
+            ) : (
+              <>
+                <Chip
+                  label={PROJECT_STATUSES.in_progress}
+                  clickable
+                  color={!archived && status === "in_progress" ? "primary" : "default"}
+                  variant={!archived && status === "in_progress" ? "filled" : "outlined"}
                   onClick={() => {
                     setArchived(false);
-                    setStatus(status === k ? "" : k);
+                    setStatus(status === "in_progress" ? "" : "in_progress");
                   }}
                   sx={{ flexShrink: 0 }}
                 />
-              ))}
-            <Chip
-              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
-              label={t("Архив")}
-              clickable
-              color={archived ? "primary" : "default"}
-              variant={archived ? "filled" : "outlined"}
-              onClick={() => setArchived((v) => !v)}
-              sx={{ flexShrink: 0 }}
-            />
+                <Chip
+                  label={PROJECT_STATUSES.completed}
+                  clickable
+                  color={!archived && status === "completed" ? "primary" : "default"}
+                  variant={!archived && status === "completed" ? "filled" : "outlined"}
+                  onClick={() => {
+                    setArchived(false);
+                    setStatus(status === "completed" ? "" : "completed");
+                  }}
+                  sx={{ flexShrink: 0 }}
+                />
+                <Chip
+                  label={
+                    archived
+                      ? t("Архив")
+                      : status && status !== "in_progress" && status !== "completed"
+                        ? PROJECT_STATUSES[status] || status
+                        : t("Статус")
+                  }
+                  clickable
+                  color={
+                    archived || (status && status !== "in_progress" && status !== "completed")
+                      ? "primary"
+                      : "default"
+                  }
+                  variant={
+                    archived || (status && status !== "in_progress" && status !== "completed")
+                      ? "filled"
+                      : "outlined"
+                  }
+                  onClick={() => setFilterStatusOpen(true)}
+                  onDelete={() => setFilterStatusOpen(true)}
+                  deleteIcon={<ExpandMoreIcon fontSize="small" />}
+                  sx={{ flexShrink: 0, "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16 } }}
+                />
+              </>
+            )}
           </Box>
 
           {query.isPending ? (
@@ -345,7 +405,12 @@ export function ProjectsPage() {
                 const statusChip = (
                   <Chip
                     size="small"
+                    clickable
                     label={p.archived ? t("В архиве") : PROJECT_STATUSES[p.status] || p.status}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setStatusProject(p);
+                    }}
                     sx={{
                       height: 22,
                       fontSize: "0.7rem",
@@ -637,6 +702,95 @@ export function ProjectsPage() {
           </Typography>
         </Stack>
       </ResponsiveSheet>
+      {/* Мобильный выбор фильтра статуса изделий */}
+      {filterStatusOpen && (
+        <ResponsiveSheet
+          open
+          onClose={() => setFilterStatusOpen(false)}
+          title={t("Статус")}
+          maxWidth="xs"
+        >
+          <Stack spacing={0.5}>
+            {[
+              { key: "", label: t("Все статусы"), isArch: false },
+              ...Object.entries(PROJECT_STATUSES)
+                .filter(([k]) => k !== "archived")
+                .map(([k, v]) => ({ key: k, label: v, isArch: false })),
+              { key: "archived", label: t("Архив"), isArch: true },
+            ].map((opt) => {
+              const selected = opt.isArch ? archived : !archived && status === opt.key;
+              return (
+                <Button
+                  key={opt.key || "all"}
+                  fullWidth
+                  variant={selected ? "contained" : "text"}
+                  color={selected ? "primary" : "inherit"}
+                  onClick={() => {
+                    if (opt.isArch) {
+                      setArchived(true);
+                      setStatus("");
+                    } else {
+                      setArchived(false);
+                      setStatus(opt.key);
+                    }
+                    setFilterStatusOpen(false);
+                  }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                >
+                  {opt.label}
+                </Button>
+              );
+            })}
+          </Stack>
+        </ResponsiveSheet>
+      )}
+
+      {/* Быстрая смена статуса карточки изделия в 1 тап (строго разрешённые переходы) */}
+      {statusProject && (
+        <ResponsiveSheet
+          open
+          onClose={() => setStatusProject(null)}
+          title={statusProject.name}
+          maxWidth="xs"
+        >
+          <Stack spacing={0.5}>
+            {(ALLOWED_PROJECT_TRANSITIONS[statusProject.status] || []).map((nextStatus) => (
+              <Button
+                key={nextStatus}
+                fullWidth
+                variant="text"
+                color={nextStatus === "cancelled" ? "error" : nextStatus === "completed" ? "primary" : "inherit"}
+                onClick={async () => {
+                  const target = statusProject;
+                  setStatusProject(null);
+                  try {
+                    const res = await mutateOfflineSafe(
+                      "PATCH",
+                      `/api/v1/projects/${target.id}`,
+                      { status: nextStatus },
+                      t("Статус изделия"),
+                    );
+                    qc.invalidateQueries({ queryKey: ["projects"] });
+                    qc.invalidateQueries({ queryKey: ["project", target.id] });
+                    toast(
+                      res.queued
+                        ? t("queue.savedOffline")
+                        : `${t("Статус обновлён")}: ${PROJECT_STATUSES[nextStatus] || nextStatus}`,
+                      res.queued ? "info" : "success",
+                    );
+                  } catch (e) {
+                    toastError(e, t("common.error"));
+                  }
+                }}
+                sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+              >
+                {PROJECT_STATUSES[nextStatus] || nextStatus}
+              </Button>
+            ))}
+          </Stack>
+        </ResponsiveSheet>
+      )}
+
       <MobileFab
         label={tab === "orders" ? t("Заказ") : t("Изделие")}
         onClick={() => {

@@ -8,8 +8,10 @@ import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PauseIcon from "@mui/icons-material/Pause";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
@@ -55,6 +57,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { MobileBottomBar } from "../../components/MobileBottomBar";
+import { PatternFormSheet } from "../patterns/PatternFormSheet";
 
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -77,7 +80,7 @@ import {
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useUndoDelete } from "../../lib/useUndoDelete";
-import { apiUrl } from "../../platform";
+import { apiUrl, openExternal } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
 
 const SESSION_STATUS: Record<string, string> = {
@@ -519,6 +522,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [expenseAmount, setExpenseAmount] = useState("");
   const [patternId, setPatternId] = useState("");
   const [patternShare, setPatternShare] = useState("");
+  const [patternPickerOpen, setPatternPickerOpen] = useState(false);
+  const [newPatternOpen, setNewPatternOpen] = useState(false);
+  const [editPatternLink, setEditPatternLink] = useState<AnyRec | null>(null);
+  const [editPatternShareVal, setEditPatternShareVal] = useState("");
 
   const [journalText, setJournalText] = useState("");
   const [coverUpload, setCoverUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
@@ -805,7 +812,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   };
 
   return (
-    <Box sx={{ maxWidth: 1080, mx: "auto" }}>
+    <Box>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}>
         <Button
           startIcon={<ArrowBackIcon />}
@@ -1618,6 +1625,97 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 );
             })
           )}
+
+          {/* Компактная карточка выкройки прямо на 1-й вкладке «Материалы» */}
+          <Card>
+            <CardContent sx={{ p: { xs: 1.5, md: 2 }, "&:last-child": { pb: { xs: 1.5, md: 2 } } }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: visiblePatternLinks.length > 0 ? 1 : 0 }}>
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <PictureAsPdfOutlinedIcon fontSize="small" color={visiblePatternLinks.length > 0 ? "primary" : "action"} />
+                  <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                    {t("Выкройка")}
+                  </Typography>
+                </Stack>
+                {canEdit && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AddIcon fontSize="small" />}
+                    onClick={() => setPatternPickerOpen(true)}
+                    sx={{ whiteSpace: "nowrap" }}
+                  >
+                    {t("Выкройка")}
+                  </Button>
+                )}
+              </Stack>
+              {visiblePatternLinks.length === 0 ? (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                  {t("Привяжите выкройку, чтобы PDF и расход всегда были под рукой во время пошива.")}
+                </Typography>
+              ) : (
+                <Stack spacing={1}>
+                  {visiblePatternLinks.map((l: AnyRec) => {
+                    const patMeta = (patternsQuery.data || []).find((x: AnyRec) => x.id === l.pattern_id);
+                    const patName = l.pattern_name || patMeta?.name || t("Выкройка");
+                    const pdfUrl = l.pdf_media_url || patMeta?.pdf_media_url || null;
+                    const extUrl = l.url || patMeta?.url || "";
+                    const specs = [
+                      l.sizes || patMeta?.sizes ? `${t("Разм.")} ${l.sizes || patMeta?.sizes}` : "",
+                      l.recommended_usage || patMeta?.recommended_usage || "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <Box
+                        key={l.id}
+                        sx={{
+                          p: 1,
+                          borderRadius: "12px",
+                          bgcolor: theme.md3.surfaceContainerLow,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 1,
+                        }}
+                      >
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                            {patName}
+                          </Typography>
+                          {specs && (
+                            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                              {specs}
+                            </Typography>
+                          )}
+                        </Box>
+                        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                          {pdfUrl && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<PictureAsPdfOutlinedIcon fontSize="small" />}
+                              onClick={() => openExternal(apiUrl(pdfUrl))}
+                              sx={{ minHeight: 34, whiteSpace: "nowrap" }}
+                            >
+                              PDF
+                            </Button>
+                          )}
+                          {extUrl && (
+                            <IconButton
+                              size="small"
+                              aria-label={t("Открыть ссылку")}
+                              onClick={() => openExternal(extUrl)}
+                            >
+                              <OpenInNewIcon fontSize="small" />
+                            </IconButton>
+                          )}
+                        </Stack>
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              )}
+            </CardContent>
+          </Card>
         </Stack>
       )}
 
@@ -2185,12 +2283,22 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </CardContent>
           </Card>
 
-          {/* Выкройки с отвязкой */}
+          {/* Выкройки с отвязкой и быстрым выбором доли стоимости */}
           <Card>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-              <Typography variant="h4" sx={{ mb: 1.5 }}>
-                {t("Выкройки")}
-              </Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="h4">{t("Выкройки")}</Typography>
+                {canEdit && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    startIcon={<AddIcon fontSize="small" />}
+                    onClick={() => setNewPatternOpen(true)}
+                  >
+                    {t("Новая выкройка")}
+                  </Button>
+                )}
+              </Stack>
               {visiblePatternLinks.length === 0 ? (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                   {t("Выкройки не привязаны")}
@@ -2198,7 +2306,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
               ) : (
                 <List disablePadding sx={{ mb: 1.5 }}>
                   {visiblePatternLinks.map((l: AnyRec, i: number) => {
-                    const patName = (patternsQuery.data || []).find((x: AnyRec) => x.id === l.pattern_id)?.name || t("Выкройка");
+                    const patMeta = (patternsQuery.data || []).find((x: AnyRec) => x.id === l.pattern_id);
+                    const patName = l.pattern_name || patMeta?.name || t("Выкройка");
                     return (
                       <ListItem
                         key={l.id}
@@ -2206,23 +2315,35 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         disableGutters
                         secondaryAction={
                           canEdit ? (
-                            <IconButton
-                              size="small"
-                              color="default"
-                              aria-label={t("Отвязать выкройку?")}
-                              onClick={() =>
-                                scheduleDelete({
-                                  key: `pat:${l.id}`,
-                                  message: t("Выкройка «{{name}}» отвязана", { name: patName }),
-                                  commit: async () => {
-                                    await del(`/api/v1/projects/${id}/patterns/${l.id}`);
-                                    invalidate();
-                                  },
-                                })
-                              }
-                            >
-                              <DeleteOutlineIcon fontSize="small" />
-                            </IconButton>
+                            <Stack direction="row" spacing={0.25}>
+                              <IconButton
+                                size="small"
+                                aria-label={t("Изменить долю")}
+                                onClick={() => {
+                                  setEditPatternLink({ ...l, purchase_cost: l.purchase_cost ?? patMeta?.purchase_cost ?? null, pattern_name: patName });
+                                  setEditPatternShareVal(l.cost_share != null ? String(l.cost_share) : "");
+                                }}
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="default"
+                                aria-label={t("Отвязать выкройку?")}
+                                onClick={() =>
+                                  scheduleDelete({
+                                    key: `pat:${l.id}`,
+                                    message: t("Выкройка «{{name}}» отвязана", { name: patName }),
+                                    commit: async () => {
+                                      await del(`/api/v1/projects/${id}/patterns/${l.id}`);
+                                      invalidate();
+                                    },
+                                  })
+                                }
+                              >
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </Stack>
                           ) : null
                         }
                       >
@@ -2235,52 +2356,95 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   })}
                 </List>
               )}
-              {canEdit && (patternsQuery.data || []).length > 0 && (
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <FormControl size="small" fullWidth>
-                    <InputLabel id="link-pattern-label">{t("Выкройка")}</InputLabel>
-                    <Select
-                      labelId="link-pattern-label"
-                      label={t("Выкройка")}
-                      value={patternId}
-                      onChange={(e) => setPatternId(String(e.target.value))}
-                    >
-                      <MenuItem value="">{t("Выбрать выкройку")}</MenuItem>
-                      {(patternsQuery.data || []).map((x: AnyRec) => (
-                        <MenuItem key={x.id} value={x.id}>
-                          {x.name}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                  <TextField
-                    size="small"
-                    label={t("Доля, {{currency}}", { currency: curSym })}
-                    value={patternShare}
-                    onChange={(e) => setPatternShare(e.target.value)}
-                    slotProps={{ htmlInput: { inputMode: "decimal" } }}
-                    sx={{ width: { sm: 140 } }}
-                  />
-                  <Button
-                    variant="outlined"
-                    disabled={!patternId}
-                    onClick={async () => {
-                      const share = parseDecimal(patternShare);
-                      await post(`/api/v1/projects/${id}/patterns`, {
-                        pattern_id: patternId,
-                        cost_share: share !== null && share >= 0 ? String(share) : null,
-                      });
-                      setPatternId("");
-                      setPatternShare("");
-                      invalidate();
-                      toast(t("Выкройка привязана"));
-                    }}
-                    sx={{ flexShrink: 0, alignSelf: { xs: "flex-end", sm: "auto" } }}
-                  >
-                    {t("Привязать")}
-                  </Button>
-                </Stack>
-              )}
+              {canEdit && (patternsQuery.data || []).length > 0 && (() => {
+                const pickedPat = (patternsQuery.data || []).find((x: AnyRec) => x.id === patternId);
+                const fullCost = pickedPat?.purchase_cost != null ? Number(pickedPat.purchase_cost) : 0;
+                return (
+                  <Stack spacing={1.25}>
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                      <FormControl size="small" fullWidth>
+                        <InputLabel id="link-pattern-label">{t("Выкройка")}</InputLabel>
+                        <Select
+                          labelId="link-pattern-label"
+                          label={t("Выкройка")}
+                          value={patternId}
+                          onChange={(e) => setPatternId(String(e.target.value))}
+                        >
+                          <MenuItem value="">{t("Выбрать выкройку")}</MenuItem>
+                          {(patternsQuery.data || []).map((x: AnyRec) => (
+                            <MenuItem key={x.id} value={x.id}>
+                              {x.name}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                      <TextField
+                        size="small"
+                        label={t("Доля, {{currency}}", { currency: curSym })}
+                        value={patternShare}
+                        onChange={(e) => setPatternShare(e.target.value)}
+                        slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                        sx={{ width: { sm: 140 } }}
+                      />
+                      <Button
+                        variant="outlined"
+                        disabled={!patternId}
+                        onClick={async () => {
+                          const share = parseDecimal(patternShare);
+                          await post(`/api/v1/projects/${id}/patterns`, {
+                            pattern_id: patternId,
+                            cost_share: share !== null && share >= 0 ? String(share) : null,
+                          });
+                          setPatternId("");
+                          setPatternShare("");
+                          invalidate();
+                          toast(t("Выкройка привязана"));
+                        }}
+                        sx={{ flexShrink: 0, alignSelf: { xs: "flex-end", sm: "auto" } }}
+                      >
+                        {t("Привязать")}
+                      </Button>
+                    </Stack>
+                    {patternId && (
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                        <Chip
+                          size="small"
+                          clickable
+                          label={t("0 {{currency}} (своя)", { currency: curSym })}
+                          color={patternShare === "0" ? "primary" : "default"}
+                          variant={patternShare === "0" ? "filled" : "outlined"}
+                          onClick={() => setPatternShare("0")}
+                        />
+                        {fullCost > 0 && (
+                          <>
+                            <Chip
+                              size="small"
+                              clickable
+                              label={`${t("Вся")} (${money(fullCost)})`}
+                              onClick={() => setPatternShare(String(Math.round(fullCost)))}
+                              variant="outlined"
+                            />
+                            <Chip
+                              size="small"
+                              clickable
+                              label={`½ (${money(Math.round(fullCost / 2))})`}
+                              onClick={() => setPatternShare(String(Math.round(fullCost / 2)))}
+                              variant="outlined"
+                            />
+                            <Chip
+                              size="small"
+                              clickable
+                              label={`⅓ (${money(Math.round(fullCost / 3))})`}
+                              onClick={() => setPatternShare(String(Math.round(fullCost / 3)))}
+                              variant="outlined"
+                            />
+                          </>
+                        )}
+                      </Stack>
+                    )}
+                  </Stack>
+                );
+              })()}
             </CardContent>
           </Card>
         </Stack>
@@ -3366,6 +3530,136 @@ export function ProjectDetailPage({ id }: { id: string }) {
           )}
         </MobileBottomBar>
       )}
+
+      {/* Шторка выбора / создания выкройки (доступна на любой вкладке) */}
+      <ResponsiveSheet
+        open={patternPickerOpen}
+        onClose={() => setPatternPickerOpen(false)}
+        title={t("Привязать выкройку")}
+        maxWidth="xs"
+        footer={
+          <Button
+            variant="outlined"
+            fullWidth
+            startIcon={<AddIcon />}
+            onClick={() => {
+              setPatternPickerOpen(false);
+              setNewPatternOpen(true);
+            }}
+          >
+            {t("Новая выкройка")}
+          </Button>
+        }
+      >
+        {(patternsQuery.data || []).length === 0 ? (
+          <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
+            {t("Выкроек пока нет — создайте первую прямо сейчас.")}
+          </Typography>
+        ) : (
+          <Stack spacing={0.75}>
+            {(patternsQuery.data || []).map((pat: AnyRec) => {
+              const alreadyLinked = visiblePatternLinks.some((l: AnyRec) => l.pattern_id === pat.id);
+              return (
+                <Card key={pat.id} sx={{ bgcolor: theme.md3.surfaceContainerLow, opacity: alreadyLinked ? 0.6 : 1 }}>
+                  <CardActionArea
+                    disabled={alreadyLinked}
+                    onClick={async () => {
+                      await post(`/api/v1/projects/${id}/patterns`, {
+                        pattern_id: pat.id,
+                        cost_share: pat.purchase_cost != null ? String(pat.purchase_cost) : null,
+                      });
+                      setPatternPickerOpen(false);
+                      invalidate();
+                      toast(t("Выкройка привязана"));
+                    }}
+                    sx={{ px: 1.5, py: 1.1, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                        {pat.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap>
+                        {[pat.sizes ? `${t("Разм.")} ${pat.sizes}` : "", pat.recommended_usage || ""].filter(Boolean).join(" · ") || t("Выкройка")}
+                      </Typography>
+                    </Box>
+                    {alreadyLinked ? (
+                      <Chip size="small" label={t("Привязана")} />
+                    ) : pat.purchase_cost != null ? (
+                      <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, flexShrink: 0 }}>
+                        {money(pat.purchase_cost)}
+                      </Typography>
+                    ) : null}
+                  </CardActionArea>
+                </Card>
+              );
+            })}
+          </Stack>
+        )}
+      </ResponsiveSheet>
+
+      {/* Создание новой выкройки прямо из изделия с автопривязкой */}
+      <PatternFormSheet
+        open={newPatternOpen}
+        editing={null}
+        onClose={() => setNewPatternOpen(false)}
+        onSaved={async (saved) => {
+          if (!saved?.id) return;
+          await post(`/api/v1/projects/${id}/patterns`, {
+            pattern_id: saved.id,
+            cost_share: saved.purchase_cost != null ? String(saved.purchase_cost) : null,
+          });
+          invalidate();
+          toast(t("Выкройка создана и привязана"));
+        }}
+      />
+
+      {/* Редактирование доли стоимости уже привязанной выкройки */}
+      {editPatternLink && (() => {
+        const fullCost = editPatternLink.purchase_cost != null ? Number(editPatternLink.purchase_cost) : 0;
+        const saveShare = async (rawVal: string) => {
+          const parsed = parseDecimal(rawVal);
+          await patch(`/api/v1/projects/${id}/patterns/${editPatternLink.id}`, {
+            cost_share: parsed !== null && parsed >= 0 ? String(parsed) : null,
+          });
+          setEditPatternLink(null);
+          invalidate();
+          toast(t("Доля стоимости обновлена"));
+        };
+        return (
+          <ResponsiveSheet
+            open
+            onClose={() => setEditPatternLink(null)}
+            title={`${t("Доля выкройки")}: ${editPatternLink.pattern_name}`}
+            maxWidth="xs"
+            footer={
+              <Button variant="contained" fullWidth onClick={() => void saveShare(editPatternShareVal)}>
+                {t("Сохранить")}
+              </Button>
+            }
+          >
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                label={t("Доля, {{currency}}", { currency: curSym })}
+                value={editPatternShareVal}
+                onChange={(e) => setEditPatternShareVal(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                fullWidth
+              />
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                <Chip size="small" clickable label={t("0 {{currency}} (своя)", { currency: curSym })} onClick={() => void saveShare("0")} variant="outlined" />
+                {fullCost > 0 && (
+                  <>
+                    <Chip size="small" clickable label={`${t("Вся")} (${money(fullCost)})`} onClick={() => void saveShare(String(Math.round(fullCost)))} variant="outlined" />
+                    <Chip size="small" clickable label={`½ (${money(Math.round(fullCost / 2))})`} onClick={() => void saveShare(String(Math.round(fullCost / 2)))} variant="outlined" />
+                    <Chip size="small" clickable label={`⅓ (${money(Math.round(fullCost / 3))})`} onClick={() => void saveShare(String(Math.round(fullCost / 3)))} variant="outlined" />
+                  </>
+                )}
+              </Stack>
+            </Stack>
+          </ResponsiveSheet>
+        );
+      })()}
     </Box>
   );
 }

@@ -57,6 +57,7 @@ import { haptic } from "../platform";
 import { useAppTheme, type ThemeMode } from "../theme/ThemeProvider";
 import { Logo } from "./Logo";
 import { OnboardingDialog } from "./OnboardingDialog";
+import { PullToRefresh } from "./PullToRefresh";
 import { ResponsiveSheet } from "./ResponsiveSheet";
 import { ToastHost } from "./ToastHost";
 import { UploadProgressHost } from "./UploadProgressHost";
@@ -588,43 +589,6 @@ export function AppShell() {
 
             <Box sx={{ flex: 1 }} />
 
-            {!isDesktop && activeOrdersCount > 0 && pathname !== "/projects" && (
-              <Chip
-                clickable
-                size="small"
-                variant="outlined"
-                icon={<ReceiptLongOutlinedIcon sx={{ fontSize: 16 }} />}
-                label={
-                  <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
-                    {t("orders.title")}
-                    <Box component="span" sx={{ fontWeight: 700 }} className="tabular-nums">
-                      {activeOrdersCount}
-                    </Box>
-                    {overdueOrdersCount > 0 && (
-                      <Box
-                        component="span"
-                        aria-label={t("orders.overdue")}
-                        sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: theme.palette.error.main }}
-                      />
-                    )}
-                  </Box>
-                }
-                onMouseEnter={() => prefetchRoute("/orders")}
-                onTouchStart={() => prefetchRoute("/orders")}
-                onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
-                sx={{
-                  fontWeight: 500,
-                  height: 32,
-                  borderRadius: 99,
-                  flexShrink: 0,
-                  bgcolor: theme.palette.background.paper,
-                  borderColor: theme.md3.outlineVariant,
-                  color: theme.md3.onSurface,
-                  "& .MuiChip-icon": { color: theme.md3.onSurfaceVariant },
-                }}
-              />
-            )}
-
             {isDesktop && (
               <Button
                 variant={session ? "contained" : "outlined"}
@@ -710,11 +674,11 @@ export function AppShell() {
 
         <Container
           component="main"
-          maxWidth="lg"
+          maxWidth={false}
           sx={{
             flex: 1,
             pt: { xs: !isDesktop && isDetailRoute ? (online ? "calc(10px + env(safe-area-inset-top))" : 1.25) : 2, md: 3 },
-            px: { xs: 2, md: 3 },
+            px: { xs: 2, md: 3.5 },
             pb: {
               xs: `calc(${mobileBottomReserve}px + env(safe-area-inset-bottom))`,
               md: 6,
@@ -779,7 +743,9 @@ export function AppShell() {
               </IconButton>
             </Paper>
           )}
-          <Outlet />
+          <PullToRefresh enabled={!isDesktop && !isDetailRoute} onRefresh={() => qc.invalidateQueries()}>
+            <Outlet />
+          </PullToRefresh>
         </Container>
       </Box>
 

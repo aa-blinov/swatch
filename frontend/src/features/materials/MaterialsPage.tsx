@@ -72,6 +72,7 @@ export function MaterialsPage() {
   const [onlyStock, setOnlyStock] = usePersistentState("swatch.materials.stock", false);
   const [priceFrom, setPriceFrom] = usePersistentState("swatch.materials.priceFrom", "");
   const [priceTo, setPriceTo] = usePersistentState("swatch.materials.priceTo", "");
+  const [minFreePiece, setMinFreePiece] = usePersistentState("swatch.materials.minFreePiece", "");
   const [archived, setArchived] = usePersistentState("swatch.materials.archived", false);
   const [view, setView] = usePersistentState<"grid" | "list">("swatch.materials.view", "grid");
 
@@ -82,6 +83,7 @@ export function MaterialsPage() {
   const [draftStock, setDraftStock] = useState(false);
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
+  const [draftMinPiece, setDraftMinPiece] = useState("");
   const [draftArchived, setDraftArchived] = useState(false);
 
   const categories = useCategories();
@@ -100,6 +102,7 @@ export function MaterialsPage() {
   if (onlyStock) params.set("has_stock", "true");
   if (priceFrom) params.set("min_price", priceFrom.replace(",", "."));
   if (priceTo) params.set("max_price", priceTo.replace(",", "."));
+  if (minFreePiece) params.set("min_free_piece", minFreePiece.replace(",", "."));
   const queryParamsStr = params.toString();
 
   const query = useInfiniteQuery({
@@ -134,6 +137,7 @@ export function MaterialsPage() {
     (onlyStock ? 1 : 0) +
     (priceFrom ? 1 : 0) +
     (priceTo ? 1 : 0) +
+    (minFreePiece ? 1 : 0) +
     (sort !== "created_desc" ? 1 : 0) +
     (archived ? 1 : 0);
 
@@ -143,6 +147,7 @@ export function MaterialsPage() {
     setDraftStock(onlyStock);
     setDraftFrom(priceFrom);
     setDraftTo(priceTo);
+    setDraftMinPiece(minFreePiece);
     setDraftArchived(archived);
     setFilterOpen(true);
   };
@@ -153,6 +158,7 @@ export function MaterialsPage() {
     setOnlyStock(draftStock);
     setPriceFrom(draftFrom);
     setPriceTo(draftTo);
+    setMinFreePiece(draftMinPiece);
     setArchived(draftArchived);
     setFilterOpen(false);
   };
@@ -163,6 +169,7 @@ export function MaterialsPage() {
     setDraftStock(false);
     setDraftFrom("");
     setDraftTo("");
+    setDraftMinPiece("");
     setDraftArchived(false);
   };
 
@@ -541,6 +548,11 @@ export function MaterialsPage() {
                               ? `${t("Свободно")} ${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
                               : `${num(m.actual_qty)} ${unitLabel}`}
                         </Typography>
+                        {!outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01 && (
+                          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                            {t("до {{len}} м куском", { len: num(m.max_free_piece) })}
+                          </Typography>
+                        )}
                         {(hasPriceRange || m.unit_cost || m.archived || hasReserved) && (
                           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
                             {hasPriceRange ? (
@@ -698,6 +710,11 @@ export function MaterialsPage() {
                             ? `${t("Свободно")} ${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
                             : `${num(m.actual_qty)} ${unitLabel}`}
                       </Typography>
+                      {!outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01 && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                          {t("до {{len}} м куском", { len: num(m.max_free_piece) })}
+                        </Typography>
+                      )}
                       {hasPriceRange ? (
                         <Typography variant="caption" color="text.secondary" className="tabular-nums">
                           {num(m.min_unit_cost)}–{money(m.max_unit_cost)}/{rawUnit}
@@ -735,7 +752,12 @@ export function MaterialsPage() {
                   </Box>
                   <ListItemText
                     primary={m.name}
-                    secondary={`${num(m.free_qty)} ${unitLabel} ${t("свободно")}, ${num(m.actual_qty)} ${t("фактически")}`}
+                    secondary={
+                      `${num(m.free_qty)} ${unitLabel} ${t("свободно")}, ${num(m.actual_qty)} ${t("фактически")}` +
+                      (m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01
+                        ? ` · ${t("до {{len}} м куском", { len: num(m.max_free_piece) })}`
+                        : "")
+                    }
                     slotProps={{
                       primary: { sx: { fontWeight: 600 }, noWrap: true },
                       secondary: { noWrap: true },
@@ -809,6 +831,38 @@ export function MaterialsPage() {
           </FormControl>
           <Box>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              {t("Цельный отрез от, м")}
+            </Typography>
+            <Stack spacing={1}>
+              <TextField
+                size="small"
+                placeholder={t("Например: 2,2")}
+                value={draftMinPiece}
+                onChange={(e) => setDraftMinPiece(e.target.value)}
+                slotProps={{ htmlInput: { inputMode: "decimal", "aria-label": t("Цельный отрез от, м") } }}
+                fullWidth
+              />
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                {["1.5", "2", "3"].map((v) => {
+                  const active = draftMinPiece.replace(",", ".") === v;
+                  return (
+                    <Chip
+                      key={v}
+                      size="small"
+                      clickable
+                      label={`≥ ${v.replace(".", ",")} м`}
+                      color={active ? "primary" : "default"}
+                      variant={active ? "filled" : "outlined"}
+                      onClick={() => setDraftMinPiece(active ? "" : v)}
+                      sx={!active ? { bgcolor: theme.md3.surfaceContainerLow } : undefined}
+                    />
+                  );
+                })}
+              </Stack>
+            </Stack>
+          </Box>
+          <Box>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
               {t("Цена за единицу, {{currency}}", { currency: curSym })}
             </Typography>
             <Stack direction="row" spacing={1.5}>
@@ -835,6 +889,7 @@ export function MaterialsPage() {
               color={draftStock ? "primary" : "default"}
               variant={draftStock ? "filled" : "outlined"}
               onClick={() => setDraftStock((v) => !v)}
+              sx={!draftStock ? { bgcolor: theme.md3.surfaceContainerLow } : undefined}
             />
             <Chip
               label={t("Архив")}
@@ -842,6 +897,7 @@ export function MaterialsPage() {
               color={draftArchived ? "primary" : "default"}
               variant={draftArchived ? "filled" : "outlined"}
               onClick={() => setDraftArchived((v) => !v)}
+              sx={!draftArchived ? { bgcolor: theme.md3.surfaceContainerLow } : undefined}
             />
           </Stack>
         </Stack>

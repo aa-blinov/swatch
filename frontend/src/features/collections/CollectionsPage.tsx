@@ -12,6 +12,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import NotesIcon from "@mui/icons-material/Notes";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import SearchIcon from "@mui/icons-material/Search";
 import SyncIcon from "@mui/icons-material/Sync";
@@ -37,8 +38,6 @@ import Select from "@mui/material/Select";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -64,6 +63,7 @@ let lastPinterestAutoSyncMs = 0;
 
 const KIND_LABELS: Record<string, string> = {
   material: "Материал",
+  pattern: "Выкройка",
   media: "Фото",
   link: "Ссылка",
   note: "Заметка",
@@ -478,7 +478,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [syncingPinterest, setSyncingPinterest] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [tab, setTab] = useState<"material" | "photo" | "link" | "note">("material");
+  const [tab, setTab] = useState<"material" | "pattern" | "photo" | "link" | "note">("material");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
   const [linkError, setLinkError] = useState("");
@@ -486,6 +486,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [noteError, setNoteError] = useState("");
   const [pickerQ, setPickerQ] = useState("");
   const [pickerCat, setPickerCat] = useState("");
+  const [patternQ, setPatternQ] = useState("");
   const { isPending: isItemPending, scheduleDelete } = useUndoDelete();
   const [itemMenu, setItemMenu] = useState<{ anchor: HTMLElement; idx: number; id: string; url?: string; kind?: string } | null>(null);
   const [addingItem, setAddingItem] = useState(false);
@@ -504,11 +505,34 @@ export function CollectionDetailPage({ id }: { id: string }) {
     return ids;
   }, [c]);
 
+  const existingPatternIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const it of (c?.items || []) as AnyRec[]) {
+      if (it.kind === "pattern" && it.ref_id) ids.add(String(it.ref_id));
+    }
+    return ids;
+  }, [c]);
+
   const materials = useQuery({
     queryKey: ["materials-picker-all"],
     queryFn: () => get<AnyRec>("/api/v1/materials?page_size=200"),
     enabled: addOpen && tab === "material",
   });
+
+  const patternsQuery = useQuery({
+    queryKey: ["patterns"],
+    queryFn: () => get<AnyRec[]>("/api/v1/patterns"),
+    enabled: addOpen && tab === "pattern",
+  });
+
+  const filteredPatterns = useMemo(() => {
+    const list = patternsQuery.data || [];
+    const needle = patternQ.trim().toLocaleLowerCase();
+    if (!needle) return list;
+    return list.filter((pat: AnyRec) =>
+      [pat.name, pat.project_type, pat.sizes, pat.author].join(" ").toLocaleLowerCase().includes(needle),
+    );
+  }, [patternsQuery.data, patternQ]);
 
   const topCats = useMemo(
     () => (categories.data || []).filter((cat: AnyRec) => !cat.parent_id),
@@ -829,16 +853,71 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 {/* Тело элемента: компактное без лишних заглушек, заметка видна целиком */}
                 {it.thumb_url ? (
                   <Box
-                    sx={{ cursor: it.kind === "material" && it.ref_id ? "pointer" : "default" }}
+                    sx={{
+                      position: "relative",
+                      cursor:
+                        ((it.kind === "material" || it.kind === "project") && it.ref_id) ||
+                        (it.kind === "pattern" && (it.pdf_url || it.pattern_url))
+                          ? "pointer"
+                          : "default",
+                    }}
                     onClick={() => {
                       if (it.kind === "material" && it.ref_id) {
                         void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
                       } else if (it.kind === "project" && it.ref_id) {
                         void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
+                      } else if (it.kind === "pattern" && (it.pdf_url || it.pattern_url)) {
+                        openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
                       }
                     }}
                   >
                     <SwatchImage src={it.thumb_url} alt={it.ref_name || t("Элемент идеи")} aspectRatio="4 / 3" />
+                    {it.kind === "pattern" && it.pdf_url && (
+                      <Chip
+                        size="small"
+                        icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
+                        label="PDF"
+                        sx={{
+                          position: "absolute",
+                          top: 8,
+                          left: 8,
+                          height: 22,
+                          fontSize: "0.68rem",
+                          fontWeight: 600,
+                          bgcolor: theme.palette.background.paper,
+                          color: theme.md3.onSurface,
+                        }}
+                      />
+                    )}
+                  </Box>
+                ) : it.kind === "pattern" ? (
+                  <Box
+                    onClick={() => {
+                      if (it.pdf_url || it.pattern_url) {
+                        openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
+                      }
+                    }}
+                    sx={{
+                      minHeight: 112,
+                      p: 1.5,
+                      flex: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "center",
+                      gap: 0.5,
+                      bgcolor: theme.md3.surfaceContainerLow,
+                      cursor: it.pdf_url || it.pattern_url ? "pointer" : "default",
+                    }}
+                  >
+                    <PictureAsPdfOutlinedIcon fontSize="small" color={it.pdf_url ? "primary" : "action"} />
+                    <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
+                      {it.ref_name || it.title}
+                    </Typography>
+                    {(it.sizes || it.recommended_usage) && (
+                      <Typography variant="caption" color="text.secondary">
+                        {[it.sizes, it.recommended_usage].filter(Boolean).join(" · ")}
+                      </Typography>
+                    )}
                   </Box>
                 ) : it.kind === "link" ? (
                   <Box
@@ -1025,20 +1104,40 @@ export function CollectionDetailPage({ id }: { id: string }) {
       {/* Добавить элемент */}
       <ResponsiveSheet open={addOpen} onClose={() => setAddOpen(false)} title={t("Элемент идеи")}>
         <Stack spacing={2}>
-          <ToggleButtonGroup
-            exclusive
-            fullWidth
-            size="small"
-            value={tab}
-            onChange={(_e, next) => {
-              if (next) setTab(next);
+          <Box
+            className="no-scrollbar"
+            sx={{
+              display: "flex",
+              gap: 0.5,
+              overflowX: "auto",
+              pb: 0.25,
+              "& .MuiChip-root": { height: 30, fontSize: "0.75rem" },
+              "& .MuiChip-label": { px: 0.9 },
             }}
           >
-            <ToggleButton value="material">{t("Материал")}</ToggleButton>
-            <ToggleButton value="photo">{t("Фото")}</ToggleButton>
-            <ToggleButton value="link">{t("Ссылка")}</ToggleButton>
-            <ToggleButton value="note">{t("Заметка")}</ToggleButton>
-          </ToggleButtonGroup>
+            {([
+              ["material", t("Материал")],
+              ["pattern", t("Выкройка")],
+              ["photo", t("Фото")],
+              ["link", t("Ссылка")],
+              ["note", t("Заметка")],
+            ] as const).map(([val, label]) => (
+              <Chip
+                key={val}
+                label={label}
+                clickable
+                color={tab === val ? "primary" : "default"}
+                variant={tab === val ? "filled" : "outlined"}
+                onClick={() => setTab(val)}
+                sx={{
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                  fontWeight: 500,
+                  ...(tab !== val ? { bgcolor: theme.md3.surfaceContainerLow } : {}),
+                }}
+              />
+            ))}
+          </Box>
 
           {tab === "material" && (
             <Stack spacing={1.5}>
@@ -1135,6 +1234,106 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   <Grid size={{ xs: 12 }}>
                     <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 3 }}>
                       {t("Ничего не найдено")}
+                    </Typography>
+                  </Grid>
+                )}
+              </Grid>
+            </Stack>
+          )}
+
+          {tab === "pattern" && (
+            <Stack spacing={1.5}>
+              <TextField
+                size="small"
+                placeholder={t("Поиск выкройки…")}
+                value={patternQ}
+                onChange={(e) => setPatternQ(e.target.value)}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" color="action" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
+              <Grid container spacing={1} sx={{ maxHeight: "48dvh", overflowY: "auto" }}>
+                {filteredPatterns.map((pat: AnyRec) => {
+                  const alreadyAdded = existingPatternIds.has(String(pat.id));
+                  const hasCover = Boolean(pat.primary_media_url && pat.primary_media_kind !== "pdf");
+                  const hasPdf = Boolean(pat.pdf_media_url || pat.primary_media_kind === "pdf");
+                  return (
+                    <Grid key={pat.id} size={{ xs: 4 }}>
+                      <Card sx={{ height: "100%", opacity: alreadyAdded ? 0.65 : 1 }}>
+                        <CardActionArea
+                          disabled={alreadyAdded || addingItem}
+                          onClick={async () => {
+                            if (addingItemRef.current || alreadyAdded) return;
+                            addingItemRef.current = true;
+                            setAddingItem(true);
+                            try {
+                              await post(`/api/v1/collections/${id}/items`, {
+                                kind: "pattern",
+                                ref_id: pat.id,
+                                title: pat.name,
+                              });
+                              setAddOpen(false);
+                              invalidate();
+                            } finally {
+                              addingItemRef.current = false;
+                              setAddingItem(false);
+                            }
+                          }}
+                        >
+                          <Box sx={{ position: "relative" }}>
+                            <SwatchImage
+                              src={hasCover ? pat.primary_media_url : null}
+                              alt={pat.name}
+                              aspectRatio="4 / 5"
+                              isPdf={!hasCover && hasPdf}
+                            />
+                            {alreadyAdded && (
+                              <Chip
+                                size="small"
+                                label={t("Уже в идее")}
+                                sx={{
+                                  position: "absolute",
+                                  top: 4,
+                                  left: 4,
+                                  height: 20,
+                                  fontSize: "0.625rem",
+                                  fontWeight: 600,
+                                  bgcolor: theme.md3.primaryContainer,
+                                  color: theme.md3.onPrimaryContainer,
+                                }}
+                              />
+                            )}
+                          </Box>
+                          <Box sx={{ p: 0.75 }}>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 600,
+                                display: "-webkit-box",
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                                lineHeight: 1.25,
+                              }}
+                            >
+                              {pat.name}
+                            </Typography>
+                          </Box>
+                        </CardActionArea>
+                      </Card>
+                    </Grid>
+                  );
+                })}
+                {filteredPatterns.length === 0 && (
+                  <Grid size={{ xs: 12 }}>
+                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 3 }}>
+                      {(patternsQuery.data || []).length === 0 ? t("Выкроек пока нет — добавьте их в Профиле.") : t("Ничего не найдено")}
                     </Typography>
                   </Grid>
                 )}

@@ -1,13 +1,18 @@
 import AddIcon from "@mui/icons-material/Add";
 import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined";
+import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
 import SearchIcon from "@mui/icons-material/Search";
+import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
+import ShareOutlinedIcon from "@mui/icons-material/ShareOutlined";
+import StraightenOutlinedIcon from "@mui/icons-material/StraightenOutlined";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -21,6 +26,9 @@ import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import InputLabel from "@mui/material/InputLabel";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Skeleton from "@mui/material/Skeleton";
@@ -45,6 +53,15 @@ import { parseDecimal } from "../../lib/decimal";
 import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, money } from "../../lib/format";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import {
+  buildOrderClientMessage,
+  buildOrderShareText,
+  buildTelegramUrl,
+  buildWhatsAppUrl,
+  downloadOrderIcs,
+  shareOrCopy,
+} from "../../lib/share";
+import { ClientSheet } from "../clients/ClientSheet";
 
 const ACTIVE_STATUSES = ["new", "confirmed", "waiting_materials", "in_work", "ready"];
 
@@ -90,6 +107,13 @@ export function OrdersSection({
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
+  const [quickStatusOrder, setQuickStatusOrder] = useState<AnyRec | null>(null);
+  const [orderMenu, setOrderMenu] = useState<{ anchor: HTMLElement; order: AnyRec } | null>(null);
+  const [clientSheetTarget, setClientSheetTarget] = useState<{
+    clientId?: string | null;
+    name: string;
+    contact?: string;
+  } | null>(null);
   const [editing, setEditing] = useState<AnyRec | null>(null);
   const [confirmPayOrder, setConfirmPayOrder] = useState<AnyRec | null>(null);
   const [partialOrderId, setPartialOrderId] = useState<string | null>(null);
@@ -104,6 +128,7 @@ export function OrdersSection({
   const [newProjSize, setNewProjSize] = useState("");
   const [newProjError, setNewProjError] = useState("");
 
+  const [clientId, setClientId] = useState<string | null>(null);
   const [client, setClient] = useState("");
   const [contact, setContact] = useState("");
   const [description, setDescription] = useState("");
@@ -140,6 +165,23 @@ export function OrdersSection({
     queryFn: () => get<AnyRec>("/api/v1/projects?page_size=100"),
     enabled: sheetOpen || !!createProjOrder,
   });
+  const clientsQuery = useQuery({
+    queryKey: ["clients"],
+    queryFn: () => get<AnyRec[]>("/api/v1/clients"),
+    enabled: sheetOpen,
+  });
+  const clientSuggestions = useMemo(() => {
+    const all = clientsQuery.data || [];
+    const needle = client.trim().toLocaleLowerCase();
+    if (!needle) return all.slice(0, 5);
+    return all
+      .filter(
+        (cl) =>
+          cl.name.toLocaleLowerCase().includes(needle) &&
+          cl.name.toLocaleLowerCase() !== needle,
+      )
+      .slice(0, 5);
+  }, [clientsQuery.data, client]);
   const projects: AnyRec[] = projectsQuery.data?.items || [];
   const projectTypes: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
@@ -174,6 +216,7 @@ export function OrdersSection({
   };
 
   const resetForm = () => {
+    setClientId(null);
     setClient("");
     setContact("");
     setDescription("");
@@ -234,6 +277,7 @@ export function OrdersSection({
 
   const openEdit = (o: AnyRec) => {
     setEditing(o);
+    setClientId(o.client_id || null);
     setClient(o.client_name || "");
     setContact(o.contact || "");
     setDescription(o.description || "");
@@ -309,6 +353,7 @@ export function OrdersSection({
     setErrors(next);
     if (Object.keys(next).length) return;
     save.mutate({
+      client_id: clientId || null,
       client_name: client.trim(),
       contact: contact.trim(),
       description: description.trim(),
@@ -520,9 +565,11 @@ export function OrdersSection({
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
             const hasBalance = activeOrder && o.total_price != null && Number(o.balance_due) > 0;
-            const cLink = contactHref(String(o.contact || ""));
-            const hasCostBasis = o.profit_basis === "snapshot" || Number(o.planned_cost || 0) > 0;
             const ordCur = o.currency || "KZT";
+            const cLink = contactHref(String(o.contact || ""));
+            const waUrl = buildWhatsAppUrl(String(o.contact || ""), buildOrderClientMessage(o, ordCur));
+            const tgUrl = buildTelegramUrl(String(o.contact || ""));
+            const hasCostBasis = o.profit_basis === "snapshot" || Number(o.planned_cost || 0) > 0;
 
             return (
               <Card
@@ -538,54 +585,151 @@ export function OrdersSection({
                   {/* Шапка карточки */}
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Box sx={{ minWidth: 0, flex: 1 }}>
-                      <Typography variant="h3" noWrap>
-                        {o.client_name}
-                      </Typography>
-                      {o.contact &&
-                        (cLink ? (
-                          <Link
-                            href={cLink.href}
-                            target={cLink.external ? "_blank" : undefined}
-                            rel={cLink.external ? "noreferrer" : undefined}
-                            variant="body2"
-                          >
-                            {o.contact}
-                          </Link>
-                        ) : (
-                          <Typography variant="body2" color="text.secondary">
-                            {o.contact}
+                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+                        <Box
+                          component="button"
+                          type="button"
+                          onClick={() =>
+                            setClientSheetTarget({
+                              clientId: o.client_id || null,
+                              name: o.client_name,
+                              contact: o.contact || "",
+                            })
+                          }
+                          sx={{
+                            border: 0,
+                            bgcolor: "transparent",
+                            p: 0,
+                            m: 0,
+                            textAlign: "left",
+                            color: "inherit",
+                            cursor: "pointer",
+                            minWidth: 0,
+                            maxWidth: "100%",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 0.5,
+                            "&:hover .client-name-text": { textDecoration: "underline" },
+                          }}
+                        >
+                          <Typography className="client-name-text" variant="h3" noWrap>
+                            {o.client_name}
                           </Typography>
-                        ))}
+                          {o.client_has_measurements && (
+                            <StraightenOutlinedIcon
+                              aria-label={t("Есть мерки")}
+                              sx={{ fontSize: 15, color: theme.palette.primary.main, flexShrink: 0 }}
+                            />
+                          )}
+                        </Box>
+                      </Stack>
+                      {o.contact && (
+                        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+                          {cLink ? (
+                            <Link
+                              href={cLink.href}
+                              target={cLink.external ? "_blank" : undefined}
+                              rel={cLink.external ? "noreferrer" : undefined}
+                              variant="body2"
+                              noWrap
+                            >
+                              {o.contact}
+                            </Link>
+                          ) : (
+                            <Typography variant="body2" color="text.secondary" noWrap>
+                              {o.contact}
+                            </Typography>
+                          )}
+                          {waUrl && (
+                            <IconButton
+                              size="small"
+                              component="a"
+                              href={waUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={t("Написать в WhatsApp")}
+                              sx={{ p: 0.25, color: theme.md3.success }}
+                            >
+                              <ChatOutlinedIcon sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          )}
+                          {tgUrl && !waUrl && (
+                            <IconButton
+                              size="small"
+                              component="a"
+                              href={tgUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={t("Написать в Telegram")}
+                              sx={{ p: 0.25, color: theme.palette.primary.main }}
+                            >
+                              <SendOutlinedIcon sx={{ fontSize: 15 }} />
+                            </IconButton>
+                          )}
+                        </Stack>
+                      )}
                       {o.description && (
                         <Typography variant="body2" color="text.secondary" noWrap={!isSmUp} sx={{ mt: 0.25 }}>
                           {o.description}
                         </Typography>
                       )}
                     </Box>
-                    <IconButton aria-label={t("orders.edit")} onClick={() => openEdit(o)} size="small">
-                      <EditOutlinedIcon fontSize="small" />
+                    <IconButton
+                      aria-label={t("Действия")}
+                      onClick={(e) => setOrderMenu({ anchor: e.currentTarget, order: o })}
+                      size="small"
+                    >
+                      <MoreVertIcon fontSize="small" />
                     </IconButton>
                   </Stack>
 
-                  {/* Статус и срок: ровно один чип + дата справа */}
+                  {/* Статус и срок: кликабельный чип быстрой смены статуса + дата справа */}
                   <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.35 }}>
                     {isOverdue(o) ? (
                       <Chip
                         size="small"
+                        clickable={!o.archived}
+                        onClick={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                         label={t("orders.overdue")}
-                        sx={{ height: 24, bgcolor: theme.md3.errorContainer, color: theme.md3.onErrorContainer, fontWeight: 600 }}
+                        deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
+                        onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
+                        sx={{
+                          height: 24,
+                          bgcolor: theme.md3.errorContainer,
+                          color: theme.md3.onErrorContainer,
+                          fontWeight: 600,
+                          "& .MuiChip-deleteIcon": { color: theme.md3.onErrorContainer, ml: -0.5, mr: 0.25 },
+                        }}
                       />
                     ) : isDueSoon(o) ? (
                       <Chip
                         size="small"
+                        clickable={!o.archived}
+                        onClick={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                         label={t("orders.dueSoon")}
-                        sx={{ height: 24, bgcolor: theme.md3.warningContainer, color: theme.md3.onWarningContainer, fontWeight: 600 }}
+                        deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
+                        onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
+                        sx={{
+                          height: 24,
+                          bgcolor: theme.md3.warningContainer,
+                          color: theme.md3.onWarningContainer,
+                          fontWeight: 600,
+                          "& .MuiChip-deleteIcon": { color: theme.md3.onWarningContainer, ml: -0.5, mr: 0.25 },
+                        }}
                       />
                     ) : (
                       <Chip
                         size="small"
+                        clickable={!o.archived}
+                        onClick={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                         label={ORDER_STATUSES[o.status] || o.status}
-                        sx={{ height: 24, bgcolor: theme.md3.surfaceContainer }}
+                        deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
+                        onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
+                        sx={{
+                          height: 24,
+                          bgcolor: theme.md3.surfaceContainer,
+                          "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.25 },
+                        }}
                       />
                     )}
                     {o.deadline && (
@@ -1234,17 +1378,39 @@ export function OrdersSection({
         }
       >
         <Stack spacing={2}>
-          <TextField
-            label={t("orders.client")}
-            value={client}
-            onChange={(e) => {
-              setClient(e.target.value);
-              setErrors((x) => ({ ...x, client: undefined }));
-            }}
-            error={!!errors.client}
-            helperText={errors.client}
-            fullWidth
-          />
+          <Box>
+            <TextField
+              label={t("orders.client")}
+              value={client}
+              onChange={(e) => {
+                setClient(e.target.value);
+                setClientId(null);
+                setErrors((x) => ({ ...x, client: undefined }));
+              }}
+              error={!!errors.client}
+              helperText={errors.client}
+              fullWidth
+            />
+            {!editing && clientSuggestions.length > 0 && (
+              <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.5, overflowX: "auto", mt: 0.75, pb: 0.25 }}>
+                {clientSuggestions.map((cl) => (
+                  <Chip
+                    key={cl.id}
+                    size="small"
+                    clickable
+                    label={cl.name}
+                    onClick={() => {
+                      setClientId(cl.id);
+                      setClient(cl.name);
+                      if (cl.contact && !contact.trim()) setContact(cl.contact);
+                      setErrors((x) => ({ ...x, client: undefined }));
+                    }}
+                    sx={{ flexShrink: 0, bgcolor: theme.md3.surfaceContainerLow }}
+                  />
+                ))}
+              </Box>
+            )}
+          </Box>
           <TextField
             label={t("orders.contact")}
             placeholder="+7 701 555-12-34 / @username"
@@ -1401,6 +1567,156 @@ export function OrdersSection({
         </Stack>
       </ResponsiveSheet>
       )}
+
+      {/* Компактное меню карточки заказа */}
+      <Menu
+        anchorEl={orderMenu?.anchor || null}
+        open={Boolean(orderMenu)}
+        onClose={() => setOrderMenu(null)}
+      >
+        {orderMenu && (
+          <MenuItem
+            onClick={() => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              openEdit(target);
+            }}
+          >
+            <ListItemIcon>
+              <EditOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("orders.edit")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu && (
+          <MenuItem
+            onClick={() => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              setClientSheetTarget({
+                clientId: target.client_id || null,
+                name: target.client_name,
+                contact: target.contact || "",
+              });
+            }}
+          >
+            <ListItemIcon>
+              <StraightenOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Мерки и история клиента")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu && (
+          <MenuItem
+            onClick={() => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              void shareOrCopy(
+                `${t("Заказ")}: ${target.client_name}`,
+                buildOrderShareText(target, target.currency || "KZT"),
+                t("Сводка заказа скопирована"),
+              );
+            }}
+          >
+            <ListItemIcon>
+              <ShareOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Поделиться расчётом")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu?.order.deadline && (
+          <MenuItem
+            onClick={() => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              downloadOrderIcs(target, target.currency || "KZT");
+            }}
+          >
+            <ListItemIcon>
+              <CalendarTodayOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("В календарь (.ics)")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu && (
+          <MenuItem
+            onClick={async () => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              await patch(`/api/v1/orders/${target.id}`, { archived: !target.archived });
+              invalidate();
+              toast(target.archived ? t("orders.restored") : t("orders.archived"));
+            }}
+          >
+            <ListItemIcon>
+              {orderMenu.order.archived ? <RestoreFromTrashOutlinedIcon fontSize="small" /> : <ArchiveOutlinedIcon fontSize="small" />}
+            </ListItemIcon>
+            <ListItemText>{orderMenu.order.archived ? t("orders.restore") : t("orders.archive")}</ListItemText>
+          </MenuItem>
+        )}
+      </Menu>
+
+      {/* Быстрая смена статуса заказа в 1 тап */}
+      {quickStatusOrder && (
+        <ResponsiveSheet
+          open
+          onClose={() => setQuickStatusOrder(null)}
+          title={`${t("Статус заказа")}: ${quickStatusOrder.client_name}`}
+          maxWidth="xs"
+        >
+          <Stack spacing={0.5}>
+            {Object.entries(ORDER_STATUSES).map(([k, v]) => {
+              const selected = quickStatusOrder.status === k;
+              return (
+                <Button
+                  key={k}
+                  fullWidth
+                  variant={selected ? "contained" : "text"}
+                  color={k === "cancelled" ? "error" : selected ? "primary" : "inherit"}
+                  onClick={async () => {
+                    const target = quickStatusOrder;
+                    setQuickStatusOrder(null);
+                    if (target.status === k) return;
+                    try {
+                      const res = await mutateOfflineSafe(
+                        "PATCH",
+                        `/api/v1/orders/${target.id}`,
+                        { status: k },
+                        `${t("Статус заказа")}: ${target.client_name}`,
+                      );
+                      invalidate();
+                      toast(
+                        res.queued ? t("queue.savedOffline") : `${t("Статус обновлён")}: ${v}`,
+                        res.queued ? "info" : "success",
+                      );
+                    } catch (e) {
+                      toastError(e, t("common.error"));
+                    }
+                  }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                >
+                  {v}
+                </Button>
+              );
+            })}
+          </Stack>
+        </ResponsiveSheet>
+      )}
+
+      {/* Карточка клиента: мерки и история заказов */}
+      <ClientSheet
+        open={Boolean(clientSheetTarget)}
+        clientId={clientSheetTarget?.clientId}
+        fallbackName={clientSheetTarget?.name}
+        fallbackContact={clientSheetTarget?.contact}
+        onClose={() => setClientSheetTarget(null)}
+        onSelectOrder={(oid) => {
+          setStatus("");
+          setSpecialFilter("");
+          setQ("");
+          setHighlightedOrderId(oid);
+        }}
+      />
     </Stack>
   );
 }

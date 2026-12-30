@@ -2,6 +2,7 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
@@ -13,7 +14,10 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
+import SearchIcon from "@mui/icons-material/Search";
+import ShareOutlinedIcon from "@mui/icons-material/ShareOutlined";
 import StorageOutlinedIcon from "@mui/icons-material/StorageOutlined";
 import WifiOffOutlinedIcon from "@mui/icons-material/WifiOffOutlined";
 import Accordion from "@mui/material/Accordion";
@@ -33,6 +37,7 @@ import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import InputLabel from "@mui/material/InputLabel";
 import LinearProgress from "@mui/material/LinearProgress";
 import List from "@mui/material/List";
@@ -69,6 +74,9 @@ import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { PinterestIntegrationPanel } from "../collections/PinterestIntegrationPanel";
+import { PatternDetailSheet } from "../patterns/PatternDetailSheet";
+import { PatternFormSheet } from "../patterns/PatternFormSheet";
+import { buildShoppingShareText, relativeDaysLabel, shareOrCopy, shareOrDownloadBackup } from "../../lib/share";
 
 const TABS = [
   ["stats", "Итоги"],
@@ -826,9 +834,26 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
         </Box>
       )}
       <Box>
-        <Typography variant="h3" sx={{ mb: 1.5 }}>
-          {t("Не хватает для изделий")}
-        </Typography>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
+          <Typography variant="h3">{t("Не хватает для изделий")}</Typography>
+          {(deficits.length > 0 || manualItems.some((i) => i.status !== "purchased")) && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<ShareOutlinedIcon fontSize="small" />}
+              onClick={() =>
+                void shareOrCopy(
+                  t("Список покупок"),
+                  buildShoppingShareText(deficits, manualItems),
+                  t("Список покупок скопирован"),
+                )
+              }
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+            >
+              {t("Поделиться")}
+            </Button>
+          )}
+        </Stack>
         {deficits.length === 0 ? (
           <Card>
             <CardContent>
@@ -1162,168 +1187,182 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
 
 function PatternsTab() {
   const { t } = useTranslation();
+  const theme = useTheme();
   const qc = useQueryClient();
-  const curSym = currencySymbol();
   const q = useQuery({ queryKey: ["patterns"], queryFn: () => get<AnyRec[]>("/api/v1/patterns") });
 
-  const [open, setOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<AnyRec | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [searchQ, setSearchQ] = useState("");
   const { isPending: isPatternPending, scheduleDelete: schedulePatternDelete } = useUndoDelete();
-  const [file, setFile] = useState<File | null>(null);
-  const [form, setForm] = useState({
-    name: "",
-    project_type: "",
-    author: "",
-    sizes: "",
-    purchase_cost: "",
-    recommended_usage: "",
-    recommended_width_cm: "",
-    recommended_materials: "",
-    url: "",
-    notes: "",
-  });
 
   const openCreate = () => {
     setEditing(null);
-    setForm({
-      name: "",
-      project_type: "",
-      author: "",
-      sizes: "",
-      purchase_cost: "",
-      recommended_usage: "",
-      recommended_width_cm: "",
-      recommended_materials: "",
-      url: "",
-      notes: "",
-    });
-    setFile(null);
-    setOpen(true);
+    setFormOpen(true);
   };
 
   const openEdit = (p: AnyRec) => {
     setEditing(p);
-    setForm({
-      name: p.name || "",
-      project_type: p.project_type || "",
-      author: p.author || "",
-      sizes: p.sizes || "",
-      purchase_cost: p.purchase_cost != null ? String(p.purchase_cost) : "",
-      recommended_usage: p.recommended_usage || "",
-      recommended_width_cm: p.recommended_width_mm ? String(Math.round(p.recommended_width_mm / 10)) : "",
-      recommended_materials: p.recommended_materials || "",
-      url: p.url || "",
-      notes: p.notes || "",
-    });
-    setFile(null);
-    setOpen(true);
+    setFormOpen(true);
   };
 
-  const savePattern = async () => {
-    if (!form.name.trim()) return;
-    const payload = {
-      name: form.name.trim(),
-      project_type: form.project_type,
-      author: form.author,
-      sizes: form.sizes,
-      purchase_cost: parseDecimal(form.purchase_cost) != null ? String(parseDecimal(form.purchase_cost)) : null,
-      recommended_usage: form.recommended_usage,
-      recommended_width_mm: parseDecimal(form.recommended_width_cm)
-        ? Math.round((parseDecimal(form.recommended_width_cm) || 0) * 10)
-        : null,
-      recommended_materials: form.recommended_materials,
-      url: form.url,
-      notes: form.notes,
-      primary_media_id: editing?.primary_media_id || null,
-    };
-    const saved = editing
-      ? await patch<AnyRec>(`/api/v1/patterns/${editing.id}`, payload)
-      : await post<AnyRec>("/api/v1/patterns", payload);
-    if (file) await uploadMedia(file, "pattern", saved.id);
-    setOpen(false);
-    qc.invalidateQueries({ queryKey: ["patterns"] });
-    toast(editing ? t("Выкройка обновлена") : t("Выкройка сохранена"));
-  };
+  const allPatterns = (q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`));
+  const visiblePatterns = searchQ.trim()
+    ? allPatterns.filter((p) => {
+        const hay = `${p.name} ${p.project_type || ""} ${p.sizes || ""} ${p.author || ""} ${p.notes || ""}`.toLowerCase();
+        return hay.includes(searchQ.trim().toLowerCase());
+      })
+    : allPatterns;
 
   return (
     <Stack spacing={2}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5}>
         <Typography variant="body2" color="text.secondary">
-          {t("Купленные и собственные выкройки можно использовать в нескольких изделиях.")}
+          {t("Храните фото, PDF, расход и запускайте изделия прямо из выкройки.")}
         </Typography>
-        <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={openCreate} sx={{ flexShrink: 0 }}>
+        <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={openCreate} sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>
           {t("Выкройка")}
         </Button>
       </Stack>
 
-      {(q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`)).length === 0 ? (
+      {allPatterns.length > 4 && (
+        <TextField
+          size="small"
+          placeholder={t("Поиск выкроек…")}
+          value={searchQ}
+          onChange={(e) => setSearchQ(e.target.value)}
+          slotProps={{
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon fontSize="small" color="action" />
+                </InputAdornment>
+              ),
+            },
+          }}
+        />
+      )}
+
+      {visiblePatterns.length === 0 ? (
         <Card>
           <CardContent>
             <Typography variant="body2" color="text.secondary">
-              {t("Выкроек пока нет.")}
+              {searchQ.trim() ? t("Ничего не найдено") : t("Выкроек пока нет.")}
             </Typography>
           </CardContent>
         </Card>
       ) : (
         <Grid container spacing={1.5}>
-          {(q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`)).map((p) => {
-            const isPdf = p.primary_media_kind === "pdf";
+          {visiblePatterns.map((p) => {
+            const pdfUrl = p.pdf_media_url || (p.primary_media_kind === "pdf" ? p.primary_media_content_url : null);
+            const hasCover = Boolean(p.primary_media_url && p.primary_media_kind !== "pdf");
+            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" · ");
             return (
               <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
                 <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-                  <SwatchImage
-                    src={isPdf ? null : p.primary_media_url}
-                    alt={p.name}
-                    aspectRatio="4 / 5"
-                    isPdf={isPdf}
-                  />
-                  <CardContent sx={{ p: 1.5, flex: 1 }}>
-                    <Typography variant="subtitle2" sx={{ fontWeight: 600 }} noWrap>
-                      {p.name}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                      {[p.project_type, p.sizes, p.author].filter(Boolean).join(", ")}
-                    </Typography>
-                    {p.purchase_cost != null && (
-                      <Typography variant="caption" sx={{ display: "block", fontWeight: 600, mt: 0.25 }}>
-                        {money(p.purchase_cost)}
-                      </Typography>
-                    )}
-                    <Stack direction="row" spacing={0.5} sx={{ mt: 1 }} alignItems="center">
-                      {isPdf && p.primary_media_content_url && (
-                        <Button
+                  <CardActionArea
+                    onClick={() => setDetailId(p.id)}
+                    sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch", justifyContent: "flex-start" }}
+                  >
+                    <Box sx={{ position: "relative" }}>
+                      <SwatchImage
+                        src={hasCover ? p.primary_media_url : null}
+                        alt={p.name}
+                        aspectRatio="4 / 5"
+                        isPdf={!hasCover && Boolean(pdfUrl)}
+                      />
+                      {pdfUrl && hasCover && (
+                        <Chip
                           size="small"
-                          variant="text"
-                          startIcon={<OpenInNewIcon fontSize="small" />}
-                          onClick={() => window.open(apiUrl(p.primary_media_content_url), "_blank", "noopener,noreferrer")}
-                          sx={{ px: 0.75 }}
-                        >
-                          {t("Открыть PDF")}
-                        </Button>
+                          icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
+                          label="PDF"
+                          sx={{
+                            position: "absolute",
+                            top: 8,
+                            left: 8,
+                            height: 22,
+                            fontSize: "0.68rem",
+                            fontWeight: 600,
+                            bgcolor: theme.palette.background.paper,
+                            color: theme.md3.onSurface,
+                          }}
+                        />
                       )}
-                      <Box sx={{ flex: 1 }} />
-                      <IconButton size="small" aria-label={t("Редактировать выкройку")} onClick={() => openEdit(p)}>
-                        <EditOutlinedIcon fontSize="small" />
-                      </IconButton>
+                      {Number(p.projects_count) > 0 && (
+                        <Chip
+                          size="small"
+                          icon={<ContentCutOutlinedIcon sx={{ fontSize: 12 }} />}
+                          label={String(p.projects_count)}
+                          sx={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            height: 22,
+                            fontSize: "0.68rem",
+                            fontWeight: 600,
+                            bgcolor: theme.md3.primaryContainer,
+                            color: theme.md3.onPrimaryContainer,
+                          }}
+                        />
+                      )}
+                    </Box>
+                    <Box sx={{ p: 1.25, pb: 0.5 }}>
+                      <Typography
+                        variant="subtitle2"
+                        sx={{
+                          fontWeight: 600,
+                          lineHeight: 1.25,
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {p.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                        {specs || p.project_type || p.author || t("Нажмите для просмотра")}
+                      </Typography>
+                      {p.purchase_cost != null && (
+                        <Typography variant="caption" sx={{ display: "block", fontWeight: 600, mt: 0.25 }}>
+                          {money(p.purchase_cost)}
+                        </Typography>
+                      )}
+                    </Box>
+                  </CardActionArea>
+                  <Stack direction="row" spacing={0.25} sx={{ px: 0.75, pb: 0.75 }} alignItems="center">
+                    {pdfUrl && (
                       <IconButton
                         size="small"
-                        color="default"
-                        aria-label={t("Архивировать")}
-                        onClick={() =>
-                          schedulePatternDelete({
-                            key: `pat:${p.id}`,
-                            message: t("Выкройка «{{name}}» в архиве", { name: p.name }),
-                            commit: async () => {
-                              await del(`/api/v1/patterns/${p.id}`);
-                              qc.invalidateQueries({ queryKey: ["patterns"] });
-                            },
-                          })
-                        }
+                        aria-label={t("Открыть PDF")}
+                        onClick={() => openExternal(apiUrl(pdfUrl))}
                       >
-                        <DeleteOutlineIcon fontSize="small" />
+                        <OpenInNewIcon fontSize="small" />
                       </IconButton>
-                    </Stack>
-                  </CardContent>
+                    )}
+                    <Box sx={{ flex: 1 }} />
+                    <IconButton size="small" aria-label={t("Редактировать выкройку")} onClick={() => openEdit(p)}>
+                      <EditOutlinedIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      size="small"
+                      color="default"
+                      aria-label={t("Архивировать")}
+                      onClick={() =>
+                        schedulePatternDelete({
+                          key: `pat:${p.id}`,
+                          message: t("Выкройка «{{name}}» в архиве", { name: p.name }),
+                          commit: async () => {
+                            await del(`/api/v1/patterns/${p.id}`);
+                            qc.invalidateQueries({ queryKey: ["patterns"] });
+                          },
+                        })
+                      }
+                    >
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </Stack>
                 </Card>
               </Grid>
             );
@@ -1331,38 +1370,17 @@ function PatternsTab() {
         </Grid>
       )}
 
-      <ResponsiveSheet
-        open={open}
-        onClose={() => setOpen(false)}
-        title={editing ? t("Редактировать выкройку") : t("Новая выкройка")}
-        footer={
-          <Button variant="contained" fullWidth disabled={!form.name.trim()} onClick={() => void savePattern()}>
-            {t("Сохранить выкройку")}
-          </Button>
-        }
-      >
-        <Stack spacing={2}>
-          <TextField label={t("Название")} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth />
-          <Stack direction="row" spacing={1.5}>
-            <TextField label={t("Тип изделия")} value={form.project_type} onChange={(e) => setForm({ ...form, project_type: e.target.value })} fullWidth />
-            <TextField label={t("Размеры")} value={form.sizes} onChange={(e) => setForm({ ...form, sizes: e.target.value })} fullWidth />
-          </Stack>
-          <Stack direction="row" spacing={1.5}>
-            <TextField label={t("Автор / производитель")} value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} fullWidth />
-            <TextField label={t("Стоимость покупки, {{currency}}", { currency: curSym })} value={form.purchase_cost} onChange={(e) => setForm({ ...form, purchase_cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
-          </Stack>
-          <Stack direction="row" spacing={1.5}>
-            <TextField label={t("Расход ткани")} value={form.recommended_usage} onChange={(e) => setForm({ ...form, recommended_usage: e.target.value })} fullWidth />
-            <TextField label={t("Ширина ткани, см")} value={form.recommended_width_cm} onChange={(e) => setForm({ ...form, recommended_width_cm: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
-          </Stack>
-          <TextField label={t("Внешняя ссылка")} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} fullWidth />
-          <TextField label={t("Инструкция и заметки")} multiline rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} fullWidth />
-          <Button component="label" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />} sx={{ borderStyle: "dashed" }}>
-            {file ? file.name : t("Фото или PDF выкройки")}
-            <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          </Button>
-        </Stack>
-      </ResponsiveSheet>
+      <PatternFormSheet
+        open={formOpen}
+        editing={editing}
+        onClose={() => setFormOpen(false)}
+      />
+
+      <PatternDetailSheet
+        patternId={detailId}
+        onClose={() => setDetailId(null)}
+        onEdit={(pat) => openEdit(pat)}
+      />
     </Stack>
   );
 }
@@ -1548,7 +1566,7 @@ function SettingsTab() {
             )}
             <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
               {lastBackupAt
-                ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)}`
+                ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
                 : t("Копия ещё не скачивалась — рекомендуем сохранять раз в неделю.")}
             </Typography>
           </Box>
@@ -1585,6 +1603,29 @@ function SettingsTab() {
                 }}
               />
             </Button>
+            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<ShareOutlinedIcon />}
+                sx={{ whiteSpace: "nowrap", px: 1.75 }}
+                onClick={async () => {
+                  const res = await shareOrDownloadBackup("/api/v1/backup/export", "swatch-backup.zip", true);
+                  if (res === "shared" || res === "downloaded") {
+                    const iso = new Date().toISOString();
+                    setLastBackupAt(iso);
+                    try {
+                      localStorage.setItem("swatch.backup.lastExportedAt", iso);
+                    } catch {
+                      /* noop */
+                    }
+                    toast(res === "shared" ? t("Копия отправлена") : t("Резервная копия скачана (данные + фотографии)"));
+                  }
+                }}
+              >
+                {t("Отправить")}
+              </Button>
+            )}
             <Button
               variant="contained"
               size="small"
@@ -2238,7 +2279,7 @@ export function ProfilePage() {
   const activeKey = TABS[tabIdx]?.[0] || "stats";
 
   return (
-    <Box sx={{ maxWidth: 960, mx: "auto" }}>
+    <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h1">{t("Профиль")}</Typography>
