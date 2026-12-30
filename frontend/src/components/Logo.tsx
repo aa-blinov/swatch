@@ -11,6 +11,7 @@ export function Logo({
   animated?: "idle" | "loading" | false;
 }) {
   const theme = useTheme();
+  const isDark = theme.palette.mode === "dark";
   const ringSize = size + 20;
 
   return (
@@ -51,7 +52,7 @@ export function Logo({
             cy={ringSize / 2}
             r={ringSize / 2 - 2}
             fill="none"
-            stroke="#B5924C"
+            stroke={isDark ? "#D6B46A" : "#B5924C"}
             strokeWidth="1.75"
             strokeDasharray="4 6"
             strokeLinecap="round"
@@ -70,7 +71,6 @@ export function Logo({
           clipPath: "circle(50%)",
           isolation: "isolate",
           flexShrink: 0,
-          boxShadow: theme.palette.mode === "dark" ? "none" : undefined,
           animation:
             animated === "loading"
               ? "swLogoBreathe 2.2s ease-in-out infinite"
@@ -86,8 +86,9 @@ export function Logo({
               position: "absolute",
               inset: 0,
               pointerEvents: "none",
-              background:
-                "linear-gradient(105deg, rgba(255,255,255,0) 0%, rgba(246,232,190,0.68) 48%, rgba(255,255,255,0) 100%)",
+              background: isDark
+                ? "linear-gradient(105deg, rgba(255,255,255,0) 0%, rgba(246,232,190,0.22) 48%, rgba(255,255,255,0) 100%)"
+                : "linear-gradient(105deg, rgba(255,255,255,0) 0%, rgba(246,232,190,0.52) 48%, rgba(255,255,255,0) 100%)",
               animation: "swGoldSheen 6.5s ease-in-out infinite",
             }}
           />
