@@ -2534,6 +2534,90 @@ def create_collection(body: CollectionIn, db: Session = Depends(get_db), user: U
     return ser(c, collection_extra(db, c))
 
 
+@router.get("/collections/feed")
+def collections_feed(
+    collection_id: str | None = None,
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 60,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    page = max(1, page)
+    page_size = max(1, min(120, page_size))
+    base_filters = [
+        CollectionItem.user_id == user.id,
+        Collection.user_id == user.id,
+        ~Collection.archived,
+        CollectionItem.kind == "media",
+        CollectionItem.media_id.is_not(None),
+    ]
+    if collection_id:
+        base_filters.append(CollectionItem.collection_id == uq(collection_id))
+
+    select_stmt = (
+        select(CollectionItem, Collection.name, MediaAsset.width, MediaAsset.height)
+        .join(Collection, Collection.id == CollectionItem.collection_id)
+        .outerjoin(MediaAsset, MediaAsset.id == CollectionItem.media_id)
+        .where(*base_filters)
+        .order_by(Collection.updated_at.desc(), Collection.created_at.desc(), CollectionItem.sort_order.asc())
+    )
+    needle = (q or "").strip().casefold()
+    if needle:
+        all_rows = db.execute(select_stmt).all()
+        filtered = [
+            row
+            for row in all_rows
+            if needle in f"{row[0].title or ''} {row[1] or ''}".casefold()
+        ]
+        total = len(filtered)
+        page_rows = filtered[(page - 1) * page_size : page * page_size]
+    else:
+        count_stmt = (
+            select(func.count(CollectionItem.id))
+            .join(Collection, Collection.id == CollectionItem.collection_id)
+            .where(*base_filters)
+        )
+        total = int(db.execute(count_stmt).scalar_one())
+        page_rows = db.execute(select_stmt.offset((page - 1) * page_size).limit(page_size)).all()
+
+    page_col_ids = list({row[0].collection_id for row in page_rows})
+    board_url_by_col: dict[uuid.UUID, str] = {}
+    if page_col_ids:
+        for lk in db.execute(
+            select(PinterestBoardLink).where(
+                PinterestBoardLink.user_id == user.id,
+                PinterestBoardLink.collection_id.in_(page_col_ids),
+            )
+        ).scalars().all():
+            if lk.board_url:
+                board_url_by_col[lk.collection_id] = lk.board_url
+
+    return {
+        "items": [
+            {
+                "id": str(ci.id),
+                "collection_id": str(ci.collection_id),
+                "collection_name": col_name or "",
+                "board_url": board_url_by_col.get(ci.collection_id) or None,
+                "media_id": str(ci.media_id),
+                "thumb_url": f"/api/v1/media/{ci.media_id}/content?variant=thumb",
+                "full_url": f"/api/v1/media/{ci.media_id}/content",
+                "width": width,
+                "height": height,
+                "title": ci.title or "",
+                "url": ci.url or "",
+                "sort_order": ci.sort_order,
+            }
+            for ci, col_name, width, height in page_rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "has_more": (page * page_size) < total,
+    }
+
+
 @router.get("/collections/{item_id}")
 def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
@@ -2548,29 +2632,34 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
     ).scalars().first()
     thumb_urls = []
     out_items = []
-    pat_media_ids = list({
-        mid
-        for pat in pat_map.values()
-        for mid in (pat.primary_media_id, pat.pdf_media_id)
-        if mid is not None
-    })
-    pat_media_map: dict[uuid.UUID, MediaAsset] = {}
-    if pat_media_ids:
-        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(pat_media_ids))).scalars().all():
-            pat_media_map[asset.id] = asset
+    all_media_ids = list(
+        {
+            mid
+            for pat in pat_map.values()
+            for mid in (pat.primary_media_id, pat.pdf_media_id)
+            if mid is not None
+        }
+        | {it.media_id for it in items if it.media_id is not None}
+    )
+    media_map: dict[uuid.UUID, MediaAsset] = {}
+    if all_media_ids:
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(all_media_ids))).scalars().all():
+            media_map[asset.id] = asset
     for idx, it in enumerate(items):
         if it.kind == "pattern" and it.ref_id and it.ref_id in pat_map and not it.media_id:
             pat = pat_map[it.ref_id]
-            cover_asset = pat_media_map.get(pat.primary_media_id) if pat.primary_media_id else None
+            cover_asset = media_map.get(pat.primary_media_id) if pat.primary_media_id else None
             legacy_pdf = cover_asset if (cover_asset and cover_asset.kind != "image") else None
             if legacy_pdf:
                 cover_asset = None
-            pdf_asset = (pat_media_map.get(pat.pdf_media_id) if pat.pdf_media_id else None) or legacy_pdf
+            pdf_asset = (media_map.get(pat.pdf_media_id) if pat.pdf_media_id else None) or legacy_pdf
             thumb_url = f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None
             ref_name = pat.name
             extra_item = {
                 "thumb_url": thumb_url,
                 "full_url": f"/api/v1/media/{cover_asset.id}/content" if cover_asset else None,
+                "width": cover_asset.width if cover_asset else None,
+                "height": cover_asset.height if cover_asset else None,
                 "ref_name": ref_name,
                 "pdf_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
                 "sizes": pat.sizes,
@@ -2579,13 +2668,20 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
             }
         else:
             thumb_url, ref_name = _collection_item_media_url(db, it, mat_map, proj_map, pat_map)
+            item_asset = media_map.get(it.media_id) if it.media_id else None
             if it.media_id:
                 full_url = f"/api/v1/media/{it.media_id}/content"
             elif thumb_url:
                 full_url = thumb_url.replace("?variant=thumb", "")
             else:
                 full_url = None
-            extra_item = {"thumb_url": thumb_url, "full_url": full_url, "ref_name": ref_name}
+            extra_item = {
+                "thumb_url": thumb_url,
+                "full_url": full_url,
+                "width": item_asset.width if item_asset else None,
+                "height": item_asset.height if item_asset else None,
+                "ref_name": ref_name,
+            }
         if idx < 6 and thumb_url:
             thumb_urls.append(thumb_url)
         out_items.append(ser(it, extra_item))

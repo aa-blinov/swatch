@@ -42,7 +42,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
@@ -72,6 +72,56 @@ const KIND_LABELS: Record<string, string> = {
   project: "Изделие",
 };
 
+interface FeedItem {
+  id: string;
+  collection_id: string;
+  collection_name: string;
+  board_url: string | null;
+  media_id: string;
+  thumb_url: string;
+  full_url: string;
+  width: number | null;
+  height: number | null;
+  title: string;
+  url: string;
+  sort_order: number;
+}
+
+interface FeedPage {
+  items: FeedItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+}
+
+function clampedAspectRatio(w?: number | null, h?: number | null): { css: string; ratio: number } {
+  if (!w || !h || w <= 0 || h <= 0) {
+    return { css: "4 / 5", ratio: 0.8 };
+  }
+  const clamped = Math.min(1.65, Math.max(0.55, w / h));
+  return { css: `${clamped.toFixed(3)} / 1`, ratio: clamped };
+}
+
+function distributeMasonry<T>(
+  items: T[],
+  colCount: number,
+  getRatio: (item: T) => number,
+): { item: T; index: number }[][] {
+  const count = Math.max(1, colCount);
+  const cols: { item: T; index: number }[][] = Array.from({ length: count }, () => []);
+  const heights = new Array<number>(count).fill(0);
+  items.forEach((item, index) => {
+    let best = 0;
+    for (let i = 1; i < count; i++) {
+      if (heights[i] < heights[best]) best = i;
+    }
+    cols[best].push({ item, index });
+    heights[best] += 1 / Math.max(0.4, getRatio(item)) + 0.15;
+  });
+  return cols;
+}
+
 function resolvePinterestItemLink(
   itemUrl?: string | null,
   boardUrl?: string | null,
@@ -90,7 +140,11 @@ function resolvePinterestItemLink(
 export function CollectionsPage() {
   const { t } = useTranslation();
   const theme = useTheme();
-  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
+  const isLg = useMediaQuery(theme.breakpoints.up("lg"));
+  const isMd = useMediaQuery(theme.breakpoints.up("md"));
+  const isSm = useMediaQuery(theme.breakpoints.up("sm"));
+  const isDesktop = isMd;
+  const masonryCols = isLg ? 5 : isMd ? 4 : isSm ? 3 : 2;
   const search = useSearch({ strict: false }) as { add?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -102,6 +156,12 @@ export function CollectionsPage() {
   const [nameError, setNameError] = useState("");
   const [q, setQ] = usePersistentState("swatch.collections.q", "");
   const [sort, setSort] = usePersistentState<"created_desc" | "name">("swatch.collections.sort", "created_desc");
+  const [viewMode, setViewMode] = usePersistentState<"feed" | "boards">("swatch.collections.view", "feed");
+  const [feedBoardId, setFeedBoardId] = useState<string>("");
+  const [feedLightboxIdx, setFeedLightboxIdx] = useState<number | null>(null);
+  const [creatingFeedItemId, setCreatingFeedItemId] = useState<string | null>(null);
+  const creatingFeedItemRef = useRef(false);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (search.add === "collection") {
@@ -161,6 +221,7 @@ export function CollectionsPage() {
         if ((res?.queued && res.queued > 0) || (res?.added && res.added > 0)) {
           void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
           void qc.invalidateQueries({ queryKey: ["collections"] });
+          void qc.invalidateQueries({ queryKey: ["collections-feed"] });
         }
       })
       .catch(() => {});
@@ -172,6 +233,60 @@ export function CollectionsPage() {
     refetchInterval: syncingBoardsCount > 0 ? 3000 : false,
   });
 
+  const trimmedQ = q.trim();
+  const feedQuery = useInfiniteQuery({
+    queryKey: ["collections-feed", feedBoardId, trimmedQ],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({
+        page: String(pageParam),
+        page_size: "60",
+      });
+      if (feedBoardId) params.set("collection_id", feedBoardId);
+      if (trimmedQ) params.set("q", trimmedQ);
+      return get<FeedPage>(`/api/v1/collections/feed?${params.toString()}`);
+    },
+    getNextPageParam: (lastPage) => (lastPage.has_more ? lastPage.page + 1 : undefined),
+    refetchInterval: syncingBoardsCount > 0 ? 3000 : false,
+  });
+
+  const feedItems = useMemo(
+    () => (feedQuery.data?.pages || []).flatMap((p) => p.items || []),
+    [feedQuery.data],
+  );
+  const feedTotal = feedQuery.data?.pages?.[0]?.total ?? 0;
+  const feedColumns = useMemo(
+    () => distributeMasonry(feedItems, masonryCols, (it) => clampedAspectRatio(it.width, it.height).ratio),
+    [feedItems, masonryCols],
+  );
+
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || viewMode !== "feed" || !feedQuery.hasNextPage || feedQuery.isFetchingNextPage) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void feedQuery.fetchNextPage();
+        }
+      },
+      { rootMargin: "400px" },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [viewMode, feedQuery.hasNextPage, feedQuery.isFetchingNextPage, feedQuery.fetchNextPage]);
+
+  useEffect(() => {
+    if (
+      feedLightboxIdx !== null &&
+      feedLightboxIdx >= feedItems.length - 6 &&
+      feedQuery.hasNextPage &&
+      !feedQuery.isFetchingNextPage
+    ) {
+      void feedQuery.fetchNextPage();
+    }
+  }, [feedLightboxIdx, feedItems.length, feedQuery.hasNextPage, feedQuery.isFetchingNextPage, feedQuery.fetchNextPage]);
+
   const syncAllBoards = async () => {
     try {
       await post<{ queued?: number }>("/api/v1/pinterest/sync-all", {
@@ -181,10 +296,29 @@ export function CollectionsPage() {
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
         qc.invalidateQueries({ queryKey: ["collections"] }),
+        qc.invalidateQueries({ queryKey: ["collections-feed"] }),
       ]);
       toast(t("Синхронизация досок запущена в фоне"));
     } catch {
       toast(t("Не удалось запустить синхронизацию"), "error");
+    }
+  };
+
+  const createProjectFromFeedItem = async (item: FeedItem) => {
+    if (creatingFeedItemRef.current) return;
+    creatingFeedItemRef.current = true;
+    setCreatingFeedItemId(item.id);
+    try {
+      const p = await post<AnyRec>(`/api/v1/collections/${item.collection_id}/items/${item.id}/to-project`, {});
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast(t("Изделие создано из идеи"));
+      setFeedLightboxIdx(null);
+      void navigate({ to: "/projects/$id", params: { id: p.id } });
+    } catch {
+      toast(t("Не удалось создать изделие"), "error");
+    } finally {
+      creatingFeedItemRef.current = false;
+      setCreatingFeedItemId(null);
     }
   };
 
@@ -259,6 +393,66 @@ export function CollectionsPage() {
         </Stack>
       </Stack>
 
+      <Stack spacing={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Chip
+            label={feedTotal > 0 ? `${t("Лента")} - ${feedTotal}` : t("Лента")}
+            clickable
+            color={viewMode === "feed" ? "primary" : "default"}
+            variant={viewMode === "feed" ? "filled" : "outlined"}
+            onClick={() => setViewMode("feed")}
+            sx={{
+              fontWeight: 600,
+              ...(viewMode !== "feed" ? { bgcolor: theme.md3.surfaceContainerLow } : {}),
+            }}
+          />
+          <Chip
+            label={
+              (query.data || []).length > 0
+                ? `${t("Доски")} - ${(query.data || []).length}`
+                : t("Доски")
+            }
+            clickable
+            color={viewMode === "boards" ? "primary" : "default"}
+            variant={viewMode === "boards" ? "filled" : "outlined"}
+            onClick={() => setViewMode("boards")}
+            sx={{
+              fontWeight: 600,
+              ...(viewMode !== "boards" ? { bgcolor: theme.md3.surfaceContainerLow } : {}),
+            }}
+          />
+        </Stack>
+
+        {viewMode === "feed" && (query.data || []).length > 0 && (
+          <Box
+            className="no-scrollbar"
+            sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}
+          >
+            <Chip
+              size="small"
+              label={t("Все")}
+              clickable
+              color={!feedBoardId ? "primary" : "default"}
+              variant={!feedBoardId ? "filled" : "outlined"}
+              onClick={() => setFeedBoardId("")}
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+            />
+            {(query.data || []).map((col: AnyRec) => (
+              <Chip
+                key={col.id}
+                size="small"
+                label={col.name}
+                clickable
+                color={feedBoardId === col.id ? "primary" : "default"}
+                variant={feedBoardId === col.id ? "filled" : "outlined"}
+                onClick={() => setFeedBoardId(feedBoardId === col.id ? "" : String(col.id))}
+                sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+              />
+            ))}
+          </Box>
+        )}
+      </Stack>
+
       <Stack direction="row" spacing={1.25} alignItems="center">
         <TextField
           placeholder={t("Поиск…")}
@@ -277,18 +471,20 @@ export function CollectionsPage() {
             },
           }}
         />
-        <FormControl size="small" sx={{ minWidth: 176, flexShrink: 0 }}>
-          <InputLabel id="collections-sort-label">{t("Сортировка")}</InputLabel>
-          <Select
-            labelId="collections-sort-label"
-            label={t("Сортировка")}
-            value={sort}
-            onChange={(e) => setSort(e.target.value as "created_desc" | "name")}
-          >
-            <MenuItem value="created_desc">{t("Сначала новые")}</MenuItem>
-            <MenuItem value="name">{t("По названию")}</MenuItem>
-          </Select>
-        </FormControl>
+        {viewMode === "boards" && (
+          <FormControl size="small" sx={{ minWidth: 176, flexShrink: 0 }}>
+            <InputLabel id="collections-sort-label">{t("Сортировка")}</InputLabel>
+            <Select
+              labelId="collections-sort-label"
+              label={t("Сортировка")}
+              value={sort}
+              onChange={(e) => setSort(e.target.value as "created_desc" | "name")}
+            >
+              <MenuItem value="created_desc">{t("Сначала новые")}</MenuItem>
+              <MenuItem value="name">{t("По названию")}</MenuItem>
+            </Select>
+          </FormControl>
+        )}
       </Stack>
 
       {syncingBoardsCount > 0 && (
@@ -309,7 +505,165 @@ export function CollectionsPage() {
         </Box>
       )}
 
-      {query.isPending ? (
+      {viewMode === "feed" ? (
+        feedQuery.isPending ? (
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: `repeat(${masonryCols}, minmax(0, 1fr))`,
+              gap: { xs: 1.25, md: 1.5 },
+              alignItems: "start",
+            }}
+          >
+            {Array.from({ length: masonryCols }).map((_, colIdx) => (
+              <Stack key={colIdx} spacing={{ xs: 1.25, md: 1.5 }}>
+                {[0, 1, 2].map((j) => (
+                  <Skeleton
+                    key={j}
+                    variant="rectangular"
+                    sx={{
+                      width: "100%",
+                      height: "auto",
+                      aspectRatio: (colIdx + j) % 2 === 0 ? "3 / 4" : "4 / 5",
+                      borderRadius: "16px",
+                    }}
+                  />
+                ))}
+              </Stack>
+            ))}
+          </Box>
+        ) : feedQuery.isError ? (
+          <Alert
+            severity="error"
+            action={
+              <Button color="inherit" size="small" onClick={() => void feedQuery.refetch()}>
+                {t("common.retry")}
+              </Button>
+            }
+          >
+            {t("Не удалось загрузить ленту вдохновения")}
+          </Alert>
+        ) : !feedItems.length ? (
+          <EmptyState
+            icon={<FolderOutlinedIcon />}
+            title={
+              trimmedQ || feedBoardId
+                ? t("Ничего не найдено")
+                : (query.data || []).length > 0
+                  ? t("В ленте пока нет фото и пинов")
+                  : t("Соберите первую идею")
+            }
+            text={
+              trimmedQ || feedBoardId
+                ? t("Измените поиск или выберите другую доску.")
+                : t("Подключите доску Pinterest или добавьте фото в любую идею.")
+            }
+            action={
+              trimmedQ || feedBoardId ? (
+                <Button
+                  variant="outlined"
+                  onClick={() => {
+                    setQ("");
+                    setFeedBoardId("");
+                  }}
+                >
+                  {t("Сбросить")}
+                </Button>
+              ) : (query.data || []).length > 0 ? (
+                <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                  <Button variant="outlined" onClick={() => setPinterestOpen(true)}>
+                    {t("Доска Pinterest")}
+                  </Button>
+                  <Button variant="contained" onClick={() => setViewMode("boards")}>
+                    {t("Открыть доски")}
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                  <Button variant="outlined" onClick={() => setPinterestOpen(true)}>
+                    {t("Доска Pinterest")}
+                  </Button>
+                  <Button variant="contained" onClick={() => setOpen(true)}>
+                    {t("Добавить идею")}
+                  </Button>
+                </Stack>
+              )
+            }
+          />
+        ) : (
+          <Stack spacing={2}>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${masonryCols}, minmax(0, 1fr))`,
+                gap: { xs: 1.25, md: 1.5 },
+                alignItems: "start",
+              }}
+            >
+              {feedColumns.map((col, colIdx) => (
+                <Stack key={colIdx} spacing={{ xs: 1.25, md: 1.5 }} sx={{ minWidth: 0 }}>
+                  {col.map(({ item, index }) => {
+                    const showBoard = !feedBoardId && Boolean(item.collection_name);
+                    const showTitle = Boolean(item.title);
+                    return (
+                      <Card
+                        key={item.id}
+                        onClick={() => setFeedLightboxIdx(index)}
+                        sx={{
+                          borderRadius: "16px",
+                          overflow: "hidden",
+                          cursor: "pointer",
+                          bgcolor: theme.md3.surfaceContainerLow,
+                          transition: "transform 140ms ease",
+                          "&:hover": { transform: isDesktop ? "translateY(-2px)" : "none" },
+                        }}
+                      >
+                        <SwatchImage
+                          src={item.thumb_url}
+                          alt={item.title || item.collection_name || t("Фото")}
+                          aspectRatio={clampedAspectRatio(item.width, item.height).css}
+                          priority={index < 6}
+                        />
+                        {(showTitle || showBoard) && (
+                          <Box sx={{ px: 1.25, py: 0.75 }}>
+                            {showTitle && (
+                              <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                                {item.title}
+                              </Typography>
+                            )}
+                            {showBoard && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ fontSize: "0.68rem", display: "block" }}
+                                noWrap
+                              >
+                                {item.collection_name}
+                              </Typography>
+                            )}
+                          </Box>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </Stack>
+              ))}
+            </Box>
+
+            <Box ref={loadMoreRef} sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+              {feedQuery.hasNextPage && (
+                <Button
+                  variant="outlined"
+                  disabled={feedQuery.isFetchingNextPage}
+                  onClick={() => void feedQuery.fetchNextPage()}
+                >
+                  {feedQuery.isFetchingNextPage ? t("Загрузка…") : t("Показать ещё")}
+                </Button>
+              )}
+            </Box>
+          </Stack>
+        )
+      ) : query.isPending ? (
         <Grid container spacing={1.5}>
           {[0, 1, 2, 3].map((i) => (
             <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
@@ -546,6 +900,90 @@ export function CollectionsPage() {
           onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
         />
       )}
+
+      {feedLightboxIdx !== null && feedItems.length > 0 && (() => {
+        const safeIdx = Math.min(feedLightboxIdx, feedItems.length - 1);
+        const current = feedItems[safeIdx];
+        const pinLink =
+          current.url || current.board_url
+            ? resolvePinterestItemLink(current.url, current.board_url)
+            : null;
+        return (
+          <Lightbox
+            images={feedItems.map((it) => ({
+              src: it.full_url,
+              alt: it.title || it.collection_name || t("Фото"),
+            }))}
+            totalCount={feedTotal}
+            index={safeIdx}
+            onClose={() => setFeedLightboxIdx(null)}
+            onIndex={setFeedLightboxIdx}
+          >
+            <Stack spacing={1.25} alignItems="center" sx={{ width: "100%", maxWidth: 640 }}>
+              {current.title && (
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: "rgba(255,255,255,0.9)",
+                    textAlign: "center",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {current.title}
+                </Typography>
+              )}
+              {current.collection_name && (
+                <Chip
+                  size="small"
+                  clickable
+                  icon={<FolderOutlinedIcon sx={{ fontSize: "15px !important", color: "rgba(255,255,255,0.85) !important" }} />}
+                  label={current.collection_name}
+                  onClick={() => {
+                    const targetCol = current.collection_id;
+                    setFeedLightboxIdx(null);
+                    void navigate({ to: "/collections/$id", params: { id: targetCol } });
+                  }}
+                  sx={{
+                    bgcolor: "rgba(255,255,255,0.14)",
+                    color: "#fff",
+                    "&:hover": { bgcolor: "rgba(255,255,255,0.22)" },
+                  }}
+                />
+              )}
+              <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" useFlexGap>
+                {pinLink && (
+                  <Button
+                    variant="outlined"
+                    startIcon={<OpenInNewIcon fontSize="small" />}
+                    onClick={() => openExternal(pinLink.url)}
+                    sx={{
+                      color: "#fff",
+                      borderColor: "rgba(255,255,255,0.45)",
+                      "&:hover": {
+                        borderColor: "#fff",
+                        bgcolor: "rgba(255,255,255,0.08)",
+                      },
+                    }}
+                  >
+                    {t(pinLink.label)}
+                  </Button>
+                )}
+                <Button
+                  variant="contained"
+                  disabled={creatingFeedItemId === current.id}
+                  startIcon={<ContentCutOutlinedIcon fontSize="small" />}
+                  onClick={() => void createProjectFromFeedItem(current)}
+                >
+                  {t("Создать изделие")}
+                </Button>
+              </Stack>
+            </Stack>
+          </Lightbox>
+        );
+      })()}
       <MobileFab label={t("Идея")} onClick={() => setOpen(true)} />
     </Stack>
   );
@@ -554,7 +992,11 @@ export function CollectionsPage() {
 export function CollectionDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
-  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
+  const isLg = useMediaQuery(theme.breakpoints.up("lg"));
+  const isMd = useMediaQuery(theme.breakpoints.up("md"));
+  const isSm = useMediaQuery(theme.breakpoints.up("sm"));
+  const isDesktop = isMd;
+  const masonryCols = isLg ? 5 : isMd ? 4 : isSm ? 3 : 2;
   const qc = useQueryClient();
   const navigate = useNavigate();
   const categories = useCategories();
@@ -656,6 +1098,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["collection", id] });
     qc.invalidateQueries({ queryKey: ["collections"] });
+    qc.invalidateQueries({ queryKey: ["collections-feed"] });
   };
 
   if (query.isPending) {
@@ -682,8 +1125,15 @@ export function CollectionDetailPage({ id }: { id: string }) {
   }
 
   const visibleItems: AnyRec[] = (c.items || []).filter((it: AnyRec) => !isItemPending(`item:${it.id}`));
+  const visibleIndexById = new Map<string, number>(visibleItems.map((it: AnyRec, i: number) => [String(it.id), i]));
   const mediaItems = visibleItems.filter((it: AnyRec) => it.kind === "media" && Boolean(it.thumb_url));
+  const nonMediaItems = visibleItems.filter((it: AnyRec) => !(it.kind === "media" && Boolean(it.thumb_url)));
   const mediaIndexById = new Map<string, number>(mediaItems.map((it: AnyRec, i: number) => [String(it.id), i]));
+  const mediaColumns = distributeMasonry(
+    mediaItems,
+    masonryCols,
+    (it: AnyRec) => clampedAspectRatio(it.width, it.height).ratio,
+  );
   const menuPinLink =
     itemMenu?.kind === "media" && (itemMenu.url || c.pinterest_link_id)
       ? resolvePinterestItemLink(itemMenu.url, c.pinterest_url)
@@ -941,225 +1391,291 @@ export function CollectionDetailPage({ id }: { id: string }) {
           }
         />
       ) : (
-        <Grid container spacing={{ xs: 1.5, md: 2 }}>
-          {visibleItems.map((it: AnyRec, idx: number) => (
-            <Grid key={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
-              <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-                {/* Компактный 40px тулбар — больше НИКАКОГО растягивания на 4:5! */}
-                <Box
-                  sx={{
-                    height: 40,
-                    px: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    borderBottom: `1px solid ${theme.md3.outlineVariant}`,
-                    bgcolor: theme.md3.surfaceContainerLow,
-                  }}
-                >
-                  <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500, pl: 0.5 }}>
-                    {t(KIND_LABELS[it.kind] || it.kind)}
-                  </Typography>
-                  <Stack direction="row" alignItems="center" spacing={0}>
-                    {it.kind !== "project" && (
-                      <IconButton
-                        size="small"
-                        aria-label={t("Создать изделие")}
-                        title={t("Создать изделие")}
-                        disabled={creatingItemId === it.id}
-                        onClick={() => void createProjectFromItem(it.id)}
-                        sx={{ minWidth: 34, minHeight: 34 }}
-                      >
-                        <ContentCutOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    )}
-                    <IconButton
-                      size="small"
-                      aria-label={t("Действия с элементом")}
-                      onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
-                      sx={{ minWidth: 34, minHeight: 34, mr: -0.5 }}
-                    >
-                      <MoreVertIcon fontSize="small" />
-                    </IconButton>
-                  </Stack>
-                </Box>
-
-                {/* Тело элемента: компактное без лишних заглушек, заметка видна целиком */}
-                {it.thumb_url ? (
-                  <Box
-                    sx={{
-                      position: "relative",
-                      cursor:
-                        it.kind === "media" ||
-                        ((it.kind === "material" || it.kind === "project") && it.ref_id) ||
-                        (it.kind === "pattern" && (it.pdf_url || it.pattern_url))
-                          ? "pointer"
-                          : "default",
-                    }}
-                    onClick={() => {
-                      if (it.kind === "media") {
-                        const mIdx = mediaIndexById.get(String(it.id));
-                        if (mIdx !== undefined) setLightboxIdx(mIdx);
-                      } else if (it.kind === "material" && it.ref_id) {
-                        void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
-                      } else if (it.kind === "project" && it.ref_id) {
-                        void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
-                      } else if (it.kind === "pattern" && (it.pdf_url || it.pattern_url)) {
-                        openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
-                      }
-                    }}
-                  >
-                    <SwatchImage src={it.thumb_url} alt={it.ref_name || t("Элемент идеи")} aspectRatio="4 / 3" />
-                    {it.kind === "pattern" && it.pdf_url && (
-                      <Chip
-                        size="small"
-                        icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
-                        label="PDF"
+        <Stack spacing={2.5}>
+          {nonMediaItems.length > 0 && (
+            <Grid container spacing={{ xs: 1.5, md: 2 }}>
+              {nonMediaItems.map((it: AnyRec) => {
+                const idx = visibleIndexById.get(String(it.id)) ?? 0;
+                return (
+                  <Grid key={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
+                    <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+                      <Box
                         sx={{
-                          position: "absolute",
-                          top: 8,
-                          left: 8,
-                          height: 22,
-                          fontSize: "0.68rem",
-                          fontWeight: 600,
-                          bgcolor: theme.palette.background.paper,
-                          color: theme.md3.onSurface,
+                          height: 40,
+                          px: 1,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          borderBottom: `1px solid ${theme.md3.outlineVariant}`,
+                          bgcolor: theme.md3.surfaceContainerLow,
                         }}
-                      />
-                    )}
-                  </Box>
-                ) : it.kind === "pattern" ? (
-                  <Box
-                    onClick={() => {
-                      if (it.pdf_url || it.pattern_url) {
-                        openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
-                      }
-                    }}
-                    sx={{
-                      minHeight: 112,
-                      p: 1.5,
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "center",
-                      gap: 0.5,
-                      bgcolor: theme.md3.surfaceContainerLow,
-                      cursor: it.pdf_url || it.pattern_url ? "pointer" : "default",
-                    }}
-                  >
-                    <PictureAsPdfOutlinedIcon fontSize="small" color={it.pdf_url ? "primary" : "action"} />
-                    <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
-                      {it.ref_name || it.title}
-                    </Typography>
-                    {(it.sizes || it.recommended_usage) && (
-                      <Typography variant="caption" color="text.secondary">
-                        {[it.sizes, it.recommended_usage].filter(Boolean).join(" · ")}
-                      </Typography>
-                    )}
-                  </Box>
-                ) : it.kind === "link" ? (
-                  <Box
-                    onClick={() => openExternal(it.url)}
-                    sx={{
-                      minHeight: 112,
-                      p: 1.5,
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      textAlign: "center",
-                      gap: 0.75,
-                      cursor: "pointer",
-                      bgcolor: theme.md3.secondaryContainer,
-                      color: theme.md3.onSecondaryContainer,
-                    }}
-                  >
-                    <LinkIcon fontSize="small" />
-                    <Typography variant="body2" sx={{ fontWeight: 600, wordBreak: "break-word" }}>
-                      {it.title || it.url}
-                    </Typography>
-                  </Box>
-                ) : it.kind === "note" ? (
-                  <Box
-                    sx={{
-                      p: 1.5,
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      justifyContent: "flex-start",
-                      gap: 0.75,
-                      bgcolor: theme.md3.tertiaryContainer,
-                      color: theme.md3.onTertiaryContainer,
-                    }}
-                  >
-                    <NotesIcon fontSize="small" />
-                    <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.4 }}>
-                      {it.text}
-                    </Typography>
-                  </Box>
-                ) : (
-                  <Box
-                    onClick={() => {
-                      if (it.kind === "material" && it.ref_id) {
-                        void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
-                      } else if (it.kind === "project" && it.ref_id) {
-                        void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
-                      }
-                    }}
-                    sx={{
-                      p: 1.5,
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "center",
-                      gap: 0.75,
-                      bgcolor: theme.md3.surfaceContainerLow,
-                      cursor: (it.kind === "material" || it.kind === "project") && it.ref_id ? "pointer" : "default",
-                    }}
-                  >
-                    <TextureOutlinedIcon fontSize="small" color="action" />
-                    <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
-                      {it.ref_name || it.title}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {t("Без фото")}
-                    </Typography>
-                  </Box>
-                )}
+                      >
+                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 500, pl: 0.5 }}>
+                          {t(KIND_LABELS[it.kind] || it.kind)}
+                        </Typography>
+                        <Stack direction="row" alignItems="center" spacing={0}>
+                          {it.kind !== "project" && (
+                            <IconButton
+                              size="small"
+                              aria-label={t("Создать изделие")}
+                              title={t("Создать изделие")}
+                              disabled={creatingItemId === it.id}
+                              onClick={() => void createProjectFromItem(it.id)}
+                              sx={{ minWidth: 34, minHeight: 34 }}
+                            >
+                              <ContentCutOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          )}
+                          <IconButton
+                            size="small"
+                            aria-label={t("Действия с элементом")}
+                            onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
+                            sx={{ minWidth: 34, minHeight: 34, mr: -0.5 }}
+                          >
+                            <MoreVertIcon fontSize="small" />
+                          </IconButton>
+                        </Stack>
+                      </Box>
 
-                {it.thumb_url && (it.ref_name || it.title) && it.kind !== "link" && (
-                  <CardContent sx={{ p: 1.25 }}>
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        fontWeight: 600,
-                        cursor:
-                          it.kind === "media" || ((it.kind === "material" || it.kind === "project") && it.ref_id)
-                            ? "pointer"
-                            : "default",
-                      }}
-                      noWrap
-                      onClick={() => {
-                        if (it.kind === "media") {
-                          const mIdx = mediaIndexById.get(String(it.id));
-                          if (mIdx !== undefined) setLightboxIdx(mIdx);
-                        } else if (it.kind === "material" && it.ref_id) {
-                          void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
-                        } else if (it.kind === "project" && it.ref_id) {
-                          void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
-                        }
-                      }}
-                    >
-                      {it.ref_name || it.title}
-                    </Typography>
-                  </CardContent>
-                )}
-              </Card>
+                      {it.thumb_url ? (
+                        <Box
+                          sx={{
+                            position: "relative",
+                            cursor:
+                              ((it.kind === "material" || it.kind === "project") && it.ref_id) ||
+                              (it.kind === "pattern" && (it.pdf_url || it.pattern_url))
+                                ? "pointer"
+                                : "default",
+                          }}
+                          onClick={() => {
+                            if (it.kind === "material" && it.ref_id) {
+                              void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
+                            } else if (it.kind === "project" && it.ref_id) {
+                              void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
+                            } else if (it.kind === "pattern" && (it.pdf_url || it.pattern_url)) {
+                              openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
+                            }
+                          }}
+                        >
+                          <SwatchImage src={it.thumb_url} alt={it.ref_name || t("Элемент идеи")} aspectRatio="4 / 3" />
+                          {it.kind === "pattern" && it.pdf_url && (
+                            <Chip
+                              size="small"
+                              icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
+                              label="PDF"
+                              sx={{
+                                position: "absolute",
+                                top: 8,
+                                left: 8,
+                                height: 22,
+                                fontSize: "0.68rem",
+                                fontWeight: 600,
+                                bgcolor: theme.palette.background.paper,
+                                color: theme.md3.onSurface,
+                              }}
+                            />
+                          )}
+                        </Box>
+                      ) : it.kind === "pattern" ? (
+                        <Box
+                          onClick={() => {
+                            if (it.pdf_url || it.pattern_url) {
+                              openExternal(it.pdf_url ? apiUrl(it.pdf_url) : it.pattern_url);
+                            }
+                          }}
+                          sx={{
+                            minHeight: 112,
+                            p: 1.5,
+                            flex: 1,
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "center",
+                            gap: 0.5,
+                            bgcolor: theme.md3.surfaceContainerLow,
+                            cursor: it.pdf_url || it.pattern_url ? "pointer" : "default",
+                          }}
+                        >
+                          <PictureAsPdfOutlinedIcon fontSize="small" color={it.pdf_url ? "primary" : "action"} />
+                          <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
+                            {it.ref_name || it.title}
+                          </Typography>
+                          {(it.sizes || it.recommended_usage) && (
+                            <Typography variant="caption" color="text.secondary">
+                              {[it.sizes, it.recommended_usage].filter(Boolean).join(" - ")}
+                            </Typography>
+                          )}
+                        </Box>
+                      ) : it.kind === "link" ? (
+                        <Box
+                          onClick={() => openExternal(it.url)}
+                          sx={{
+                            minHeight: 112,
+                            p: 1.5,
+                            flex: 1,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            textAlign: "center",
+                            gap: 0.75,
+                            cursor: "pointer",
+                            bgcolor: theme.md3.secondaryContainer,
+                            color: theme.md3.onSecondaryContainer,
+                          }}
+                        >
+                          <LinkIcon fontSize="small" />
+                          <Typography variant="body2" sx={{ fontWeight: 600, wordBreak: "break-word" }}>
+                            {it.title || it.url}
+                          </Typography>
+                        </Box>
+                      ) : it.kind === "note" ? (
+                        <Box
+                          sx={{
+                            p: 1.5,
+                            flex: 1,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            justifyContent: "flex-start",
+                            gap: 0.75,
+                            bgcolor: theme.md3.tertiaryContainer,
+                            color: theme.md3.onTertiaryContainer,
+                          }}
+                        >
+                          <NotesIcon fontSize="small" />
+                          <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.4 }}>
+                            {it.text}
+                          </Typography>
+                        </Box>
+                      ) : (
+                        <Box
+                          onClick={() => {
+                            if (it.kind === "material" && it.ref_id) {
+                              void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
+                            } else if (it.kind === "project" && it.ref_id) {
+                              void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
+                            }
+                          }}
+                          sx={{
+                            p: 1.5,
+                            flex: 1,
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "center",
+                            gap: 0.75,
+                            bgcolor: theme.md3.surfaceContainerLow,
+                            cursor: (it.kind === "material" || it.kind === "project") && it.ref_id ? "pointer" : "default",
+                          }}
+                        >
+                          <TextureOutlinedIcon fontSize="small" color="action" />
+                          <Typography variant="body2" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
+                            {it.ref_name || it.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {t("Без фото")}
+                          </Typography>
+                        </Box>
+                      )}
+
+                      {it.thumb_url && (it.ref_name || it.title) && it.kind !== "link" && (
+                        <CardContent sx={{ p: 1.25 }}>
+                          <Typography
+                            variant="body2"
+                            sx={{
+                              fontWeight: 600,
+                              cursor: (it.kind === "material" || it.kind === "project") && it.ref_id ? "pointer" : "default",
+                            }}
+                            noWrap
+                            onClick={() => {
+                              if (it.kind === "material" && it.ref_id) {
+                                void navigate({ to: "/materials/$id", params: { id: it.ref_id } });
+                              } else if (it.kind === "project" && it.ref_id) {
+                                void navigate({ to: "/projects/$id", params: { id: it.ref_id } });
+                              }
+                            }}
+                          >
+                            {it.ref_name || it.title}
+                          </Typography>
+                        </CardContent>
+                      )}
+                    </Card>
+                  </Grid>
+                );
+              })}
             </Grid>
-          ))}
-        </Grid>
+          )}
+
+          {mediaItems.length > 0 && (
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${masonryCols}, minmax(0, 1fr))`,
+                gap: { xs: 1.25, md: 1.5 },
+                alignItems: "start",
+              }}
+            >
+              {mediaColumns.map((col, colIdx) => (
+                <Stack key={colIdx} spacing={{ xs: 1.25, md: 1.5 }} sx={{ minWidth: 0 }}>
+                  {col.map(({ item: it, index: mIdx }) => {
+                    const idx = visibleIndexById.get(String(it.id)) ?? 0;
+                    const label = it.ref_name || it.title;
+                    return (
+                      <Card
+                        key={it.id}
+                        onClick={() => {
+                          const targetIdx = mediaIndexById.get(String(it.id)) ?? mIdx;
+                          setLightboxIdx(targetIdx);
+                        }}
+                        sx={{
+                          position: "relative",
+                          borderRadius: "16px",
+                          overflow: "hidden",
+                          cursor: "pointer",
+                          bgcolor: theme.md3.surfaceContainerLow,
+                        }}
+                      >
+                        <SwatchImage
+                          src={it.thumb_url}
+                          alt={label || t("Фото")}
+                          aspectRatio={clampedAspectRatio(it.width, it.height).css}
+                          priority={mIdx < 6}
+                        />
+                        <IconButton
+                          size="small"
+                          aria-label={t("Действия с элементом")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind });
+                          }}
+                          sx={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            zIndex: 2,
+                            color: "#fff",
+                            bgcolor: "rgba(18, 22, 18, 0.52)",
+                            "&:hover": { bgcolor: "rgba(18, 22, 18, 0.72)" },
+                            minWidth: 32,
+                            minHeight: 32,
+                          }}
+                        >
+                          <MoreVertIcon fontSize="small" />
+                        </IconButton>
+                        {label && (
+                          <Box sx={{ px: 1.25, py: 0.75 }}>
+                            <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                              {label}
+                            </Typography>
+                          </Box>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </Stack>
+              ))}
+            </Box>
+          )}
+        </Stack>
       )}
 
       {/* Меню действий над элементом идеи */}

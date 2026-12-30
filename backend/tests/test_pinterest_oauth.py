@@ -948,3 +948,67 @@ def test_cleanup_broken_e1_migration_logic(tmp_path):
         assert last_synced is None
         assert last_count == 0
     eng.dispose()
+
+
+def test_collections_inspiration_feed_pagination_filter_and_dimensions(auth_client, unconfigured_pinterest):
+    png = _make_png_bytes()
+    col_a = auth_client.post("/api/v1/collections", json={"name": "Летние платья"}).json()["id"]
+    col_b = auth_client.post("/api/v1/collections", json={"name": "Зимние пальто"}).json()["id"]
+    col_arch = auth_client.post("/api/v1/collections", json={"name": "Архивная доска"}).json()["id"]
+
+    # Добавляем 2 фото в col_a, 1 фото в col_b, 1 фото в архивную и 1 заметку (не должна попасть в ленту)
+    def _add_photo(col_id: str, title: str, url: str = "") -> str:
+        up = auth_client.post(
+            f"/api/v1/media/upload?owner_type=collection&owner_id={col_id}",
+            files={"file": ("pin.png", png, "image/png")},
+        )
+        assert up.status_code == 200, up.text
+        mid = up.json()["id"]
+        ci = auth_client.post(
+            f"/api/v1/collections/{col_id}/items",
+            json={"kind": "media", "media_id": mid, "title": title, "url": url},
+        )
+        assert ci.status_code == 200, ci.text
+        return ci.json()["id"]
+
+    item_a1 = _add_photo(col_a, "Сарафан изо льна", "https://www.pinterest.com/pin/111222333/")
+    _add_photo(col_a, "Блуза с воланами")
+    _add_photo(col_b, "Шерстяное пальто")
+    _add_photo(col_arch, "Скрытое фото")
+    note_res = auth_client.post(f"/api/v1/collections/{col_a}/items", json={"kind": "note", "text": "Заметка"})
+    assert note_res.status_code == 200
+    assert auth_client.delete(f"/api/v1/collections/{col_arch}").status_code == 200
+
+    # Полная лента (без архивных и без заметок)
+    p1 = auth_client.get("/api/v1/collections/feed?page=1&page_size=2")
+    assert p1.status_code == 200, p1.text
+    d1 = p1.json()
+    assert d1["total"] >= 3
+    assert len(d1["items"]) == 2
+    assert d1["has_more"] is True
+    for it in d1["items"]:
+        assert it["thumb_url"].endswith("?variant=thumb")
+        assert it["full_url"].endswith("/content")
+        assert it["width"] == 64 and it["height"] == 80
+        assert it["collection_name"] != "Архивная доска"
+
+    all_feed = auth_client.get("/api/v1/collections/feed?page=1&page_size=100").json()
+    assert all(it["collection_id"] != col_arch for it in all_feed["items"])
+    assert all(it["collection_id"] in (col_a, col_b) for it in all_feed["items"] if it["title"] in ("Сарафан изо льна", "Блуза с воланами", "Шерстяное пальто"))
+
+    # Фильтр по доске
+    only_b = auth_client.get(f"/api/v1/collections/feed?collection_id={col_b}").json()
+    assert only_b["total"] == 1
+    assert only_b["items"][0]["title"] == "Шерстяное пальто"
+
+    # Регистронезависимый поиск по кириллице (заголовок и имя доски)
+    by_title = auth_client.get("/api/v1/collections/feed?q=сарафан").json()
+    assert any(it["id"] == item_a1 for it in by_title["items"])
+    by_board = auth_client.get("/api/v1/collections/feed?q=ПАЛЬТО").json()
+    assert any(it["collection_id"] == col_b for it in by_board["items"])
+
+    # Детальная карточка идеи возвращает width/height
+    col_detail = auth_client.get(f"/api/v1/collections/{col_a}").json()
+    media_rows = [it for it in col_detail["items"] if it["kind"] == "media"]
+    assert len(media_rows) == 2
+    assert all(it["width"] == 64 and it["height"] == 80 for it in media_rows)

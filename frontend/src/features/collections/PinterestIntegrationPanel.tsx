@@ -203,6 +203,7 @@ export function PinterestIntegrationPanel({
       .join("|");
     if (prevSyncSignatureRef.current && prevSyncSignatureRef.current !== sig) {
       void qc.invalidateQueries({ queryKey: ["collections"] });
+      void qc.invalidateQueries({ queryKey: ["collections-feed"] });
       for (const lk of visibleLinks) {
         if (!lk.sync_in_progress && lk.last_synced_at) {
           void qc.invalidateQueries({ queryKey: ["collection", lk.collection_id] });
@@ -258,6 +259,7 @@ export function PinterestIntegrationPanel({
         await Promise.all([
           qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
           qc.invalidateQueries({ queryKey: ["collections"] }),
+          qc.invalidateQueries({ queryKey: ["collections-feed"] }),
         ]);
         toast(
           createdList.length === 1
@@ -370,6 +372,7 @@ export function PinterestIntegrationPanel({
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
         qc.invalidateQueries({ queryKey: ["collections"] }),
+        qc.invalidateQueries({ queryKey: ["collections-feed"] }),
       ]);
       toast(t("Фоновая синхронизация запущена для всех досок"));
     } catch (e) {
@@ -393,6 +396,7 @@ export function PinterestIntegrationPanel({
         qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
         qc.invalidateQueries({ queryKey: ["pinterest-boards"] }),
         qc.invalidateQueries({ queryKey: ["collections"] }),
+        qc.invalidateQueries({ queryKey: ["collections-feed"] }),
         qc.invalidateQueries({ queryKey: ["collection", created.collection_id] }),
       ]);
       toast(t("Доска «{{name}}» добавлена — пины загружаются в фоне", { name: board.name }));
@@ -427,6 +431,7 @@ export function PinterestIntegrationPanel({
           qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
           qc.invalidateQueries({ queryKey: ["pinterest-boards"] }),
           qc.invalidateQueries({ queryKey: ["collections"] }),
+          qc.invalidateQueries({ queryKey: ["collections-feed"] }),
           qc.invalidateQueries({ queryKey: ["collection", link.collection_id] }),
         ]);
       },

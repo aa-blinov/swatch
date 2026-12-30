@@ -16,12 +16,14 @@ import { apiUrl } from "../platform";
 export function Lightbox({
   images,
   index,
+  totalCount,
   onClose,
   onIndex,
   children,
 }: {
   images: { src: string; alt: string }[];
   index: number;
+  totalCount?: number;
   onClose: () => void;
   onIndex: (i: number) => void;
   children?: ReactNode;
@@ -63,7 +65,7 @@ export function Lightbox({
     >
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 1.5 }}>
         <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.75)", pl: 1 }}>
-          {safeIdx + 1} / {images.length}
+          {safeIdx + 1} / {Math.max(totalCount ?? images.length, images.length)}
         </Typography>
         <IconButton onClick={onClose} aria-label={t("lightbox.closeView")} sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}>
           <CloseIcon />
