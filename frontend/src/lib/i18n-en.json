@@ -715,7 +715,6 @@
   "Ожидаемая цена за единицу, {{currency}}": "Expected price per unit, {{currency}}",
   "Покупки по месяцам, {{currency}}": "Purchases by month, {{currency}}",
   "Доля, {{currency}}": "Share, {{currency}}",
-  "Оценка, {{currency}}": "Estimate, {{currency}}",
   "Ставка изделия, {{currency}}/ч": "Project rate, {{currency}}/h",
   "Цена, {{currency}}": "Price, {{currency}}",
   "Завершено, {{date}}": "Completed, {{date}}",

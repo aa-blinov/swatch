@@ -1243,7 +1243,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                 fullWidth
               />
             </Grid>
-            <Grid size={{ xs: 4, sm: 2 }}>
+            <Grid size={{ xs: 3, sm: 2 }}>
               <TextField size="small" label={t("Кол-во")} value={qty} onChange={(e) => setQty(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
             </Grid>
             <Grid size={{ xs: 4, sm: 2 }}>
@@ -1258,8 +1258,8 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid size={{ xs: 4, sm: 3 }}>
-              <TextField size="small" label={t("Оценка, {{currency}}", { currency: curSym })} value={cost} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+            <Grid size={{ xs: 5, sm: 3 }}>
+              <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={cost} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
             </Grid>
             <Grid size={{ xs: 12 }} sx={{ display: "flex", justifyContent: "flex-end" }}>
               <Button
@@ -1334,7 +1334,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                         <Typography variant="caption" color="text.secondary" noWrap>
                           {[
                             i.qty ? `${num(i.qty)} ${UNITS[i.unit] || i.unit}` : "",
-                            i.estimated_cost ? `~${money(i.estimated_cost)}` : "",
+                            i.estimated_cost != null ? t("по {{price}}/{{unit}}", { price: money(i.estimated_cost), unit: UNITS[i.unit] || i.unit }) : "",
                             i.status === "purchased" ? t("куплено") : t("нужно купить"),
                           ]
                             .filter(Boolean)
