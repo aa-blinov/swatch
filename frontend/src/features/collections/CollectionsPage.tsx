@@ -117,7 +117,7 @@ export function CollectionsPage() {
 
   useEffect(() => {
     const st = pinStatusQ.data;
-    if (!st?.connected) return;
+    if (!st?.links?.length) return;
     const nowMs = Date.now();
     if (nowMs - lastPinterestAutoSyncMs < 10 * 60_000) return;
     const hasStale = (st.links || []).some(

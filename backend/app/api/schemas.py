@@ -252,6 +252,12 @@ class PinterestLinkCreateIn(BaseModel):
     auto_sync: bool = True
 
 
+class PinterestPublicLinkCreateIn(BaseModel):
+    url: str
+    collection_name: str | None = None
+    auto_sync: bool = True
+
+
 class PinterestLinkPatchIn(BaseModel):
     auto_sync: bool | None = None
 

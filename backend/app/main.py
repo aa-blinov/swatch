@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 import threading
 
 from fastapi import FastAPI, Request
@@ -15,7 +16,7 @@ from app.core.errors import ApiError
 from app.database.models import Base, Collection, PinterestBoardLink, PinterestConnection
 from app.database.session import SessionLocal, engine
 from app.services.pinterest import is_configured as pinterest_is_configured
-from app.services.pinterest import sync_board_link
+from app.services.pinterest import is_public_board_link, sync_board_link, sync_public_board_link
 
 logger = logging.getLogger("swatch")
 _pinterest_stop = threading.Event()
@@ -33,19 +34,23 @@ app.include_router(router, prefix="/api/v1")
 def _pinterest_sync_loop() -> None:
     while not _pinterest_stop.wait(1800):
         settings = get_settings()
-        if not pinterest_is_configured(settings):
-            continue
         try:
             with SessionLocal() as db:
-                rows = db.execute(
-                    select(PinterestBoardLink, PinterestConnection)
+                links = db.execute(
+                    select(PinterestBoardLink)
                     .join(Collection, Collection.id == PinterestBoardLink.collection_id)
-                    .join(PinterestConnection, PinterestConnection.user_id == PinterestBoardLink.user_id)
                     .where(PinterestBoardLink.auto_sync.is_(True), ~Collection.archived)
-                ).all()
-                for link, conn in rows:
+                ).scalars().all()
+                for link in links:
                     try:
-                        sync_board_link(db, link.user_id, conn, link, settings, limit=25)
+                        if is_public_board_link(link):
+                            sync_public_board_link(db, link.user_id, link, limit=25)
+                        elif pinterest_is_configured(settings):
+                            conn = db.execute(
+                                select(PinterestConnection).where(PinterestConnection.user_id == link.user_id)
+                            ).scalar_one_or_none()
+                            if conn:
+                                sync_board_link(db, link.user_id, conn, link, settings, limit=25)
                     except Exception as exc:
                         logger.warning("Pinterest auto-sync failed for link %s: %s", link.id, exc)
                         try:
@@ -71,7 +76,7 @@ def _create_tables() -> None:
     with engine.begin() as conn:
         for ddl in indexes:
             conn.execute(text(ddl))
-    if pinterest_is_configured(get_settings()) and os.getenv("DISABLE_BACKGROUND_TASKS") != "1":
+    if "pytest" not in sys.modules and os.getenv("DISABLE_BACKGROUND_TASKS") != "1":
         t = threading.Thread(target=_pinterest_sync_loop, daemon=True, name="pinterest-auto-sync")
         t.start()
 

@@ -39,6 +39,7 @@ from app.api.schemas import (
     PinterestLinkCreateIn,
     PinterestLinkPatchIn,
     PinterestOAuthStartIn,
+    PinterestPublicLinkCreateIn,
     PinterestSyncAllIn,
     PinterestSyncIn,
     ProjectIn,
@@ -112,12 +113,16 @@ from app.services.pinterest import (
     build_authorize_url,
     exchange_code_for_tokens,
     fetch_boards,
+    fetch_public_board_pins,
     fetch_user_account,
     get_valid_access_token,
     is_allowed_pinterest_url,
+    is_public_board_link,
+    resolve_public_board_url,
     resolve_redirect_uri,
     sanitize_return_to,
     sync_board_link,
+    sync_public_board_link,
 )
 from app.services.pinterest import is_configured as pinterest_is_configured
 from app.services.projects import (
@@ -2048,6 +2053,7 @@ def _serialize_pinterest_link(db: Session, link: PinterestBoardLink) -> dict:
         "last_synced_at": link.last_synced_at.isoformat() if link.last_synced_at else None,
         "last_sync_count": int(link.last_sync_count or 0),
         "last_error": link.last_error or "",
+        "source": "public_url" if is_public_board_link(link) else "oauth",
     }
 
 
@@ -2269,6 +2275,49 @@ def pinterest_create_link(
     return _serialize_pinterest_link(db, link)
 
 
+@router.post("/pinterest/public-links")
+def pinterest_create_public_link(
+    body: PinterestPublicLinkCreateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    board_id, board_url, _, _ = resolve_public_board_url(body.url)
+    board_title, board_desc, _ = fetch_public_board_pins(board_url)
+    existing = db.execute(
+        select(PinterestBoardLink).where(
+            PinterestBoardLink.user_id == user.id,
+            PinterestBoardLink.board_id == board_id,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        existing.board_name = board_title[:200]
+        existing.board_url = board_url
+        existing.auto_sync = bool(body.auto_sync)
+        col = db.get(Collection, existing.collection_id)
+        if col and col.archived:
+            col.archived = False
+        existing.updated_at = datetime.now(UTC)
+        db.commit()
+        return _serialize_pinterest_link(db, existing)
+
+    name = (body.collection_name or board_title or "Доска Pinterest").strip()[:200]
+    col = Collection(user_id=user.id, name=name, description=board_desc[:400], tags=[])
+    db.add(col)
+    db.flush()
+    link = PinterestBoardLink(
+        user_id=user.id,
+        board_id=board_id,
+        board_name=board_title[:200],
+        board_privacy="PUBLIC",
+        board_url=board_url,
+        collection_id=col.id,
+        auto_sync=bool(body.auto_sync),
+    )
+    db.add(link)
+    db.commit()
+    return _serialize_pinterest_link(db, link)
+
+
 @router.patch("/pinterest/links/{link_id}")
 def pinterest_patch_link(
     link_id: str,
@@ -2309,12 +2358,14 @@ def pinterest_sync_link(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
+    limit = max(1, min(50, int(body.limit if body else 20)))
+    if is_public_board_link(link):
+        return sync_public_board_link(db, user.id, link, limit=limit)
     settings = get_settings()
     conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
     if not conn:
         raise err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400)
-    link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
-    limit = max(1, min(50, int(body.limit if body else 20)))
     return sync_board_link(db, user.id, conn, link, settings, limit=limit)
 
 
@@ -2326,8 +2377,6 @@ def pinterest_sync_all(
 ):
     settings = get_settings()
     conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
-    if not conn:
-        return {"synced": 0, "added": 0, "results": []}
     force = bool(body.force) if body else False
     now = datetime.now(UTC)
     links = db.execute(
@@ -2344,7 +2393,12 @@ def pinterest_sync_all(
         if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=10):
             continue
         try:
-            res = sync_board_link(db, user.id, conn, lk, settings, limit=15)
+            if is_public_board_link(lk):
+                res = sync_public_board_link(db, user.id, lk, limit=15)
+            elif conn and pinterest_is_configured(settings):
+                res = sync_board_link(db, user.id, conn, lk, settings, limit=15)
+            else:
+                continue
             results.append(res)
             total_added += int(res.get("added") or 0)
         except Exception as exc:

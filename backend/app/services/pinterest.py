@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import html
 import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +35,34 @@ USER_AGENT = "SwatchAtelier/1.0 (+https://pinterest.com)"
 
 PINIMG_HOST_RE = re.compile(r"^[a-z0-9-]+\.pinimg\.com$", re.IGNORECASE)
 PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$", re.IGNORECASE)
+PIN_IT_RE = re.compile(r"^pin\.it$", re.IGNORECASE)
+PINIMG_URL_RE = re.compile(
+    r"https://i\.pinimg\.com/(?:originals|736x|564x|474x|236x)/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)",
+    re.IGNORECASE,
+)
+PIN_ID_RE = re.compile(r"/pin/(\d+)", re.IGNORECASE)
+IMG_SRC_RE = re.compile(r'<img[^>]+src="([^"]+)"', re.IGNORECASE)
+TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+RESERVED_PUBLIC_USERS = {
+    "pin",
+    "search",
+    "ideas",
+    "today",
+    "business",
+    "settings",
+    "login",
+    "logout",
+    "about",
+    "categories",
+    "explore",
+    "videos",
+    "shop",
+    "_",
+}
+BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 IMAGE_KEY_ORDER = ("1200x", "600x", "originals", "400x300")
 
 
@@ -475,6 +506,322 @@ def sync_board_link(
             has_more = True
             break
         bookmark = next_bookmark
+
+    now = datetime.now(UTC)
+    link.last_synced_at = now
+    link.last_sync_count = added
+    link.last_error = ""
+    link.updated_at = now
+    db.commit()
+    return {
+        "link_id": str(link.id),
+        "collection_id": str(link.collection_id),
+        "added": added,
+        "skipped": skipped,
+        "has_more": has_more,
+        "last_synced_at": now.isoformat(),
+    }
+
+
+# ---------------------------------------------------------------- public board by URL
+def is_public_board_link(link_or_board_id: str | PinterestBoardLink) -> bool:
+    raw = link_or_board_id.board_id if isinstance(link_or_board_id, PinterestBoardLink) else link_or_board_id
+    return str(raw or "").startswith("public:")
+
+
+def is_allowed_pinterest_or_pinit_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    return bool(PINTEREST_HOST_RE.match(host) or PIN_IT_RE.match(host))
+
+
+def _upgrade_pinimg_url(url: str) -> str:
+    return re.sub(r"/(?:236x|474x|564x)/", "/736x/", url, count=1)
+
+
+def _fetch_public_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: int = 12) -> tuple[bytes, str, str]:
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    current = url
+    for _ in range(5):
+        if not is_allowed_pinterest_or_pinit_url(current):
+            raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
+        req = urllib.request.Request(
+            current,
+            headers={"User-Agent": BROWSER_UA, "Accept-Language": "ru,en;q=0.9"},
+        )
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                data = resp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise err("file_too_large", "Файл превышает допустимый размер", 400)
+                return data, resp.headers.get("Content-Type", ""), current
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                loc = exc.headers.get("Location")
+                if not loc:
+                    raise
+                current = urllib.parse.urljoin(current, loc)
+                continue
+            raise
+    raise err("invalid_pinterest_url", "Слишком много перенаправлений", 400)
+
+
+def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
+    url = raw_url.strip()
+    if not url:
+        raise err(
+            "invalid_pinterest_url",
+            "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
+            400,
+        )
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        url = "https://" + url
+    if not is_allowed_pinterest_or_pinit_url(url):
+        raise err(
+            "invalid_pinterest_url",
+            "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
+            400,
+        )
+    parsed = urllib.parse.urlparse(url)
+    if parsed.hostname and PIN_IT_RE.match(parsed.hostname.lower()):
+        try:
+            _, _, final_url = _fetch_public_bytes(url, max_bytes=256 * 1024, timeout=10)
+            url = final_url
+        except ApiError:
+            raise
+        except Exception:
+            raise err("pinterest_empty_or_private", "Не удалось раскрыть короткую ссылку pin.it", 422)
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.hostname or PIN_IT_RE.match(parsed.hostname.lower()) or not is_allowed_pinterest_url(url):
+            raise err("pinterest_empty_or_private", "Не удалось раскрыть короткую ссылку pin.it", 422)
+
+    segs = [s for s in parsed.path.split("/") if s]
+    if len(segs) < 2 or segs[0].lower() in RESERVED_PUBLIC_USERS:
+        raise err(
+            "invalid_pinterest_url",
+            "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
+            400,
+        )
+    user_seg = segs[0]
+    board_seg = re.sub(r"\.rss$", "", segs[1], flags=re.IGNORECASE)
+    if not board_seg or board_seg.lower() == "feed":
+        raise err(
+            "invalid_pinterest_url",
+            "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
+            400,
+        )
+    board_url = f"https://www.pinterest.com/{user_seg}/{board_seg}/"
+    rss_url = f"https://www.pinterest.com/{user_seg}/{board_seg}.rss"
+    raw_id = f"public:{user_seg.lower()}/{board_seg.lower()}"
+    board_id = raw_id if len(raw_id) <= 128 else f"public:{hashlib.sha1(raw_id.encode()).hexdigest()}"
+    fallback_title = urllib.parse.unquote(board_seg).replace("-", " ").strip().capitalize() or "Доска Pinterest"
+    return board_id, board_url, rss_url, fallback_title[:200]
+
+
+def parse_public_board_rss(xml_text: str, *, limit: int = 40) -> tuple[str, str, list[dict[str, Any]]]:
+    root = ET.fromstring(xml_text)
+    channel = root.find("channel")
+    if channel is None:
+        return "", "", []
+    title = html.unescape((channel.findtext("title") or "").strip())
+    desc = html.unescape((channel.findtext("description") or "").strip())
+    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for node in channel.findall("item"):
+        link = (node.findtext("link") or "").strip()
+        raw_title = html.unescape((node.findtext("title") or "").strip())
+        raw_desc = html.unescape(node.findtext("description") or "")
+        m = IMG_SRC_RE.search(raw_desc)
+        thumb = m.group(1).strip() if m else ""
+        if not thumb or not is_allowed_pinimg_url(thumb):
+            pm = PINIMG_URL_RE.search(raw_desc)
+            thumb = pm.group(0) if pm else ""
+        if not thumb or not is_allowed_pinimg_url(thumb):
+            continue
+        upgraded = _upgrade_pinimg_url(thumb)
+        pin_match = PIN_ID_RE.search(link)
+        if pin_match:
+            pin_id = pin_match.group(1)
+            pin_url = f"https://www.pinterest.com/pin/{pin_id}/"
+        else:
+            pin_id = hashlib.sha256(upgraded.encode()).hexdigest()[:24]
+            pin_url = link if is_allowed_pinterest_url(link) else ""
+        if pin_id in seen:
+            continue
+        seen.add(pin_id)
+        candidates = [upgraded]
+        if thumb != upgraded:
+            candidates.append(thumb)
+        items.append({
+            "pin_id": pin_id,
+            "pin_url": pin_url,
+            "title": raw_title[:200],
+            "candidates": candidates,
+        })
+        if len(items) >= limit:
+            break
+    return title, desc, items
+
+
+def parse_public_board_html(html_text: str, board_url: str, *, limit: int = 30) -> tuple[str, list[dict[str, Any]]]:
+    tm = TITLE_RE.search(html_text)
+    title = html.unescape(tm.group(1).strip()) if tm else ""
+    if "|" in title:
+        title = title.split("|", 1)[0].strip()
+    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for match in PINIMG_URL_RE.findall(html_text):
+        if "/236x/" in match:
+            continue
+        upgraded = _upgrade_pinimg_url(match)
+        if not is_allowed_pinimg_url(upgraded):
+            continue
+        pin_id = hashlib.sha256(upgraded.encode()).hexdigest()[:24]
+        if pin_id in seen:
+            continue
+        seen.add(pin_id)
+        candidates = [upgraded]
+        if match != upgraded and is_allowed_pinimg_url(match):
+            candidates.append(match)
+        items.append({
+            "pin_id": pin_id,
+            "pin_url": board_url if is_allowed_pinterest_url(board_url) else "",
+            "title": "",
+            "candidates": candidates,
+        })
+        if len(items) >= limit:
+            break
+    return title, items
+
+
+def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, Any]]]:
+    _, canonical_url, rss_url, fallback_title = resolve_public_board_url(board_url)
+    title = ""
+    desc = ""
+    items: list[dict[str, Any]] = []
+    try:
+        body, _, _ = _fetch_public_bytes(rss_url)
+        title, desc, items = parse_public_board_rss(body.decode("utf-8", errors="ignore"))
+    except Exception:
+        items = []
+    if not items:
+        try:
+            body, _, _ = _fetch_public_bytes(canonical_url)
+            title, items = parse_public_board_html(body.decode("utf-8", errors="ignore"), canonical_url)
+        except Exception:
+            items = []
+    if not items:
+        raise err(
+            "pinterest_empty_or_private",
+            "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная.",
+            422,
+        )
+    return (title[:200] or fallback_title), desc[:400], items
+
+
+def sync_public_board_link(
+    db: Session,
+    user_id: Any,
+    link: PinterestBoardLink,
+    *,
+    limit: int = 25,
+) -> dict[str, Any]:
+    col = db.get(Collection, link.collection_id)
+    if not col or col.user_id != user_id:
+        raise err("not_found", "Подборка не найдена", 404)
+    try:
+        _, _, pins = fetch_public_board_pins(link.board_url)
+    except ApiError as exc:
+        link.last_error = exc.message[:240]
+        link.updated_at = datetime.now(UTC)
+        db.commit()
+        raise
+
+    synced_ids = set(
+        db.execute(
+            select(PinterestSyncedPin.pin_id).where(PinterestSyncedPin.link_id == link.id)
+        ).scalars().all()
+    )
+    existing_urls = set(
+        db.execute(
+            select(CollectionItem.url).where(
+                CollectionItem.collection_id == col.id,
+                CollectionItem.url != "",
+            )
+        ).scalars().all()
+    )
+    max_order = int(
+        db.execute(
+            select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
+                CollectionItem.collection_id == col.id
+            )
+        ).scalar_one()
+    )
+
+    added = 0
+    skipped = 0
+    has_more = False
+    for idx, pin in enumerate(pins):
+        pin_id = str(pin["pin_id"])
+        pin_url = str(pin.get("pin_url") or "")
+        is_numeric_pin = pin_id.isdigit()
+        if pin_id in synced_ids:
+            skipped += 1
+            continue
+        if is_numeric_pin and pin_url and pin_url in existing_urls:
+            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+            synced_ids.add(pin_id)
+            skipped += 1
+            continue
+        if added >= limit:
+            has_more = True
+            break
+        candidates = pin.get("candidates") or []
+        if not candidates:
+            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+            synced_ids.add(pin_id)
+            skipped += 1
+            continue
+        try:
+            raw_bytes, filename = download_pinimg_image(candidates)
+        except ApiError as exc:
+            if exc.code == "invalid_image_url":
+                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                synced_ids.add(pin_id)
+            skipped += 1
+            continue
+        asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
+        db.add(asset)
+        db.flush()
+        max_order += 1
+        db.add(CollectionItem(
+            user_id=user_id,
+            collection_id=col.id,
+            kind="media",
+            media_id=asset.id,
+            url=pin_url[:500],
+            title=str(pin.get("title") or "")[:200],
+            sort_order=max_order,
+        ))
+        db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+        synced_ids.add(pin_id)
+        if pin_url:
+            existing_urls.add(pin_url)
+        if not col.cover_media_id:
+            col.cover_media_id = asset.id
+        added += 1
+        if added >= limit and idx < len(pins) - 1:
+            has_more = True
+            break
 
     now = datetime.now(UTC)
     link.last_synced_at = now

@@ -336,3 +336,109 @@ def test_pinterest_sync_batches_ssrf_tombstone_unlink_and_unarchive(auth_client,
     assert len(final_col["items"]) == 1
     with SessionLocal() as db:
         assert db.get(Collection, uuid.UUID(col_id)) is not None
+
+
+SAMPLE_PUBLIC_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Льняные &amp; летние образы</title>
+    <description>Публичная доска вдохновения</description>
+    <item>
+      <title>Сарафан &quot;Прованс&quot;</title>
+      <link>https://www.pinterest.com/pin/555111222/</link>
+      <description>&lt;a href=&quot;https://www.pinterest.com/pin/555111222/&quot;&gt;&lt;img src=&quot;https://i.pinimg.com/236x/aa/bb/cc/aabbcc.jpg&quot;&gt;&lt;/a&gt;</description>
+    </item>
+    <item>
+      <title>Жакет изо льна</title>
+      <link>https://www.pinterest.com/pin/555111333/</link>
+      <description>&lt;img src=&quot;https://i.pinimg.com/474x/dd/ee/ff/ddeeff.jpg&quot;&gt;</description>
+    </item>
+  </channel>
+</rss>
+"""
+
+
+def test_pinterest_public_board_ssrf_guards(auth_client, unconfigured_pinterest):
+    for bad in (
+        "http://127.0.0.1/user/board/",
+        "https://example.com/user/board/",
+        "https://www.pinterest.com/pin/123456/",
+        "https://www.pinterest.com/search/pins/",
+        "https://www.pinterest.com/onlyuser/",
+    ):
+        r = auth_client.post("/api/v1/pinterest/public-links", json={"url": bad})
+        assert r.status_code == 400, (bad, r.text)
+        assert r.json()["error"]["code"] == "invalid_pinterest_url"
+
+
+def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, unconfigured_pinterest, monkeypatch):
+    png = _make_png_bytes()
+    fetch_urls = []
+
+    def fake_public_fetch(url, *, max_bytes=4 * 1024 * 1024, timeout=12):
+        fetch_urls.append(url)
+        if "pin.it/" in url:
+            return b"", "text/html", "https://ru.pinterest.com/anastasia/letnie-obrazy/"
+        assert url == "https://www.pinterest.com/anastasia/letnie-obrazy.rss"
+        return SAMPLE_PUBLIC_RSS.encode("utf-8"), "text/xml; charset=utf-8", url
+
+    img_urls = []
+
+    def fake_fetch_image(url, *, max_bytes=10 * 1024 * 1024, timeout=10):
+        img_urls.append(url)
+        return png, "image/png"
+
+    monkeypatch.setattr(pin_svc, "_fetch_public_bytes", fake_public_fetch)
+    monkeypatch.setattr(pin_svc, "_fetch_image_bytes", fake_fetch_image)
+
+    # Гарантируем, что OAuth-подключение отсутствует
+    auth_client.post("/api/v1/pinterest/disconnect", json={})
+
+    lk = auth_client.post("/api/v1/pinterest/public-links", json={
+        "url": "https://pin.it/abc1234",
+        "auto_sync": True,
+    })
+    assert lk.status_code == 200, lk.text
+    data = lk.json()
+    assert data["source"] == "public_url"
+    assert data["board_privacy"] == "PUBLIC"
+    assert data["board_name"] == "Льняные & летние образы"
+    assert data["board_url"] == "https://www.pinterest.com/anastasia/letnie-obrazy/"
+    link_id = data["id"]
+    col_id = data["collection_id"]
+
+    # Первая пачка (limit=1) -> has_more=True и апгрейд до 736x
+    s1 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 1})
+    assert s1.status_code == 200, s1.text
+    assert s1.json()["added"] == 1
+    assert s1.json()["has_more"] is True
+    assert "/736x/" in img_urls[0]
+
+    # Вторая пачка добирает второй пин
+    s2 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert s2.status_code == 200, s2.text
+    assert s2.json()["added"] == 1
+    assert s2.json()["has_more"] is False
+
+    # Повторный синк и sync-all без OAuth ничего не дублируют
+    s3 = auth_client.post("/api/v1/pinterest/sync-all", json={"force": True})
+    assert s3.status_code == 200, s3.text
+    assert s3.json()["added"] == 0
+
+    col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert len(col["items"]) == 2
+    assert col["pinterest_link_id"] == link_id
+
+    # Tombstone: удаление элемента в Swatch не возвращает его при новом синке
+    item_id = col["items"][0]["id"]
+    assert auth_client.delete(f"/api/v1/collections/{col_id}/items/{item_id}").status_code == 200
+    s4 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert s4.status_code == 200
+    assert s4.json()["added"] == 0
+    assert len(auth_client.get(f"/api/v1/collections/{col_id}").json()["items"]) == 1
+
+    # Отвязка оставляет Идею и фото на месте
+    assert auth_client.delete(f"/api/v1/pinterest/links/{link_id}").status_code == 200
+    final_col = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert final_col["pinterest_link_id"] is None
+    assert len(final_col["items"]) == 1
