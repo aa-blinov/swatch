@@ -25,7 +25,28 @@ function notifyError(message: string) {
   window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
 }
 
-export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+const inFlight = new Map<string, Promise<unknown>>();
+
+/**
+ * Повторное нажатие, пока первый запрос ещё идёт, получает его же ответ: на медленной сети второй тап
+ * по «Сохранить» иначе создал бы вторую запись. idempotency_key у каждого нажатия свой, поэтому не сравниваем.
+ */
+export function once<T>(method: string, path: string, body: string | undefined, run: () => Promise<T>): Promise<T> {
+  const key = `${method} ${path} ${(body ?? "").replace(/"idempotency_key":"[^"]*"/, "")}`;
+  const running = inFlight.get(key);
+  if (running) return running as Promise<T>;
+  const started = run().finally(() => inFlight.delete(key));
+  inFlight.set(key, started);
+  return started;
+}
+
+export function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const method = (init.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD" || (init.body && typeof init.body !== "string")) return request<T>(path, init);
+  return once(method, path, init.body as string | undefined, () => request<T>(path, init));
+}
+
+async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
   const { silent = false, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   if (fetchInit.body && typeof fetchInit.body === "string") {

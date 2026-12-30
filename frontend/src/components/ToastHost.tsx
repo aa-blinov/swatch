@@ -104,7 +104,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
           : { vertical: "bottom", horizontal: "center" }
       }
       sx={{
-        bottom: isDesktop ? 24 : `calc(${bottomOffset}px + env(safe-area-inset-bottom))`,
+        bottom: isDesktop ? 24 : `calc(${bottomOffset}px + env(safe-area-inset-bottom) + var(--kb, 0px))`,
         left: isDesktop ? undefined : 16,
         right: isDesktop ? 24 : 16,
         zIndex: (t) => t.zIndex.snackbar + 20,

@@ -27,6 +27,7 @@ from app.api.schemas import (
     ClientResolveIn,
     CollectionIn,
     CollectionItemIn,
+    CollectionItemMoveIn,
     CompleteIn,
     ConsumptionIn,
     CurrentProjectIn,
@@ -2522,6 +2523,11 @@ def collections_extra_bulk(db: Session, user_id: uuid.UUID, collections: list[Co
             if ln.collection_id not in links_by_col:
                 links_by_col[ln.collection_id] = ln
     mat_map, proj_map, pat_map = _load_collection_refs(db, preview_items)
+    media_ids = {c.cover_media_id for c in collections} | {it.media_id for it in preview_items} | {
+        o.primary_media_id for m in (mat_map, proj_map, pat_map) for o in m.values()}
+    # Держим ссылки: пока объекты в identity map сессии, db.get() ниже не ходит в базу за каждым фото
+    _assets = [a for chunk in _chunked([i for i in media_ids if i], 400)
+               for a in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk))).scalars()]
     out: dict[uuid.UUID, dict] = {}
     for c in collections:
         c_items = items_by_col.get(c.id, [])
@@ -2800,6 +2806,49 @@ def reorder_items(item_id: str, body: ReorderIn, db: Session = Depends(get_db),
             it.sort_order = idx
     db.commit()
     return get_collection(item_id, db, user)
+
+
+@router.post("/collections/{item_id}/items/{it_id}/move")
+def move_collection_item(item_id: str, it_id: str, body: CollectionItemMoveIn, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    """Перенос элемента в другую идею; с new_name идея создаётся в той же транзакции."""
+    c = own(db, Collection, user.id, item_id, "Подборка")
+    it = own(db, CollectionItem, user.id, it_id, "Элемент")
+    if it.collection_id != c.id or it.archived:
+        raise err("not_found", "Элемент не найден", 404)
+    name = body.new_name.strip()
+    if name:
+        target = Collection(user_id=user.id, name=name, description="", tags=[])
+        db.add(target)
+        db.flush()
+    elif body.collection_id:
+        target = own(db, Collection, user.id, body.collection_id, "Подборка")
+        if target.archived:
+            raise err("not_found", "Подборка не найдена", 404)
+    else:
+        raise err("target_required", "Выберите идею или укажите название новой", 400)
+    if target.id != c.id:
+        duplicate = it.kind in ("material", "pattern", "project") and it.ref_id and db.execute(
+            select(CollectionItem.id).where(
+                CollectionItem.collection_id == target.id,
+                CollectionItem.kind == it.kind,
+                CollectionItem.ref_id == it.ref_id,
+                ~CollectionItem.archived)).first()
+        if duplicate:
+            db.delete(it)  # там уже есть ссылка на ту же запись, вторая не нужна
+        else:
+            max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
+                CollectionItem.collection_id == target.id)).scalar_one()
+            it.collection_id = target.id
+            it.sort_order = int(max_order) + 1
+            if it.media_id:
+                if c.cover_media_id == it.media_id:
+                    c.cover_media_id = None
+                asset = db.get(MediaAsset, it.media_id)
+                if asset and asset.owner_type == "collection" and asset.owner_id == c.id:
+                    asset.owner_id = target.id
+        db.commit()
+    return {"id": str(target.id), "name": target.name}
 
 
 @router.delete("/collections/{item_id}/items/{it_id}")

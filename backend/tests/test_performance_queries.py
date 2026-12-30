@@ -103,7 +103,7 @@ def test_list_and_detail_endpoints_avoid_n_plus_one(auth_client):
             ("/api/v1/orders?page_size=100&sort=deadline", 16),
             ("/api/v1/shopping", 10),
             ("/api/v1/analytics?period=month", 20),
-            ("/api/v1/collections", 6),
+            ("/api/v1/collections", 7),
             ("/api/v1/collections/feed?page_size=60", 5),
             (f"/api/v1/collections/{col_ids[0]}", 6),
             (f"/api/v1/projects/{proj_ids[0]}", 20),

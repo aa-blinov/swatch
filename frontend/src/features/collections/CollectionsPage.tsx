@@ -5,6 +5,7 @@ import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import LinkIcon from "@mui/icons-material/Link";
@@ -59,6 +60,7 @@ import { toast, useCategories, usePersistentState } from "../../lib/hooks";
 import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
+import { MoveIdeaItemSheet } from "./MoveIdeaItemSheet";
 import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
 import { syncPinterestLinkLoop, type PinterestStatusResponse } from "./PinterestIntegrationPanel";
 
@@ -159,6 +161,7 @@ export function CollectionsPage() {
   const [sort, setSort] = usePersistentState<"created_desc" | "name">("swatch.collections.sort", "created_desc");
   const [viewMode, setViewMode] = usePersistentState<"feed" | "boards">("swatch.collections.view", "feed");
   const [feedBoardId, setFeedBoardId] = useState<string>("");
+  const [moveTarget, setMoveTarget] = useState<{ id: string; collectionId: string } | null>(null);
   const [feedLightboxIdx, setFeedLightboxIdx] = useState<number | null>(null);
   const [creatingFeedItemId, setCreatingFeedItemId] = useState<string | null>(null);
   const creatingFeedItemRef = useRef(false);
@@ -950,6 +953,8 @@ export function CollectionsPage() {
         />
       )}
 
+      {moveTarget && <MoveIdeaItemSheet item={moveTarget} onClose={() => setMoveTarget(null)} />}
+
       {feedLightboxIdx !== null && feedItems.length > 0 && (() => {
         const safeIdx = Math.min(feedLightboxIdx, feedItems.length - 1);
         const current = feedItems[safeIdx];
@@ -1018,6 +1023,21 @@ export function CollectionsPage() {
                   </Button>
                 )}
                 <Button
+                  variant="outlined"
+                  startIcon={<DriveFileMoveOutlinedIcon fontSize="small" />}
+                  onClick={() => {
+                    setFeedLightboxIdx(null);
+                    setMoveTarget({ id: current.id, collectionId: current.collection_id });
+                  }}
+                  sx={{
+                    color: "#fff",
+                    borderColor: "rgba(255,255,255,0.45)",
+                    "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.08)" },
+                  }}
+                >
+                  {t("Перенести")}
+                </Button>
+                <Button
                   variant="contained"
                   disabled={creatingFeedItemId === current.id}
                   startIcon={<ContentCutOutlinedIcon fontSize="small" />}
@@ -1078,6 +1098,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const creatingProjectRef = useRef(false);
   const [creatingItemId, setCreatingItemId] = useState<string | null>(null);
   const creatingItemRef = useRef(false);
+  const [moveTarget, setMoveTarget] = useState<{ id: string; collectionId: string } | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
 
@@ -1790,6 +1811,18 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </MenuItem>
         )}
         <MenuItem
+          onClick={() => {
+            const targetId = itemMenu?.id;
+            setItemMenu(null);
+            if (targetId) setMoveTarget({ id: targetId, collectionId: id });
+          }}
+        >
+          <ListItemIcon>
+            <DriveFileMoveOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("Перенести в другую идею")}</ListItemText>
+        </MenuItem>
+        <MenuItem
           disabled={!itemMenu || itemMenu.idx === 0}
           onClick={() => {
             const idx = itemMenu?.idx;
@@ -2180,6 +2213,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 }}
                 error={!!linkError}
                 helperText={linkError}
+                slotProps={{ htmlInput: { inputMode: "url", autoCapitalize: "none" } }}
                 fullWidth
               />
               <TextField label={t("Подпись")} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} fullWidth />
@@ -2289,6 +2323,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
         />
       )}
 
+      {moveTarget && <MoveIdeaItemSheet item={moveTarget} onClose={() => setMoveTarget(null)} />}
+
       {lightboxIdx !== null && mediaItems.length > 0 && (() => {
         const safeLightboxIdx = Math.min(lightboxIdx, mediaItems.length - 1);
         const currentMedia = mediaItems[safeLightboxIdx];
@@ -2337,6 +2373,21 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     {t(pinLink.label)}
                   </Button>
                 )}
+                <Button
+                  variant="outlined"
+                  startIcon={<DriveFileMoveOutlinedIcon fontSize="small" />}
+                  onClick={() => {
+                    setLightboxIdx(null);
+                    setMoveTarget({ id: String(currentMedia.id), collectionId: id });
+                  }}
+                  sx={{
+                    color: "#fff",
+                    borderColor: "rgba(255,255,255,0.45)",
+                    "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.08)" },
+                  }}
+                >
+                  {t("Перенести")}
+                </Button>
                 <Button
                   variant="contained"
                   disabled={creatingItemId === currentMedia.id}

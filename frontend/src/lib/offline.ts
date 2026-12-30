@@ -1,4 +1,4 @@
-import { api, ApiError, normalizeDecimals } from "./api";
+import { api, ApiError, normalizeDecimals, once } from "./api";
 import type { TimerSnapshot } from "./timer";
 
 interface OutboxRow {
@@ -352,18 +352,18 @@ export async function mutateOfflineSafe<T = unknown>(
   label: string,
 ): Promise<{ queued: true; data: null } | { queued: false; data: T }> {
   const normalized = body !== undefined ? normalizeDecimals(body) : undefined;
-  try {
-    const data = await api<T>(path, {
-      method,
-      body: normalized !== undefined ? JSON.stringify(normalized) : undefined,
-      silent: true,
-    });
-    return { queued: false, data };
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 0) {
-      await enqueueMutation({ method, path, body: normalized, label });
-      return { queued: true, data: null };
+  const json = normalized !== undefined ? JSON.stringify(normalized) : undefined;
+  // Отдельный ключ: двойное нажатие без сети не должно дважды попасть в очередь
+  return once(`offline-safe ${method}`, path, json, async () => {
+    try {
+      const data = await api<T>(path, { method, body: json, silent: true });
+      return { queued: false as const, data };
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        await enqueueMutation({ method, path, body: normalized, label });
+        return { queued: true as const, data: null };
+      }
+      throw e;
     }
-    throw e;
-  }
+  });
 }

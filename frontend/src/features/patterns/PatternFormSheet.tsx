@@ -363,6 +363,7 @@ export function PatternFormSheet({
           placeholder="https://…"
           value={form.url}
           onChange={(e) => setForm({ ...form, url: e.target.value })}
+          slotProps={{ htmlInput: { inputMode: "url", autoCapitalize: "none" } }}
           fullWidth
         />
 

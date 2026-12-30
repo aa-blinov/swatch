@@ -1295,6 +1295,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   label={t("Ссылка на товар")}
                   value={editForm.product_url || ""}
                   onChange={(e) => setEditForm({ ...editForm, product_url: e.target.value })}
+                  slotProps={{ htmlInput: { inputMode: "url", autoCapitalize: "none" } }}
                   fullWidth
                 />
               </Grid>
@@ -1521,7 +1522,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             }}
             error={!!adjustError}
             helperText={adjustError}
-            slotProps={{ htmlInput: { inputMode: "decimal" } }}
+            // не decimal: на цифровой клавиатуре iPhone нет минуса
             fullWidth
           />
           <TextField

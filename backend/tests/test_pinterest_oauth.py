@@ -473,6 +473,17 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
     assert s4.json()["added"] == 0
     assert len(auth_client.get(f"/api/v1/collections/{col_id}").json()["items"]) == 1
 
+    # Перенесённый в другую идею пин тоже не возвращается
+    left_id = auth_client.get(f"/api/v1/collections/{col_id}").json()["items"][0]["id"]
+    moved = auth_client.post(f"/api/v1/collections/{col_id}/items/{left_id}/move", json={"new_name": "Из Pinterest"})
+    assert moved.status_code == 200, moved.text
+    s5 = auth_client.post(f"/api/v1/pinterest/links/{link_id}/sync", json={"limit": 5})
+    assert s5.json()["added"] == 0
+    assert auth_client.get(f"/api/v1/collections/{col_id}").json()["items"] == []
+    back = auth_client.post(f"/api/v1/collections/{moved.json()['id']}/items/{left_id}/move",
+                            json={"collection_id": col_id})
+    assert back.status_code == 200, back.text
+
     # Отвязка оставляет Идею и фото на месте
     assert auth_client.delete(f"/api/v1/pinterest/links/{link_id}").status_code == 200
     final_col = auth_client.get(f"/api/v1/collections/{col_id}").json()

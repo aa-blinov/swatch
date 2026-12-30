@@ -1267,5 +1267,10 @@
   "Действия с выкройкой": "Pattern actions",
   "Отвязать": "Unlink",
   "Дополнительный расход": "Extra expense",
-  "Изменить": "Edit"
+  "Изменить": "Edit",
+  "Перенести": "Move",
+  "Перенести в идею": "Move to collection",
+  "Перенести в другую идею": "Move to another collection",
+  "Перенесено в «{{name}}»": "Moved to “{{name}}”",
+  "Открыть": "Open"
 }

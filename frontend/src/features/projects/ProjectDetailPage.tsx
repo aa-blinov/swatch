@@ -506,6 +506,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [editForm, setEditForm] = useState<AnyRec | null>(null);
   const [addMatOpen, setAddMatOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
@@ -2456,23 +2457,28 @@ export function ProjectDetailPage({ id }: { id: string }) {
           <Button
             variant="contained"
             fullWidth
-            disabled={!editForm?.name?.trim()}
+            disabled={savingEdit || !editForm?.name?.trim()}
             onClick={async () => {
               const plannedH = parseDecimal(editForm.planned_hours);
-              await patch(`/api/v1/projects/${id}`, {
-                name: editForm.name.trim(),
-                project_type: editForm.project_type,
-                size: editForm.size.trim(),
-                description: editForm.description.trim(),
-                notes: editForm.notes.trim(),
-                planned_duration_seconds: plannedH !== null && plannedH >= 0 ? Math.round(plannedH * 3600) : null,
-              });
-              setEditOpen(false);
-              invalidate();
-              toast(t("Изделие обновлено"));
+              setSavingEdit(true);
+              try {
+                await patch(`/api/v1/projects/${id}`, {
+                  name: editForm.name.trim(),
+                  project_type: editForm.project_type,
+                  size: editForm.size.trim(),
+                  description: editForm.description.trim(),
+                  notes: editForm.notes.trim(),
+                  planned_duration_seconds: plannedH !== null && plannedH >= 0 ? Math.round(plannedH * 3600) : null,
+                });
+                setEditOpen(false);
+                invalidate();
+                toast(t("Изделие обновлено"));
+              } finally {
+                setSavingEdit(false);
+              }
             }}
           >
-            {t("Сохранить")}
+            {savingEdit ? t("Сохранение…") : t("Сохранить")}
           </Button>
         }
       >

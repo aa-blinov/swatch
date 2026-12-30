@@ -6,8 +6,13 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { useId, type ReactNode } from "react";
+import { useId, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "../lib/i18n";
+
+// Кнопка внизу окна не забирает фокус у поля: иначе клавиатура уезжает прямо под пальцем и нажатие теряется
+const keepFieldFocus = (e: MouseEvent) => {
+  if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+};
 
 /**
  * Адаптивный MD3-контейнер: bottom sheet (Drawer) на телефоне и Dialog на планшете/десктопе.
@@ -69,11 +74,13 @@ export function ResponsiveSheet({
         }}
         aria-labelledby={titleId}
         scroll="paper"
+        sx={{ bottom: "var(--kb, 0px) !important" }}
       >
         {header}
         <Box sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
         {footer && (
           <Box
+            onMouseDown={keepFieldFocus}
             sx={{
               px: 2.5,
               py: 2,
@@ -101,7 +108,8 @@ export function ResponsiveSheet({
         sx: {
           borderTopLeftRadius: 24,
           borderTopRightRadius: 24,
-          maxHeight: "90dvh",
+          bottom: "var(--kb, 0px)",
+          maxHeight: "calc(var(--vvh, 100dvh) * 0.9)",
           display: "flex",
           flexDirection: "column",
         },
@@ -131,10 +139,11 @@ export function ResponsiveSheet({
       </Box>
       {footer && (
         <Box
+          onMouseDown={keepFieldFocus}
           sx={{
             px: 2.5,
             pt: 1.5,
-            pb: "max(16px, env(safe-area-inset-bottom))",
+            pb: "max(16px, env(safe-area-inset-bottom) - var(--kb, 0px))",
             borderTop: `1px solid ${theme.md3.outlineVariant}`,
             bgcolor: theme.palette.background.paper,
           }}

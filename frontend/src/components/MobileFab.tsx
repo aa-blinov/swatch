@@ -28,6 +28,7 @@ export function MobileFab({
 
   return (
     <Fab
+      className="hide-on-keyboard"
       color="primary"
       variant="extended"
       aria-label={ariaLabel || label}

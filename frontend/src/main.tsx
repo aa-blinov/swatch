@@ -8,6 +8,7 @@ import { registerSW } from "virtual:pwa-register";
 import { prefetchRoute, router } from "./app/router";
 import { get } from "./lib/api";
 import i18n from "./lib/i18n";
+import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
 import "./styles/base.css";
 import { AppThemeProvider } from "./theme/ThemeProvider";
@@ -71,6 +72,8 @@ window.addEventListener("vite:preloadError", (event) => {
   }
   window.location.reload();
 });
+
+initKeyboard();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

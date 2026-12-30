@@ -10,6 +10,7 @@ export function MobileBottomBar({ children }: { children: ReactNode }) {
 
   return (
     <Box
+      className="hide-on-keyboard"
       role="region"
       aria-label="Действия"
       sx={{

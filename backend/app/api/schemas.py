@@ -282,6 +282,11 @@ class CollectionItemIn(BaseModel):
     sort_order: int | None = None
 
 
+class CollectionItemMoveIn(BaseModel):
+    collection_id: str | None = None
+    new_name: str = Field(default="", max_length=200)
+
+
 class ReorderIn(BaseModel):
     item_ids: list[str]
 

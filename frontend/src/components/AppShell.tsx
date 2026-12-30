@@ -762,6 +762,7 @@ export function AppShell() {
       {/* Мобильная плашка активного таймера — скрыта на странице самого изделия (там кнопки внизу) */}
       {!isDesktop && session && pathname !== `/projects/${session.project_id}` && (
         <Paper
+          className="hide-on-keyboard"
           role="status"
           aria-label={t("timer.activeLabel")}
           elevation={3}
@@ -842,6 +843,7 @@ export function AppShell() {
       {!isDesktop && !isDetailRoute && (
         <Box
           component="nav"
+          className="hide-on-keyboard"
           aria-label={t("nav.mainMobileAria")}
           sx={{
             position: "fixed",

@@ -150,3 +150,8 @@ a,
     transform: rotate(-25deg);
   }
 }
+
+/* Пока открыта клавиатура, нижние панели не занимают остаток экрана (lib/keyboard.ts) */
+html[data-kb] .hide-on-keyboard {
+  display: none;
+}
