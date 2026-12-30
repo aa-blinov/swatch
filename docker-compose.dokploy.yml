@@ -1,5 +1,6 @@
 # Swatch («Мастерская Анастасии Сомовой») на Dokploy (vps-672dd6bc, studio.blinov.monster).
-# Порты БД наружу НЕ публикуются; HTTP-вход идёт только через frontend в dokploy-network.
+# Порты БД наружу НЕ публикуются; db и backup остаются строго в swatch-internal.
+# backend использует swatch-egress только для исходящих запросов (Pinterest, SMTP); HTTP-вход идёт через frontend в dokploy-network.
 services:
   db:
     image: postgres:17-alpine
@@ -47,6 +48,7 @@ services:
       - backups:/data/backups:ro
     networks:
       - swatch-internal
+      - swatch-egress
     depends_on:
       db:
         condition: service_healthy
@@ -79,6 +81,7 @@ services:
     command: ["sh", "/usr/local/bin/backup-cron.sh"]
     networks:
       - swatch-internal
+      - swatch-egress
     depends_on:
       db:
         condition: service_healthy
@@ -116,5 +119,7 @@ volumes:
 networks:
   swatch-internal:
     internal: true
+  swatch-egress:
+    driver: bridge
   dokploy-network:
     external: true

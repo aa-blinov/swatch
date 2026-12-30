@@ -19,6 +19,11 @@ from app.services.pinterest import is_configured as pinterest_is_configured
 from app.services.pinterest import is_public_board_link, sync_board_link, sync_public_board_link
 
 logger = logging.getLogger("swatch")
+if "pytest" not in sys.modules and not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s - %(message)s"))
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
 _pinterest_stop = threading.Event()
 
 app = FastAPI(title="Swatch API", version="1.0.0")

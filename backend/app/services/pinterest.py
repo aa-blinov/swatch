@@ -4,7 +4,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import http.cookiejar
 import json
+import logging
 import re
 import urllib.error
 import urllib.parse
@@ -29,6 +31,7 @@ from app.services.inventory import aware
 from app.services.media import process_upload
 
 PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
+logger = logging.getLogger("swatch.pinterest")
 PINTEREST_SCOPES = "user_accounts:read,boards:read,boards:read_secret,pins:read,pins:read_secret"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 USER_AGENT = "SwatchAtelier/1.0 (+https://pinterest.com)"
@@ -566,6 +569,9 @@ def _is_resolved_pinterest_target(url: str) -> bool:
 def _extract_html_redirect_url(body_text: str) -> str | None:
     patterns = (
         r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']',
+        r'<link[^>]+href=["\']([^"\']+)["\'][^>]+rel=["\']canonical["\']',
+        r'<meta[^>]+property=["\']og:url["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:url["\']',
         r'<meta[^>]+http-equiv=["\']refresh["\'][^>]+content=["\'][^"\']*url=([^"\';\s]+)',
     )
     for pat in patterns:
@@ -582,35 +588,70 @@ def _expand_pinit_url(url: str, *, timeout: int = 10) -> str:
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(
+        _NoRedirect,
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
     current = url
     for _ in range(8):
         if not is_allowed_pinterest_or_pinit_url(current):
             raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
         safe_current = _ascii_url(current)
+        host = (urllib.parse.urlsplit(safe_current).hostname or "").lower()
         next_loc: str | None = None
-        for method in ("HEAD", "GET"):
-            req = urllib.request.Request(
-                safe_current,
-                headers={"User-Agent": BROWSER_UA, "Accept-Language": "ru,en;q=0.9"},
-                method=method,
-            )
-            try:
-                with opener.open(req, timeout=timeout) as resp:
-                    if method == "GET":
+        last_exc: Exception | None = None
+        ua_profiles = (BROWSER_UA, USER_AGENT)
+        for ua_idx, ua in enumerate(ua_profiles):
+            headers = {
+                "User-Agent": ua,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            }
+            retry_next_ua = False
+            last_exc = None
+            for method in ("HEAD", "GET"):
+                req = urllib.request.Request(safe_current, headers=headers, method=method)
+                try:
+                    with opener.open(req, timeout=timeout) as resp:
+                        if method == "HEAD":
+                            continue
+                        last_exc = None
                         body = resp.read(64 * 1024).decode("utf-8", errors="ignore")
                         found = _extract_html_redirect_url(body)
                         if found:
                             return found
-                    break
-            except urllib.error.HTTPError as exc:
-                if exc.code in (301, 302, 303, 307, 308):
-                    next_loc = exc.headers.get("Location")
-                    break
-                if method == "HEAD" and exc.code in (403, 405):
-                    continue
-                raise
+                        break
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (301, 302, 303, 307, 308):
+                        next_loc = exc.headers.get("Location")
+                        last_exc = None
+                        break
+                    last_exc = exc
+                    logger.warning(
+                        "pin.it expand failed host=%s method=%s err=%s",
+                        host,
+                        method,
+                        exc,
+                    )
+                    if method == "HEAD":
+                        continue
+                    if exc.code in (400, 403, 429) and ua_idx < len(ua_profiles) - 1:
+                        retry_next_ua = True
+                        break
+                    raise
+                except (urllib.error.URLError, OSError) as exc:
+                    logger.warning(
+                        "pin.it expand failed host=%s method=%s err=%s",
+                        host,
+                        method,
+                        exc,
+                    )
+                    raise
+            if next_loc or not retry_next_ua:
+                break
         if not next_loc:
+            if last_exc is not None:
+                raise last_exc
             break
         next_url = urllib.parse.urljoin(safe_current, next_loc)
         if not is_allowed_pinterest_or_pinit_url(next_url):
@@ -626,30 +667,55 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 6 * 1024 * 1024, timeout: 
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(
+        _NoRedirect,
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
     current = url
     for _ in range(8):
         if not is_allowed_pinterest_or_pinit_url(current):
             raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
         safe_current = _ascii_url(current)
-        req = urllib.request.Request(
-            safe_current,
-            headers={"User-Agent": BROWSER_UA, "Accept-Language": "ru,en;q=0.9"},
+        accept = (
+            "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
+            if urllib.parse.urlsplit(safe_current).path.lower().endswith(".rss")
+            else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         )
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                data = resp.read(max_bytes + 1)
-                if len(data) > max_bytes:
-                    raise err("file_too_large", "Файл превышает допустимый размер", 400)
-                return data, resp.headers.get("Content-Type", ""), current
-        except urllib.error.HTTPError as exc:
-            if exc.code in (301, 302, 303, 307, 308):
-                loc = exc.headers.get("Location")
-                if not loc:
-                    raise
-                current = urllib.parse.urljoin(safe_current, loc)
-                continue
-            raise
+        ua_profiles = (BROWSER_UA, USER_AGENT)
+        next_loc: str | None = None
+        for ua_idx, ua in enumerate(ua_profiles):
+            req = urllib.request.Request(
+                safe_current,
+                headers={
+                    "User-Agent": ua,
+                    "Accept": accept,
+                    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                },
+            )
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    data = resp.read(max_bytes + 1)
+                    if len(data) > max_bytes:
+                        raise err("file_too_large", "Файл превышает допустимый размер", 400)
+                    return data, resp.headers.get("Content-Type", ""), current
+            except urllib.error.HTTPError as exc:
+                if exc.code in (301, 302, 303, 307, 308):
+                    loc = exc.headers.get("Location")
+                    if not loc:
+                        raise
+                    next_loc = loc
+                    break
+                if exc.code in (400, 403, 429) and ua_idx < len(ua_profiles) - 1:
+                    logger.warning(
+                        "Public Pinterest fetch got HTTP %s for %s, retrying with fallback UA",
+                        exc.code,
+                        safe_current,
+                    )
+                    continue
+                raise
+        if next_loc is not None:
+            current = urllib.parse.urljoin(safe_current, next_loc)
+            continue
     raise err("invalid_pinterest_url", "Слишком много перенаправлений", 400)
 
 
@@ -678,10 +744,12 @@ def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
             url = _expand_pinit_url(url, timeout=10)
         except ApiError:
             raise
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to expand pin.it URL: %s (%s)", type(exc).__name__, exc)
             raise err("pinterest_empty_or_private", "Не удалось раскрыть короткую ссылку pin.it", 422)
         parsed = urllib.parse.urlparse(url)
         if not parsed.hostname or PIN_IT_RE.match(parsed.hostname.lower()) or not is_allowed_pinterest_url(url):
+            logger.warning("pin.it URL remained unresolved: host=%s", parsed.hostname or "")
             raise err("pinterest_empty_or_private", "Не удалось раскрыть короткую ссылку pin.it", 422)
 
     segs = [s for s in parsed.path.split("/") if s]
@@ -793,13 +861,15 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
     try:
         body, _, _ = _fetch_public_bytes(rss_url)
         title, desc, items = parse_public_board_rss(body.decode("utf-8", errors="ignore"))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Public Pinterest RSS fetch failed for %s: %s (%s)", rss_url, type(exc).__name__, exc)
         items = []
     if not items:
         try:
             body, _, _ = _fetch_public_bytes(canonical_url)
             title, items = parse_public_board_html(body.decode("utf-8", errors="ignore"), canonical_url)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Public Pinterest HTML fetch failed for %s: %s (%s)", canonical_url, type(exc).__name__, exc)
             items = []
     if not items:
         raise err(

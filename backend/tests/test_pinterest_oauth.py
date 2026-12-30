@@ -507,3 +507,123 @@ def test_cyrillic_and_share_text_public_board_urls():
     assert board_url.isascii() and "%D0%B2%D1%8B%D0%BA%D1%80%D0%BE%D0%B9%D0%BA%D0%B8" in board_url
     assert rss_url.isascii() and rss_url.endswith(".rss")
     assert fallback_title == "Выкройки и идеи для шитья"
+
+
+def test_pinit_expand_head_200_and_400_fallback_to_get_canonical(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    canonical_url = "https://www.pinterest.com/somovamaximum/letnie-obrazy/"
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self, n: int = -1) -> bytes:
+            return self._body if n < 0 else self._body[:n]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    for head_mode in ("200", "400"):
+        calls: list[tuple[str, str]] = []
+
+        def _make_opener(mode: str = head_mode, log: list[tuple[str, str]] = calls):
+            class _FakeOpener:
+                def open(self, req, timeout=10):
+                    log.append((req.get_method(), req.full_url))
+                    if req.get_method() == "HEAD":
+                        if mode == "200":
+                            return _FakeResp(b"")
+                        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, None)
+                    html_doc = f'<html><head><link href="{canonical_url}" rel="canonical"></head></html>'
+                    return _FakeResp(html_doc.encode("utf-8"))
+
+            return _FakeOpener()
+
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *_args, _f=_make_opener, **_kw: _f())
+
+        resolved = pin_svc._expand_pinit_url("https://pin.it/test123")
+        assert resolved == canonical_url
+        assert [m for m, _ in calls] == ["HEAD", "GET"]
+
+
+def test_pinit_expand_ua_fallback_and_cookie_forwarding(monkeypatch):
+    import http.client
+    import http.cookiejar
+    import urllib.error
+    import urllib.request
+    import urllib.response
+
+    target_url = "https://www.pinterest.com/somovamaximum/shityo/"
+    seen: list[tuple[str, str, str, str | None]] = []
+    real_build_opener = urllib.request.build_opener
+
+    class _FakeHandler(urllib.request.BaseHandler):
+        handler_order = 100
+
+        def https_open(self, req):
+            ua = req.get_header("User-agent") or ""
+            cookie = req.get_header("Cookie")
+            seen.append((req.get_method(), req.full_url, ua, cookie))
+            if "pin.it/" in req.full_url:
+                hdrs = http.client.HTTPMessage()
+                hdrs.add_header("Location", "https://api.pinterest.com/url_shortener/abc/redirect/")
+                resp = urllib.response.addinfourl(io.BytesIO(b""), hdrs, req.full_url, code=308)
+                resp.msg = "Permanent Redirect"
+                return resp
+            if "api.pinterest.com/url_shortener/" in req.full_url:
+                if ua == pin_svc.BROWSER_UA:
+                    raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", http.client.HTTPMessage(), None)
+                hdrs = http.client.HTTPMessage()
+                hdrs.add_header("Location", target_url)
+                resp = urllib.response.addinfourl(io.BytesIO(b""), hdrs, req.full_url, code=302)
+                resp.msg = "Found"
+                return resp
+            raise AssertionError(f"Unexpected request: {req.full_url}")
+
+    def fake_build_opener(*handlers):
+        assert any(
+            isinstance(h, urllib.request.HTTPCookieProcessor)
+            and isinstance(h.cookiejar, http.cookiejar.CookieJar)
+            for h in handlers
+        )
+        return real_build_opener(*handlers, _FakeHandler())
+
+    monkeypatch.setattr(urllib.request, "build_opener", fake_build_opener)
+
+    resolved = pin_svc._expand_pinit_url("https://pin.it/abc")
+    assert resolved == target_url
+    assert any(ua == pin_svc.BROWSER_UA for _, url, ua, _ in seen if "api.pinterest.com" in url)
+    assert any(ua == pin_svc.USER_AGENT for _, url, ua, _ in seen if "api.pinterest.com" in url)
+
+    # Проверяем реальный проброс cookie (Set-Cookie -> Cookie) через HTTPCookieProcessor внутри .pinterest.com
+    cookie_seen: list[str | None] = []
+
+    class _CookieDomainHandler(urllib.request.BaseHandler):
+        handler_order = 100
+
+        def https_open(self, req):
+            cookie_seen.append(req.get_header("Cookie"))
+            hdrs = http.client.HTTPMessage()
+            if "www.pinterest.com/url_shortener/" in req.full_url:
+                hdrs.add_header("Location", "https://api.pinterest.com/url_shortener/xyz/redirect/")
+                hdrs.add_header("Set-Cookie", "tst=shared99; Domain=.pinterest.com; Path=/")
+            else:
+                hdrs.add_header("Location", target_url)
+            resp = urllib.response.addinfourl(io.BytesIO(b""), hdrs, req.full_url, code=302)
+            resp.msg = "Found"
+            return resp
+
+    monkeypatch.setattr(
+        urllib.request,
+        "build_opener",
+        lambda *handlers: real_build_opener(*handlers, _CookieDomainHandler()),
+    )
+
+    resolved2 = pin_svc._expand_pinit_url("https://www.pinterest.com/url_shortener/xyz/")
+    assert resolved2 == target_url
+    assert cookie_seen == [None, "tst=shared99"]
