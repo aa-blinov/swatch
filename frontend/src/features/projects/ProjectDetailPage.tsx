@@ -1459,8 +1459,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           <Stack direction="row" spacing={0.75} sx={{ display: { xs: "none", md: "flex" }, flexShrink: 0, alignItems: "center", justifyContent: "flex-end" }}>
                             <Button
                               size="small"
-                              variant="text"
-                              sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap", color: "text.secondary" }}
+                              variant="outlined"
+                              sx={{
+                                minWidth: 0,
+                                px: 1.5,
+                                whiteSpace: "nowrap",
+                                bgcolor: "transparent",
+                                color: "text.primary",
+                                border: `1px solid ${theme.md3.outlineVariant}`,
+                                "&:hover": { bgcolor: theme.md3.surfaceContainerLow, borderColor: theme.md3.outline },
+                              }}
                               onClick={() => {
                                 setRowAction({ kind: "plan", pm });
                                 setRowQty(pm.planned_qty ? formatEditableDecimal(pm.planned_qty) : "");
@@ -1469,23 +1477,28 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 setRowCutId("");
                               }}
                             >
-                              {t("План")}
+                              {t("Изменить план")}
                             </Button>
                             {pm.material_id && actualVal > 0 && (
                               <Button
                                 size="small"
                                 variant="outlined"
                                 aria-label={t("Записать расход")}
-                                sx={{ minWidth: 0, px: 1.5, whiteSpace: "nowrap" }}
+                                sx={{
+                                  minWidth: 0,
+                                  px: 1.5,
+                                  whiteSpace: "nowrap",
+                                  border: `1px solid ${theme.md3.outlineVariant}`,
+                                }}
                                 onClick={() => {
                                   setRowAction({ kind: "consume", pm });
-                                  setRowQty("");
+                                  setRowQty(reservedVal > 0 ? formatEditableDecimal(reservedVal) : "");
                                   setRowWaste("");
                                   setRowBatchId("");
                                   setRowCutId("");
                                 }}
                               >
-                                {t("Списать")}
+                                {reservedVal > 0 ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}` : t("Списать")}
                               </Button>
                             )}
                             {pm.material_id && !finished && freeVal > 0 && (
@@ -1541,24 +1554,37 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             const rest = Math.max(0, plannedVal - reservedVal);
                             setRowQty(rest > 0 ? formatEditableDecimal(Math.min(rest, freeVal)) : "");
                           } else {
-                            setRowQty("");
+                            setRowQty(reservedVal > 0 ? formatEditableDecimal(reservedVal) : "");
                           }
                           setRowWaste("");
                           setRowBatchId("");
                           setRowCutId("");
                         };
+                        const planBtnSx = {
+                          minWidth: 0,
+                          px: 1.05,
+                          fontSize: "0.76rem",
+                          whiteSpace: "nowrap",
+                          bgcolor: "transparent",
+                          color: "text.primary",
+                          border: `1px solid ${theme.md3.outlineVariant}`,
+                          "&:hover": { bgcolor: theme.md3.surfaceContainerLow, borderColor: theme.md3.outline },
+                        };
+                        const consumeLabel = reservedVal > 0
+                          ? `${t("Списать")} ${num(reservedVal)} ${unitLabel}`
+                          : t("Списать");
                         if (finished) {
                           const canConsume = !isTemp && actualVal > 0;
                           return (
-                            <Stack direction="row" spacing={0.75} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                            <Stack direction="row" spacing={0.65} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
                               {(isTemp || !canConsume) ? (
                                 <Button
                                   size="small"
-                                  variant="text"
+                                  variant="outlined"
                                   onClick={() => openRowAction("plan")}
-                                  sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                                  sx={planBtnSx}
                                 >
-                                  {t("План")}
+                                  {t("Изменить план")}
                                 </Button>
                               ) : (
                                 <Button
@@ -1567,17 +1593,22 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   aria-label={t("Записать расход")}
                                   onClick={() => openRowAction("consume")}
                                   sx={{
+                                    minWidth: 0,
+                                    px: 1.1,
+                                    fontSize: "0.76rem",
                                     whiteSpace: "nowrap",
+                                    border: `1px solid ${theme.md3.outlineVariant}`,
                                     ...(done === 0
                                       ? {
                                           bgcolor: theme.md3.primaryContainer,
                                           color: theme.md3.onPrimaryContainer,
+                                          borderColor: "transparent",
                                           "&:hover": { bgcolor: theme.md3.primaryContainer },
                                         }
                                       : {}),
                                   }}
                                 >
-                                  {t("Списать")}
+                                  {consumeLabel}
                                 </Button>
                               )}
                             </Stack>
@@ -1587,25 +1618,31 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         const showConsumeOnly = !isTemp && !canReserve && actualVal > 0 && reservedVal > 0;
                         const showReserveOnly = !isTemp && canReserve && actualVal <= 0;
                         return (
-                          <Stack direction="row" spacing={0.75} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                          <Stack direction="row" spacing={0.65} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
                             {showConsumeAndReserve ? (
                               <>
                                 <Button
                                   size="small"
-                                  variant="text"
+                                  variant="outlined"
                                   onClick={() => openRowAction("plan")}
-                                  sx={{ minWidth: 0, px: 1, whiteSpace: "nowrap", color: "text.secondary" }}
+                                  sx={planBtnSx}
                                 >
-                                  {t("План")}
+                                  {t("Изменить план")}
                                 </Button>
                                 <Button
                                   size="small"
                                   variant="outlined"
                                   aria-label={t("Записать расход")}
                                   onClick={() => openRowAction("consume")}
-                                  sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap" }}
+                                  sx={{
+                                    minWidth: 0,
+                                    px: 1.05,
+                                    fontSize: "0.76rem",
+                                    whiteSpace: "nowrap",
+                                    border: `1px solid ${theme.md3.outlineVariant}`,
+                                  }}
                                 >
-                                  {t("Списать")}
+                                  {consumeLabel}
                                 </Button>
                                 <Button
                                   size="small"
@@ -1614,7 +1651,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.25,
+                                    px: 1.05,
+                                    fontSize: "0.76rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -1629,11 +1667,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               <>
                                 <Button
                                   size="small"
-                                  variant="text"
+                                  variant="outlined"
                                   onClick={() => openRowAction("plan")}
-                                  sx={{ minWidth: 0, px: 1, whiteSpace: "nowrap", color: "text.secondary" }}
+                                  sx={planBtnSx}
                                 >
-                                  {t("План")}
+                                  {t("Изменить план")}
                                 </Button>
                                 <Button
                                   size="small"
@@ -1642,7 +1680,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.25,
+                                    px: 1.05,
+                                    fontSize: "0.76rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -1657,11 +1696,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               <>
                                 <Button
                                   size="small"
-                                  variant="text"
+                                  variant="outlined"
                                   onClick={() => openRowAction("plan")}
-                                  sx={{ minWidth: 0, px: 1, whiteSpace: "nowrap", color: "text.secondary" }}
+                                  sx={planBtnSx}
                                 >
-                                  {t("План")}
+                                  {t("Изменить план")}
                                 </Button>
                                 <Button
                                   size="small"
@@ -1670,7 +1709,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 1.25,
+                                    px: 1.05,
+                                    fontSize: "0.76rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -1678,17 +1718,17 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                     "&:hover": { bgcolor: theme.md3.primaryContainer },
                                   }}
                                 >
-                                  {t("Списать")}
+                                  {consumeLabel}
                                 </Button>
                               </>
                             ) : (
                               <Button
                                 size="small"
-                                variant="text"
+                                variant="outlined"
                                 onClick={() => openRowAction("plan")}
-                                sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                                sx={planBtnSx}
                               >
-                                {t("План")}
+                                {t("Изменить план")}
                               </Button>
                             )}
                           </Stack>
@@ -2103,47 +2143,28 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     </Typography>
                     {Number(cost.planned_materials || 0) > 0 ? (() => {
                       const otherPlan = Math.max(0, Number(cost.planned_total || 0) - Number(cost.planned_materials || 0));
-                      const noPlanHours = !finished && !cost.planned_duration_seconds;
-                      const laborHint = noPlanHours && cost.planned_labor_source === "actual";
+                      const laborHint = !finished && !cost.planned_duration_seconds && cost.planned_labor_source === "actual";
                       return (
-                        <>
-                          <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
-                            {t("материалы")}{" "}
-                            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                              {money(cost.planned_materials, cost.currency)}
-                            </Box>
-                            {otherPlan > 0 && (
-                              <>
-                                {", "}
-                                {laborHint ? t("уже отработанное и прочее") : t("работа и прочее")}{" "}
-                                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                                  {money(otherPlan, cost.currency)}
-                                </Box>
-                              </>
-                            )}
-                          </Typography>
-                          {noPlanHours && (
-                            <Typography variant="caption" color="warning.main" sx={{ display: "block", mt: 0.35, lineHeight: 1.25, fontWeight: 500 }}>
-                              {Number(cost.actual_duration_seconds || 0) > 0
-                                ? t("План часов не задан - учтены только {{dur}}", { dur: durationRu(cost.actual_duration_seconds) })
-                                : t("План часов не задан")}
-                            </Typography>
+                        <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
+                          {t("материалы")}{" "}
+                          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                            {money(cost.planned_materials, cost.currency)}
+                          </Box>
+                          {otherPlan > 0 && (
+                            <>
+                              {", "}
+                              {laborHint ? t("уже отработанное и прочее") : t("работа и прочее")}{" "}
+                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {money(otherPlan, cost.currency)}
+                              </Box>
+                            </>
                           )}
-                        </>
+                        </Typography>
                       );
                     })() : (
-                      <>
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
-                          {t("работа, расходы и выкройка")}
-                        </Typography>
-                        {!finished && !cost.planned_duration_seconds && (
-                          <Typography variant="caption" color="warning.main" sx={{ display: "block", mt: 0.35, lineHeight: 1.25, fontWeight: 500 }}>
-                            {Number(cost.actual_duration_seconds || 0) > 0
-                              ? t("План часов не задан - учтены только {{dur}}", { dur: durationRu(cost.actual_duration_seconds) })
-                              : t("План часов не задан")}
-                          </Typography>
-                        )}
-                      </>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
+                        {t("работа, расходы и выкройка")}
+                      </Typography>
                     )}
                   </Box>
                 </Grid>
@@ -2171,6 +2192,26 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Box>
                 </Grid>
               </Grid>
+              {!finished && !cost.planned_duration_seconds && (
+                <Box
+                  sx={{
+                    px: 1.5,
+                    py: 0.85,
+                    mb: 1.5,
+                    borderRadius: "12px",
+                    bgcolor: theme.md3.warningContainer,
+                    color: theme.md3.onWarningContainer,
+                  }}
+                >
+                  <Typography variant="caption" sx={{ display: "block", fontWeight: 500, lineHeight: 1.35 }}>
+                    {Number(cost.actual_duration_seconds || 0) > 0
+                      ? t("План часов не задан - в плане учтены только отработанные {{dur}}", {
+                          dur: durationRu(cost.actual_duration_seconds),
+                        })
+                      : t("План часов не задан - задайте плановые часы в параметрах изделия")}
+                  </Typography>
+                </Box>
+              )}
               {cost.has_unknown_costs && (
                 <Alert severity="warning" sx={{ mb: 1.5 }}>
                   {t("Расчёт неполный: часть цен или почасовой ставки не указана. Неизвестное значение не считается нулём.")}

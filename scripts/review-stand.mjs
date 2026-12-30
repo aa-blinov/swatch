@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -31,11 +32,65 @@ const dbPath = arg("db", "");
 
 fs.mkdirSync(outDir, { recursive: true });
 
-// Минимальный валидный 1×1 PNG и PDF, если --fixtures не передан
-const MIN_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
+// Генератор валидного PNG-образца заданного цвета/градиента (для светлой проверки Lightbox и карточек без --fixtures)
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const t = Buffer.from(type, "ascii");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+  return Buffer.concat([len, t, data, crc]);
+}
+
+function makeSamplePng(width, height, r, g, b) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * stride;
+    raw[rowOff] = 0;
+    const t = y / Math.max(1, height - 1);
+    const rr = Math.min(255, Math.max(0, Math.round(r - t * 18)));
+    const gg = Math.min(255, Math.max(0, Math.round(g - t * 16)));
+    const bb = Math.min(255, Math.max(0, Math.round(b - t * 14)));
+    for (let x = 0; x < width; x++) {
+      const weave = ((x >> 2) + (y >> 2)) % 2 === 0 ? 5 : -5;
+      const px = rowOff + 1 + x * 3;
+      raw[px] = Math.min(255, Math.max(0, rr + weave));
+      raw[px + 1] = Math.min(255, Math.max(0, gg + weave));
+      raw[px + 2] = Math.min(255, Math.max(0, bb + weave));
+    }
+  }
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([
+    sig,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlib.deflateSync(raw, { level: 6 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const MIN_PNG = makeSamplePng(480, 600, 240, 232, 224);
 const MIN_PDF = Buffer.from(
   "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 200 200]/Parent 2 0 R>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n190\n%%EOF",
 );
@@ -212,10 +267,10 @@ try {
     const accCat = cats.find((c) => !c.parent_id && c.name === "Фурнитура");
     const threadCat = cats.find((c) => !c.parent_id && c.name === "Нитки");
 
-    const linenPng = loadFixture("fabric-portrait.png", MIN_PNG);
-    const satinPng = loadFixture("fabric-landscape.png", MIN_PNG);
-    const projPng = loadFixture("project-photo.png", MIN_PNG);
-    const stagePng = loadFixture("stage-photo.png", MIN_PNG);
+    const linenPng = loadFixture("fabric-portrait.png", makeSamplePng(480, 600, 198, 212, 194));
+    const satinPng = loadFixture("fabric-landscape.png", makeSamplePng(600, 460, 236, 200, 186));
+    const projPng = loadFixture("project-photo.png", makeSamplePng(480, 600, 242, 236, 228));
+    const stagePng = loadFixture("stage-photo.png", makeSamplePng(480, 600, 228, 220, 234));
     const patPdf = loadFixture("pattern-sample.pdf", MIN_PDF);
 
     const linen = await api("POST", "/api/v1/materials/quick", {

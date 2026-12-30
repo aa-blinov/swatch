@@ -904,7 +904,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 </Typography>
                 {c.status === "active" && batchResQty > 0 && batchCutCount === 1 && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
-                    {t("из него отложено {{qty}} {{unit}} — отрежьте при раскрое", {
+                    {t("из него отложено {{qty}} {{unit}} - отрежьте при раскрое", {
                       qty: num(batchResQty),
                       unit: cutUnit,
                     })}

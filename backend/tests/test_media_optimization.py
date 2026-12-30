@@ -153,6 +153,11 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
         "project_type": "Юбка",
         "hourly_rate": 3000,
     }).json()
+    exp_res = auth_client.post(f"/api/v1/projects/{proj['id']}/expenses", json={
+        "name": "Молния",
+        "amount": 500,
+    })
+    assert exp_res.status_code == 200, exp_res.text
     ord_res = auth_client.post("/api/v1/orders", json={
         "client_name": "Клиент план часов",
         "status": "in_work",
@@ -165,6 +170,9 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
     orders_before = auth_client.get("/api/v1/orders?page_size=50").json()["items"]
     target_before = next(o for o in orders_before if o["id"] == ord_id)
     assert target_before["planned_labor_is_actual_only"] is True
+    analytics_before = auth_client.get("/api/v1/analytics?period=month")
+    assert analytics_before.status_code == 200, analytics_before.text
+    assert analytics_before.json()["orders"]["planned_profit_missing_hours"] is True
 
     patch_proj = auth_client.patch(f"/api/v1/projects/{proj['id']}", json={
         "planned_duration_seconds": 7200,
@@ -174,3 +182,6 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
     orders_after = auth_client.get("/api/v1/orders?page_size=50").json()["items"]
     target_after = next(o for o in orders_after if o["id"] == ord_id)
     assert target_after["planned_labor_is_actual_only"] is False
+    analytics_empty = auth_client.get("/api/v1/analytics?period=custom&from=2020-01-01&to=2020-01-02")
+    assert analytics_empty.status_code == 200, analytics_empty.text
+    assert analytics_empty.json()["orders"]["planned_profit_missing_hours"] is False

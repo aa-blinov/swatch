@@ -4084,6 +4084,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     orders_has_profit_fact = False
     orders_profit_planned = Decimal(0)
     orders_has_profit_planned = False
+    planned_profit_missing_hours = False
     issued_orders_summary = []
     orders_for_extras = list({o.id: o for o in [*period_orders, *active_orders]}.values())
     order_extras_by_id = orders_extra_bulk(
@@ -4108,6 +4109,8 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             else:
                 orders_profit_planned += pv
                 orders_has_profit_planned = True
+                if ex.get("planned_labor_is_actual_only"):
+                    planned_profit_missing_hours = True
         if o.status == "issued" and len(issued_orders_summary) < 3:
             issued_orders_summary.append({
                 "id": str(o.id),
@@ -4156,6 +4159,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             "profit": float(money(orders_profit)) if orders_has_profit else None,
             "profit_fact": float(money(orders_profit_fact)) if orders_has_profit_fact else None,
             "profit_planned": float(money(orders_profit_planned)) if orders_has_profit_planned else None,
+            "planned_profit_missing_hours": planned_profit_missing_hours,
             "issued_orders_summary": issued_orders_summary,
             "overdue_orders_summary": [
                 {

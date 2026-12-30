@@ -357,6 +357,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   {money(a.orders.profit_planned, a.currency)}
                 </Box>
               </Box>
+              {a.orders.planned_profit_missing_hours && (
+                <Box component="span" sx={{ display: "block", fontSize: "0.72rem", lineHeight: 1.3, color: "text.secondary" }}>
+                  {t("часы работы не заданы")}
+                </Box>
+              )}
               {Number(a.orders.unplanned_active_orders || 0) > 0 && (
                 <Box
                   component="button"
@@ -405,7 +410,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     </Button>
                   </Stack>
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.75 }}>
-                    {t("Прибыль по факту — только по завершённым заказам, за вычетом материалов и работы")}
+                    {t("Прибыль по факту - только по завершённым заказам, за вычетом материалов и работы")}
                   </Typography>
                   <Grid container spacing={2}>
                     <Grid size={{ xs: 6, md: 3 }}>
@@ -725,7 +730,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             {pr.name}
                           </Box>{" "}
                           <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                            —{"\u00A0"}{money(pr.total_cost, a.currency)}
+                            {" - "}{money(pr.total_cost, a.currency)}
                           </Box>{" "}
                           <Box component="span" sx={{ display: "inline-block", whiteSpace: "nowrap" }}>
                             ({t("ткань")}{"\u00A0"}{money(pr.material_cost, a.currency)}, {t("работа")}{"\u00A0"}{money(pr.labor_cost, a.currency)})
@@ -1668,7 +1673,7 @@ function SettingsTab() {
             <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
               {lastBackupAt
                 ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
-                : t("Копия ещё не скачивалась — рекомендуем сохранять раз в неделю.")}
+                : t("Копия ещё не скачивалась - сохраняйте на устройство раз в неделю для защиты от сбоя сервера.")}
             </Typography>
           </Box>
           <Box
@@ -1767,7 +1772,7 @@ function SettingsTab() {
               {
                 icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
                 label: t("Удаление:"),
-                text: t("в «Архив», восстановление в 1 клик."),
+                text: t("ткани, изделия и заказы - в «Архив» (восстановление в 1 клик); фото и расходы - сразу с отменой 5 сек."),
               },
               {
                 icon: <WifiOffOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
