@@ -1024,7 +1024,7 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
 def patch_material(item_id: str, body: MaterialIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
-    for k, v in body.model_dump().items():
+    for k, v in body.model_dump(exclude_unset=True).items():
         if v is not None or k in ("category_id", "storage_location_id", "primary_media_id",
                                   "width_mm", "density_gm2", "repeat_mm", "shrinkage_percent",
                                   "units_per_package"):
@@ -1318,6 +1318,8 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                     "actual_qty": me["actual_qty"],
                     "free_qty": me["free_qty"],
                     "reserved_qty": me["reserved_qty"],
+                    "max_free_piece": me["max_free_piece"],
+                    "pieces_count": me["pieces_count"],
                     "unit_cost": me["unit_cost"],
                     "min_unit_cost": me["min_unit_cost"],
                     "max_unit_cost": me["max_unit_cost"],
@@ -4148,6 +4150,16 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             "profit_fact": float(money(orders_profit_fact)) if orders_has_profit_fact else None,
             "profit_planned": float(money(orders_profit_planned)) if orders_has_profit_planned else None,
             "issued_orders_summary": issued_orders_summary,
+            "overdue_orders_summary": [
+                {
+                    "id": str(o.id),
+                    "client_name": o.client_name,
+                    "deadline": o.deadline.isoformat() if o.deadline else None,
+                    "balance_due": float(money(max(Decimal(0), Decimal(o.total_price) - Decimal(o.prepayment or 0))))
+                    if o.total_price is not None else None,
+                }
+                for o in sorted(overdue_orders, key=lambda x: inv.aware(x.deadline) or datetime.max.replace(tzinfo=UTC))[:3]
+            ],
         },
     }
 

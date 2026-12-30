@@ -94,6 +94,16 @@ export function prefetchRoute(target: string) {
   } else if (target === "/orders") {
     void loaders.projects();
     void loaders.orders();
+    void queryClient.prefetchQuery({
+      queryKey: ["orders", "", "", "", "deadline"],
+      queryFn: () => get("/api/v1/orders?page_size=100&sort=deadline"),
+      staleTime: 60_000,
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["orders-all-links"],
+      queryFn: () => get("/api/v1/orders?page_size=200"),
+      staleTime: 60_000,
+    });
   } else if (target === "/profile") {
     void loaders.profile();
     void queryClient.prefetchQuery({
@@ -109,8 +119,8 @@ export function scheduleIdlePrefetch() {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     prefetchRoute("/collections");
     prefetchRoute("/projects");
+    prefetchRoute("/orders");
     prefetchRoute("/profile");
-    void loaders.orders();
     window.setTimeout(() => {
       if (!navigator.onLine) return;
       void loaders.materialDetail();

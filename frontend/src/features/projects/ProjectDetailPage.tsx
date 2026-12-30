@@ -1414,6 +1414,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
                                     {num(freeVal)} {unitLabel}
                                   </Box>
+                                  {pm.max_free_piece != null &&
+                                    Number(pm.pieces_count || 0) > 1 &&
+                                    Number(pm.max_free_piece) > 0 &&
+                                    Number(pm.max_free_piece) < freeVal && (
+                                      <Box component="span" sx={{ color: "text.secondary" }}>
+                                        {" "}({t("до")} {num(pm.max_free_piece)} {unitLabel} {t("куском")})
+                                      </Box>
+                                    )}
                                 </Typography>
                                 {freeVal > 0 && pm.unit_cost != null && (() => {
                                   const hasRange =
@@ -1479,10 +1487,22 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 {!finished && (
                                   <Button
                                     size="small"
-                                    variant={canReserve ? "contained" : "outlined"}
+                                    variant="outlined"
                                     disabled={freeVal <= 0}
                                     aria-label={t("Отложить")}
-                                    sx={{ minWidth: 104, px: 1.5, whiteSpace: "nowrap" }}
+                                    sx={{
+                                      minWidth: 104,
+                                      px: 1.5,
+                                      whiteSpace: "nowrap",
+                                      ...(canReserve
+                                        ? {
+                                            bgcolor: theme.md3.primaryContainer,
+                                            color: theme.md3.onPrimaryContainer,
+                                            borderColor: "transparent",
+                                            "&:hover": { bgcolor: theme.md3.primaryContainer },
+                                          }
+                                        : {}),
+                                    }}
                                     onClick={() => {
                                       setRowAction({ kind: "reserve", pm });
                                       const rest = Math.max(0, plannedVal - reservedVal);
@@ -1572,9 +1592,17 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 <Button
                                   size="small"
                                   variant="outlined"
+                                  onClick={() => openRowAction("plan")}
+                                  sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap" }}
+                                >
+                                  {t("План")}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
                                   aria-label={t("Записать расход")}
                                   onClick={() => openRowAction("consume")}
-                                  sx={{ whiteSpace: "nowrap" }}
+                                  sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap" }}
                                 >
                                   {t("Потрачено")}
                                 </Button>
@@ -1584,9 +1612,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   aria-label={t("Отложить")}
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
+                                    minWidth: 0,
+                                    px: 1.25,
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
+                                    borderColor: "transparent",
                                     "&:hover": { bgcolor: theme.md3.primaryContainer },
                                   }}
                                 >
@@ -1594,35 +1625,61 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 </Button>
                               </>
                             ) : showReserveOnly ? (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                aria-label={t("Отложить")}
-                                onClick={() => openRowAction("reserve")}
-                                sx={{
-                                  whiteSpace: "nowrap",
-                                  bgcolor: theme.md3.primaryContainer,
-                                  color: theme.md3.onPrimaryContainer,
-                                  "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                }}
-                              >
-                                {t("Отложить")}
-                              </Button>
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={() => openRowAction("plan")}
+                                  sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap" }}
+                                >
+                                  {t("План")}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  aria-label={t("Отложить")}
+                                  onClick={() => openRowAction("reserve")}
+                                  sx={{
+                                    minWidth: 0,
+                                    px: 1.25,
+                                    whiteSpace: "nowrap",
+                                    bgcolor: theme.md3.primaryContainer,
+                                    color: theme.md3.onPrimaryContainer,
+                                    borderColor: "transparent",
+                                    "&:hover": { bgcolor: theme.md3.primaryContainer },
+                                  }}
+                                >
+                                  {t("Отложить")}
+                                </Button>
+                              </>
                             ) : showConsumeOnly ? (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                aria-label={t("Записать расход")}
-                                onClick={() => openRowAction("consume")}
-                                sx={{
-                                  whiteSpace: "nowrap",
-                                  bgcolor: theme.md3.primaryContainer,
-                                  color: theme.md3.onPrimaryContainer,
-                                  "&:hover": { bgcolor: theme.md3.primaryContainer },
-                                }}
-                              >
-                                {t("Потрачено")}
-                              </Button>
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={() => openRowAction("plan")}
+                                  sx={{ minWidth: 0, px: 1.25, whiteSpace: "nowrap" }}
+                                >
+                                  {t("План")}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  aria-label={t("Записать расход")}
+                                  onClick={() => openRowAction("consume")}
+                                  sx={{
+                                    minWidth: 0,
+                                    px: 1.25,
+                                    whiteSpace: "nowrap",
+                                    bgcolor: theme.md3.primaryContainer,
+                                    color: theme.md3.onPrimaryContainer,
+                                    borderColor: "transparent",
+                                    "&:hover": { bgcolor: theme.md3.primaryContainer },
+                                  }}
+                                >
+                                  {t("Потрачено")}
+                                </Button>
+                              </>
                             ) : (
                               <Button
                                 size="small"

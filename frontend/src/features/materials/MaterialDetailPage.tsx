@@ -276,12 +276,15 @@ export function MaterialDetailPage({ id }: { id: string }) {
     .filter(Boolean)
     .join(" › ");
 
+  const effectiveWidthMm =
+    m.width_mm || (m.all_cuts || []).find((c: AnyRec) => c.width_mm)?.width_mm || null;
+
   const specRows: [string, string][] = [
     [t("Состав"), m.composition || ""],
+    [t("Ширина"), mmToCm(effectiveWidthMm) ? `${mmToCm(effectiveWidthMm)} ${t("см")}` : ""],
     [t("Уход"), m.care || ""],
     [t("Место хранения"), storageLoc?.name || ""],
     [t("Плотность, г/м²"), m.density_gm2 ? String(m.density_gm2) : ""],
-    [t("Ширина, см"), mmToCm(m.width_mm) ? `${mmToCm(m.width_mm)} ${t("см")}` : ""],
     [t("Тип ткани"), m.fabric_type || ""],
     [
       t("Растяжимость"),

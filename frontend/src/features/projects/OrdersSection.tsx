@@ -560,7 +560,7 @@ export function OrdersSection({
           }
         />
       ) : (
-        <Stack spacing={{ xs: 0.9, sm: 1.5 }}>
+        <Stack spacing={{ xs: 0.9, sm: 1 }}>
           {items.map((o) => {
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
@@ -581,11 +581,18 @@ export function OrdersSection({
                     : undefined
                 }
               >
-                <CardContent sx={{ p: { xs: 1, sm: 2 }, "&:last-child": { pb: { xs: 1, sm: 2 } } }}>
+                <CardContent sx={{ p: { xs: 1, sm: 1.35 }, "&:last-child": { pb: { xs: 1, sm: 1.35 } } }}>
                   {/* Шапка карточки */}
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Box sx={{ minWidth: 0, flex: 1 }}>
-                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+                      <Stack
+                        direction={{ xs: "column", md: "row" }}
+                        spacing={{ xs: 0, md: 1.5 }}
+                        alignItems={{ xs: "flex-start", md: "center" }}
+                        flexWrap="wrap"
+                        useFlexGap
+                        sx={{ minWidth: 0 }}
+                      >
                         <Box
                           component="button"
                           type="button"
@@ -609,6 +616,12 @@ export function OrdersSection({
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 0.5,
+                            "&:focus": { outline: "none" },
+                            "&:focus-visible": {
+                              outline: `2px solid ${theme.palette.primary.main}`,
+                              outlineOffset: 2,
+                              borderRadius: "4px",
+                            },
                             "&:hover .client-name-text": { textDecoration: "underline" },
                           }}
                         >
@@ -622,54 +635,54 @@ export function OrdersSection({
                             />
                           )}
                         </Box>
+                        {o.contact && (
+                          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+                            {cLink ? (
+                              <Link
+                                href={cLink.href}
+                                target={cLink.external ? "_blank" : undefined}
+                                rel={cLink.external ? "noreferrer" : undefined}
+                                variant="body2"
+                                noWrap
+                              >
+                                {o.contact}
+                              </Link>
+                            ) : (
+                              <Typography variant="body2" color="text.secondary" noWrap>
+                                {o.contact}
+                              </Typography>
+                            )}
+                            {waUrl && (
+                              <IconButton
+                                size="small"
+                                component="a"
+                                href={waUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("Написать в WhatsApp")}
+                                sx={{ p: 0.25, color: theme.md3.success }}
+                              >
+                                <ChatOutlinedIcon sx={{ fontSize: 16 }} />
+                              </IconButton>
+                            )}
+                            {tgUrl && !waUrl && (
+                              <IconButton
+                                size="small"
+                                component="a"
+                                href={tgUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("Написать в Telegram")}
+                                sx={{ p: 0.25, color: theme.palette.primary.main }}
+                              >
+                                <SendOutlinedIcon sx={{ fontSize: 15 }} />
+                              </IconButton>
+                            )}
+                          </Stack>
+                        )}
                       </Stack>
-                      {o.contact && (
-                        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-                          {cLink ? (
-                            <Link
-                              href={cLink.href}
-                              target={cLink.external ? "_blank" : undefined}
-                              rel={cLink.external ? "noreferrer" : undefined}
-                              variant="body2"
-                              noWrap
-                            >
-                              {o.contact}
-                            </Link>
-                          ) : (
-                            <Typography variant="body2" color="text.secondary" noWrap>
-                              {o.contact}
-                            </Typography>
-                          )}
-                          {waUrl && (
-                            <IconButton
-                              size="small"
-                              component="a"
-                              href={waUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label={t("Написать в WhatsApp")}
-                              sx={{ p: 0.25, color: theme.md3.success }}
-                            >
-                              <ChatOutlinedIcon sx={{ fontSize: 16 }} />
-                            </IconButton>
-                          )}
-                          {tgUrl && !waUrl && (
-                            <IconButton
-                              size="small"
-                              component="a"
-                              href={tgUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label={t("Написать в Telegram")}
-                              sx={{ p: 0.25, color: theme.palette.primary.main }}
-                            >
-                              <SendOutlinedIcon sx={{ fontSize: 15 }} />
-                            </IconButton>
-                          )}
-                        </Stack>
-                      )}
                       {o.description && (
-                        <Typography variant="body2" color="text.secondary" noWrap={!isSmUp} sx={{ mt: 0.25 }}>
+                        <Typography variant="body2" color="text.secondary" noWrap={!isSmUp} sx={{ mt: 0.2 }}>
                           {o.description}
                         </Typography>
                       )}
@@ -739,7 +752,7 @@ export function OrdersSection({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 0.4,
-                          ml: "auto !important",
+                          ml: { xs: "auto !important", md: "0 !important" },
                           whiteSpace: "nowrap",
                           color: isOverdue(o) ? "error.main" : "text.secondary",
                           fontWeight: isOverdue(o) ? 500 : 400,
@@ -755,8 +768,8 @@ export function OrdersSection({
                   {o.total_price != null && (
                     <Box
                       sx={{
-                        mt: { xs: 0.4, sm: 0.75 },
-                        py: { xs: 0.4, sm: 1 },
+                        mt: { xs: 0.4, sm: 0.5 },
+                        py: { xs: 0.4, sm: 0.65 },
                         px: { xs: 1, sm: 1.25 },
                         borderRadius: "12px",
                         bgcolor: theme.md3.surfaceContainerLow,

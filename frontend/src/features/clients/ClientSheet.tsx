@@ -127,7 +127,7 @@ export function ClientSheet({
       footer={
         client ? (
           <Button variant="contained" fullWidth disabled={saving} onClick={() => void save()}>
-            {saving ? t("Сохранение…") : t("Сохранить мерки")}
+            {saving ? t("Сохранение…") : t("common.save")}
           </Button>
         ) : undefined
       }

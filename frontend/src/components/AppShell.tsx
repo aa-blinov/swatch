@@ -369,18 +369,18 @@ export function AppShell() {
       icon: <ReceiptLongOutlinedIcon />,
       to: "/projects",
       search: { tab: "orders" },
-      badge: activeOrdersCount > 0 ? activeOrdersCount : undefined,
+      badge: overdueOrdersCount > 0 ? overdueOrdersCount : undefined,
     },
     { value: "profile", label: t("nav.profile"), icon: <PersonOutlineIcon />, to: "/profile" },
   ];
 
   const mobileBottomReserve = isDetailRoute
     ? session && pathname !== `/projects/${session.project_id}`
-      ? 160
-      : 96
+      ? 168
+      : 112
     : session
-      ? 210
-      : 148;
+      ? 152
+      : 96;
 
   return (
     <Box sx={{ display: "flex", minHeight: "100dvh", bgcolor: theme.palette.background.default }}>
@@ -413,6 +413,16 @@ export function AppShell() {
                   key={dest.value}
                   component="button"
                   type="button"
+                  title={
+                    dest.value === "orders" && overdueOrdersCount > 0
+                      ? `${t("orders.title")} - ${t("orders.overdue")}: ${overdueOrdersCount}`
+                      : undefined
+                  }
+                  aria-label={
+                    dest.value === "orders" && overdueOrdersCount > 0
+                      ? `${t("orders.title")}, ${t("orders.overdue")}: ${overdueOrdersCount}`
+                      : undefined
+                  }
                   aria-current={active ? "page" : undefined}
                   onMouseEnter={() => prefetchRoute(dest.value === "orders" ? "/orders" : dest.to)}
                   onTouchStart={() => prefetchRoute(dest.value === "orders" ? "/orders" : dest.to)}

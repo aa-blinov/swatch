@@ -39,7 +39,6 @@ import { useTranslation } from "../../lib/i18n";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
-import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
@@ -185,19 +184,24 @@ export function ProjectsPage() {
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
         <Typography variant="h1">{tab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
 
-        {isDesktop && (
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => {
-              if (tab === "orders") setOpenOrderAdd(true);
-              else setAddOpen(true);
-            }}
-            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            {tab === "orders" ? t("orders.newOrder") : t("Новое изделие")}
-          </Button>
-        )}
+        <Button
+          variant="contained"
+          size={isDesktop ? "medium" : "small"}
+          startIcon={<AddIcon fontSize="small" />}
+          onClick={() => {
+            if (tab === "orders") setOpenOrderAdd(true);
+            else setAddOpen(true);
+          }}
+          sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+        >
+          {tab === "orders"
+            ? isDesktop
+              ? t("orders.newOrder")
+              : t("Заказ")
+            : isDesktop
+              ? t("Новое изделие")
+              : t("Изделие")}
+        </Button>
       </Stack>
 
       {tab === "orders" ? (
@@ -807,14 +811,6 @@ export function ProjectsPage() {
           </Stack>
         </ResponsiveSheet>
       )}
-
-      <MobileFab
-        label={tab === "orders" ? t("Заказ") : t("Изделие")}
-        onClick={() => {
-          if (tab === "orders") setOpenOrderAdd(true);
-          else setAddOpen(true);
-        }}
-      />
     </Stack>
   );
 }

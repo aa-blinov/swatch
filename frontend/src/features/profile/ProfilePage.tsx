@@ -12,6 +12,7 @@ import FolderZipOutlinedIcon from "@mui/icons-material/FolderZipOutlined";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
@@ -44,6 +45,7 @@ import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
 import ListItemButton from "@mui/material/ListItemButton";
 import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Skeleton from "@mui/material/Skeleton";
@@ -348,10 +350,12 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
               ? money(a.orders.profit_planned, a.currency)
               : "—";
           const profitSub = hasFact && hasPlan ? (
-            <>
-              {t("в плане по активным")}{" "}
-              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                {money(a.orders.profit_planned, a.currency)}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.35, mt: 0.5 }}>
+              <Box component="span" sx={{ display: "block", lineHeight: 1.35 }}>
+                {t("в плане по активным")}{" "}
+                <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 500, color: "text.primary" }}>
+                  {money(a.orders.profit_planned, a.currency)}
+                </Box>
               </Box>
               {Number(a.orders.unplanned_active_orders || 0) > 0 && (
                 <Box
@@ -363,13 +367,13 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     border: 0,
                     bgcolor: "transparent",
                     p: 0,
-                    mt: 0.15,
                     fontFamily: "inherit",
                     fontSize: "inherit",
                     fontWeight: 400,
                     color: "text.secondary",
                     cursor: "pointer",
                     textAlign: "left",
+                    lineHeight: 1.35,
                     "&:hover": { color: "primary.main", textDecoration: "underline" },
                   }}
                 >
@@ -378,7 +382,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     : `${a.orders.unplanned_active_orders} ${Number(a.orders.unplanned_active_orders) === 1 ? "order" : "orders"} without project`} ›
                 </Box>
               )}
-            </>
+            </Box>
           ) : undefined;
           const activeOrderLabel = isRu
             ? pluralRu(Number(a.orders.active || 0), "активный заказ", "активных заказа", "активных заказов")
@@ -395,7 +399,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     </Typography>
                     <Button
                       size="small"
-                      onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
+                      onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
                     >
                       {t("Открыть заказы")}
                     </Button>
@@ -446,14 +450,59 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem label={profitLabel} value={profitValue} sub={profitSub} />
                     </Grid>
                   </Grid>
-                  {(a.orders.issued_orders_summary || []).length > 0 && (
+                  {((a.orders.overdue_orders_summary || []).length > 0 || (a.orders.issued_orders_summary || []).length > 0) && (
                     <Stack spacing={0.75} sx={{ mt: 1.5, pt: 1.25, borderTop: `1px solid ${theme.md3.outlineVariant}` }}>
+                      {(a.orders.overdue_orders_summary || []).map((ord: AnyRec) => (
+                        <Box
+                          key={`ov-${ord.id}`}
+                          component="button"
+                          type="button"
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "overdue" } as never })}
+                          sx={{
+                            border: 0,
+                            px: 1.25,
+                            py: 0.75,
+                            borderRadius: "10px",
+                            bgcolor: theme.md3.errorContainer,
+                            fontFamily: "inherit",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                            width: "100%",
+                            textAlign: "left",
+                            cursor: "pointer",
+                            color: theme.md3.onErrorContainer,
+                            fontSize: "0.75rem",
+                            lineHeight: 1.4,
+                            "&:hover": { filter: "brightness(0.97)" },
+                          }}
+                        >
+                          <Box component="span" sx={{ minWidth: 0 }}>
+                            {t("orders.overdue")}:{" "}
+                            <Box component="span" sx={{ fontWeight: 600 }}>
+                              {ord.client_name}
+                            </Box>
+                            {ord.deadline && (
+                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {" - "}{dateRu(ord.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
+                              </Box>
+                            )}
+                            {ord.balance_due != null && Number(ord.balance_due) > 0 && (
+                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {", "}{t("долг")}{"\u00A0"}{money(ord.balance_due, a.currency)}
+                              </Box>
+                            )}
+                          </Box>
+                          <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0 }} />
+                        </Box>
+                      ))}
                       {(a.orders.issued_orders_summary as AnyRec[]).map((ord) => (
                         <Box
                           key={ord.id}
                           component="button"
                           type="button"
-                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders", filter: "unplanned" } as never })}
+                          onClick={() => void navigate({ to: "/projects", search: { tab: "orders" } as never })}
                           sx={{
                             border: 0,
                             px: 1.25,
@@ -1223,6 +1272,7 @@ function PatternsTab() {
   const [editing, setEditing] = useState<AnyRec | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState("");
+  const [patternMenu, setPatternMenu] = useState<{ anchor: HTMLElement; pattern: AnyRec } | null>(null);
   const { isPending: isPatternPending, scheduleDelete: schedulePatternDelete } = useUndoDelete();
 
   const openCreate = () => {
@@ -1285,7 +1335,7 @@ function PatternsTab() {
           {visiblePatterns.map((p) => {
             const pdfUrl = p.pdf_media_url || (p.primary_media_kind === "pdf" ? p.primary_media_content_url : null);
             const hasCover = Boolean(p.primary_media_url && p.primary_media_kind !== "pdf");
-            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" · ");
+            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" - ");
             return (
               <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
                 <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
@@ -1370,25 +1420,12 @@ function PatternsTab() {
                       </IconButton>
                     )}
                     <Box sx={{ flex: 1 }} />
-                    <IconButton size="small" aria-label={t("Редактировать выкройку")} onClick={() => openEdit(p)}>
-                      <EditOutlinedIcon fontSize="small" />
-                    </IconButton>
                     <IconButton
                       size="small"
-                      color="default"
-                      aria-label={t("Архивировать")}
-                      onClick={() =>
-                        schedulePatternDelete({
-                          key: `pat:${p.id}`,
-                          message: t("Выкройка «{{name}}» в архиве", { name: p.name }),
-                          commit: async () => {
-                            await del(`/api/v1/patterns/${p.id}`);
-                            qc.invalidateQueries({ queryKey: ["patterns"] });
-                          },
-                        })
-                      }
+                      aria-label={t("Действия")}
+                      onClick={(e) => setPatternMenu({ anchor: e.currentTarget, pattern: p })}
                     >
-                      <DeleteOutlineIcon fontSize="small" />
+                      <MoreVertIcon fontSize="small" />
                     </IconButton>
                   </Stack>
                 </Card>
@@ -1397,6 +1434,42 @@ function PatternsTab() {
           })}
         </Grid>
       )}
+
+      <Menu
+        anchorEl={patternMenu?.anchor || null}
+        open={Boolean(patternMenu)}
+        onClose={() => setPatternMenu(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            const target = patternMenu?.pattern;
+            setPatternMenu(null);
+            if (target) openEdit(target);
+          }}
+        >
+          <EditOutlinedIcon fontSize="small" sx={{ mr: 1.25, color: "text.secondary" }} />
+          {t("common.edit")}
+        </MenuItem>
+        <MenuItem
+          sx={{ color: "error.main" }}
+          onClick={() => {
+            const target = patternMenu?.pattern;
+            setPatternMenu(null);
+            if (!target) return;
+            schedulePatternDelete({
+              key: `pat:${target.id}`,
+              message: t("Выкройка «{{name}}» в архиве", { name: target.name }),
+              commit: async () => {
+                await del(`/api/v1/patterns/${target.id}`);
+                qc.invalidateQueries({ queryKey: ["patterns"] });
+              },
+            });
+          }}
+        >
+          <DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />
+          {t("orders.archive")}
+        </MenuItem>
+      </Menu>
 
       <PatternFormSheet
         open={formOpen}
@@ -1598,25 +1671,29 @@ function SettingsTab() {
                 : t("Копия ещё не скачивалась — рекомендуем сохранять раз в неделю.")}
             </Typography>
           </Box>
-          {backupStatus.data?.auto_backup_enabled && backupStatus.data?.last_auto_backup_at && (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.25,
-                py: 0.7,
-                mb: 1.25,
-                borderRadius: "12px",
-                bgcolor: theme.md3.surfaceContainerLow,
-              }}
-            >
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.25,
+              py: 0.7,
+              mb: 1.25,
+              borderRadius: "12px",
+              bgcolor: theme.md3.surfaceContainerLow,
+            }}
+          >
+            {backupStatus.data?.last_auto_backup_at ? (
               <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
-              <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
-                {t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
-              </Typography>
-            </Box>
-          )}
+            ) : (
+              <InfoOutlinedIcon fontSize="small" color="action" sx={{ flexShrink: 0 }} />
+            )}
+            <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
+              {backupStatus.data?.last_auto_backup_at
+                ? t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })
+                : t("Автокопия сервера: по расписанию (ещё не запускалась)")}
+            </Typography>
+          </Box>
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
             <Button component="label" variant="outlined" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", px: 1.75 }}>
               {t("Импортировать")}
@@ -1681,7 +1758,11 @@ function SettingsTab() {
               {
                 icon: <StorageOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
                 label: t("Хранение:"),
-                text: t("записи и фото сохраняются на вашем устройстве."),
+                text: String(backupStatus.data?.engine || "").toLowerCase().includes("postgres")
+                  ? t("на сервере мастерской (PostgreSQL) с файлами фото; полная копия в 1 клик.")
+                  : t("база данных мастерской (WAL) и папка фото {{dir}}.", {
+                      dir: backupStatus.data?.media_dir || "/data/media",
+                    }),
               },
               {
                 icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,

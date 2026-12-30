@@ -224,14 +224,14 @@ export function Lightbox({
       const backdropAlpha =
         fadeAlphaOverride !== undefined
           ? fadeAlphaOverride
-          : 0.96 * Math.max(0.25, 1 - Math.max(0, dy) / 380);
+          : 0.995 * Math.max(0.25, 1 - Math.max(0, dy) / 380);
       const chromeOpacity =
         fadeAlphaOverride !== undefined
-          ? Math.min(1, fadeAlphaOverride / 0.96)
+          ? Math.min(1, fadeAlphaOverride / 0.995)
           : Math.max(0, 1 - Math.max(0, dy) / 220);
       const controlOpacity =
         fadeAlphaOverride !== undefined
-          ? Math.min(1, fadeAlphaOverride / 0.96)
+          ? Math.min(1, fadeAlphaOverride / 0.995)
           : Math.max(0, 1 - Math.max(0, dy) / 180);
 
       const track = trackRef.current;
@@ -467,7 +467,7 @@ export function Lightbox({
         paper: {
           ref: paperRef,
           sx: {
-            bgcolor: "rgba(10,10,12,0.96)",
+            bgcolor: "rgba(10,10,12,0.995)",
             color: "#fff",
             borderRadius: 0,
             overflow: "hidden",
@@ -487,13 +487,41 @@ export function Lightbox({
         <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.75)", pl: 1 }}>
           {safeIdx + 1} / {Math.max(totalCount ?? images.length, images.length)}
         </Typography>
-        <IconButton
-          onClick={onClose}
-          aria-label={t("lightbox.closeView")}
-          sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
-        >
-          <CloseIcon />
-        </IconButton>
+        <Stack ref={controlsRef} direction="row" spacing={0.75} alignItems="center">
+          <IconButton
+            aria-label={t("lightbox.zoomOut")}
+            onClick={() =>
+              setScale((s) => {
+                const next = Math.max(1, s - 0.5);
+                scaleRef.current = next;
+                return next;
+              })
+            }
+            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+          >
+            <RemoveIcon />
+          </IconButton>
+          <IconButton
+            aria-label={t("lightbox.zoomIn")}
+            onClick={() =>
+              setScale((s) => {
+                const next = Math.min(4, s + 0.5);
+                scaleRef.current = next;
+                return next;
+              })
+            }
+            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+          >
+            <AddIcon />
+          </IconButton>
+          <IconButton
+            onClick={onClose}
+            aria-label={t("lightbox.closeView")}
+            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+          >
+            <CloseIcon />
+          </IconButton>
+        </Stack>
       </Box>
 
       <Box
@@ -699,43 +727,6 @@ export function Lightbox({
             </IconButton>
           </>
         )}
-        <Stack
-          ref={controlsRef}
-          spacing={1}
-          sx={{
-            position: "absolute",
-            right: 12,
-            bottom: 12,
-            zIndex: 2,
-          }}
-        >
-          <IconButton
-            aria-label={t("lightbox.zoomIn")}
-            onClick={() =>
-              setScale((s) => {
-                const next = Math.min(4, s + 0.5);
-                scaleRef.current = next;
-                return next;
-              })
-            }
-            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
-          >
-            <AddIcon />
-          </IconButton>
-          <IconButton
-            aria-label={t("lightbox.zoomOut")}
-            onClick={() =>
-              setScale((s) => {
-                const next = Math.max(1, s - 0.5);
-                scaleRef.current = next;
-                return next;
-              })
-            }
-            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
-          >
-            <RemoveIcon />
-          </IconButton>
-        </Stack>
       </Box>
 
       {children && (

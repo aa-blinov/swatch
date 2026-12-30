@@ -63,3 +63,79 @@ def test_analytics_custom_period_validation_and_ordering(auth_client):
 
     swapped = auth_client.get("/api/v1/analytics?period=custom&from=2026-12-31&to=2026-01-01")
     assert swapped.status_code == 200, swapped.text
+
+
+def test_patch_material_preserves_omitted_width_and_allows_explicit_null(auth_client):
+    created = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Лён тест ширины",
+        "material_type": "fabric",
+        "unit": "m",
+        "qty": 3,
+        "unit_cost": 4000,
+        "width_mm": 1480,
+    })
+    assert created.status_code == 200, created.text
+    mid = created.json()["id"]
+    assert created.json()["width_mm"] == 1480
+
+    patched = auth_client.patch(f"/api/v1/materials/{mid}", json={
+        "name": "Лён тест ширины",
+        "composition": "100% лён",
+    })
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["composition"] == "100% лён"
+    assert patched.json()["width_mm"] == 1480
+
+    cleared = auth_client.patch(f"/api/v1/materials/{mid}", json={
+        "name": "Лён тест ширины",
+        "width_mm": None,
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["width_mm"] is None
+
+
+def test_project_detail_exposes_max_free_piece_and_analytics_exposes_overdue_summary(auth_client):
+    mat = auth_client.post("/api/v1/materials/quick", json={
+        "name": "Лён кусками",
+        "material_type": "fabric",
+        "unit": "m",
+        "qty": 4,
+        "unit_cost": 4200,
+        "width_mm": 1500,
+    }).json()
+    auth_client.post(f"/api/v1/materials/{mat['id']}/batches", json={
+        "qty": 2,
+        "unit": "m",
+        "unit_cost": 4500,
+        "cuts": [{"length_mm": 2000, "width_mm": 1500}],
+    })
+    proj = auth_client.post("/api/v1/projects", json={"name": "Сарафан", "project_type": "Платье"}).json()
+    auth_client.post(f"/api/v1/projects/{proj['id']}/materials", json={
+        "material_id": mat["id"],
+        "planned_qty": 2.5,
+        "unit": "m",
+    })
+    detail = auth_client.get(f"/api/v1/projects/{proj['id']}")
+    assert detail.status_code == 200, detail.text
+    pm = detail.json()["materials"][0]
+    assert pm["max_free_piece"] == 4.0
+    assert pm["pieces_count"] == 2
+
+    ord_res = auth_client.post("/api/v1/orders", json={
+        "client_name": "Просроченный клиент",
+        "status": "confirmed",
+        "deadline": "2020-01-01T12:00:00Z",
+        "total_price": 30000,
+        "prepayment": 5000,
+    })
+    assert ord_res.status_code == 200, ord_res.text
+
+    analytics = auth_client.get("/api/v1/analytics?period=month")
+    assert analytics.status_code == 200, analytics.text
+    overdue = analytics.json()["orders"]["overdue_orders_summary"]
+    assert any(
+        item["client_name"] == "Просроченный клиент"
+        and item["balance_due"] == 25000.0
+        and item["deadline"] is not None
+        for item in overdue
+    )

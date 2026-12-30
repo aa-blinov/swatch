@@ -149,6 +149,7 @@ try {
   // Вход или первичный bootstrap
   await page.goto(`${baseUrl}/login`);
   await page.waitForLoadState("networkidle");
+  await snap(page, "18-login-mobile.png");
   const authState = await (await page.request.get(`${baseUrl}/api/v1/auth/state`)).json();
   if (authState.needs_setup) {
     await page.getByLabel("Логин").fill("master");
@@ -319,9 +320,33 @@ try {
     await api("POST", `/api/v1/collections/${coll1.id}/items`, { kind: "material", ref_id: satin.id });
     await api("POST", `/api/v1/collections/${coll1.id}/items`, { kind: "note", text: "Пуговицы перламутр на планку, двойная отстрочка по низу" });
     await api("POST", `/api/v1/collections/${coll1.id}/items`, { kind: "material", ref_id: silk.id });
-    await api("POST", "/api/v1/collections", {
+    const coll2 = await api("POST", "/api/v1/collections", {
       name: "Офисный гардероб",
       description: "Жакет и брюки палаццо из графитовой шерсти",
+    });
+    const m1 = await upload("collection_item", null, "idea-dress.png", "image/png", linenPng);
+    const m2 = await upload("collection_item", null, "idea-satin.png", "image/png", satinPng);
+    const m3 = await upload("collection_item", null, "idea-jacket.png", "image/png", projPng);
+    const m4 = await upload("collection_item", null, "idea-detail.png", "image/png", stagePng);
+    await api("POST", `/api/v1/collections/${coll1.id}/items`, {
+      kind: "media",
+      media_id: m1.id,
+      title: "Силуэт льняного платья",
+    });
+    await api("POST", `/api/v1/collections/${coll1.id}/items`, {
+      kind: "media",
+      media_id: m2.id,
+      title: "Оттенок терракотового сатина",
+    });
+    await api("POST", `/api/v1/collections/${coll2.id}/items`, {
+      kind: "media",
+      media_id: m3.id,
+      title: "Двубортный жакет крой",
+    });
+    await api("POST", `/api/v1/collections/${coll2.id}/items`, {
+      kind: "media",
+      media_id: m4.id,
+      title: "Деталь проймы и обработки",
     });
 
     const pMain = await api("POST", "/api/v1/projects", {
@@ -472,6 +497,8 @@ try {
   await timedSpaClick(page, "Заказы → Профиль", "Профиль", "Стоимость запасов");
   await timedSpaClick(page, "Профиль → Материалы", "Материалы", "Лён шалфейный");
   await timedSpaClick(page, "Каталог → Карточка материала", "Лён шалфейный", "Всего");
+  await page.goBack();
+  await page.waitForSelector("h1:has-text('Материалы')");
   await timedSpaClick(page, "Назад → Изделия", "Изделия", "Платье А-силуэт");
 
   // Съёмка 17 фиксированных кадров (390×844 и 1440×900, RU + KZT + Light)
@@ -485,7 +512,12 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(350);
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  const addFab = page.getByRole("button", { name: "Ткань", exact: true });
+  if (await addFab.count()) {
+    await addFab.first().click();
+  } else {
+    await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  }
   await page.getByRole("dialog", { name: "Новый материал" }).waitFor();
   await snap(page, "03-quick-add-mobile.png");
   await page.keyboard.press("Escape");
@@ -506,6 +538,19 @@ try {
   await timedGoto(page, "/collections", "text=Летняя капсула 2026");
   await snap(page, "07-collections-mobile.png");
 
+  await page.locator(".MuiCard-root").first().click();
+  await page.waitForSelector('[role="dialog"]');
+  await page.waitForTimeout(250);
+  await snap(page, "20-lightbox-mobile.png");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+
+  await page.getByRole("button", { name: /^Доски/ }).click();
+  await page.waitForTimeout(250);
+  await snap(page, "19-collections-boards-mobile.png");
+  await page.getByRole("button", { name: /^Лента/ }).click();
+  await page.waitForTimeout(150);
+
   await timedGoto(page, `/collections/${collId}`, "text=Пуговицы перламутр");
   await snap(page, "08-collection-detail-mobile.png");
 
@@ -514,6 +559,12 @@ try {
 
   await timedGoto(page, "/projects?tab=orders", "text=Айгерим Нурланова");
   await snap(page, "10-orders-mobile.png");
+
+  await page.getByRole("button", { name: "Айгерим Нурланова", exact: true }).first().click();
+  await page.waitForTimeout(350);
+  await snap(page, "22-client-sheet-mobile.png");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(200);
@@ -535,6 +586,10 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await timedGoto(page, "/profile", "text=Стоимость запасов");
   await snap(page, "15-profile-stats-mobile.png");
+
+  await page.getByRole("tab", { name: "Выкройки" }).click();
+  await page.waitForSelector("text=База платья №14");
+  await snap(page, "21-patterns-mobile.png");
 
   await page.getByRole("tab", { name: "Настройки" }).click();
   await page.waitForSelector("text=Профиль и деньги");

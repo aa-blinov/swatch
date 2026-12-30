@@ -51,7 +51,6 @@ import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
 import { Lightbox } from "../../components/Lightbox";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
-import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
@@ -372,14 +371,14 @@ export function CollectionsPage() {
 
   return (
     <Stack spacing={2}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
-        <Box>
+      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1.25}>
+        <Box sx={{ minWidth: 0 }}>
           <Typography variant="h1">{t("Идеи")}</Typography>
           <Typography variant="body2" color="text.secondary">
             {t("Доски вдохновения — ткани со склада здесь не откладываются")}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+        <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0, pt: { xs: 0.5, md: 0 } }}>
           {linkedBoardsCount > 0 && (
             <IconButton
               aria-label={t("Синхронизировать все доски Pinterest")}
@@ -396,7 +395,7 @@ export function CollectionsPage() {
             size={isDesktop ? "medium" : "small"}
             startIcon={<AddIcon fontSize="small" />}
             onClick={() => setPinterestOpen(true)}
-            sx={{ whiteSpace: "nowrap" }}
+            sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
           >
             {isDesktop
               ? linkedBoardsCount > 0
@@ -404,16 +403,15 @@ export function CollectionsPage() {
                 : t("Доска Pinterest")
               : t("Pinterest")}
           </Button>
-          {isDesktop && (
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setOpen(true)}
-              sx={{ whiteSpace: "nowrap" }}
-            >
-              {t("Новая идея")}
-            </Button>
-          )}
+          <Button
+            variant="contained"
+            size={isDesktop ? "medium" : "small"}
+            startIcon={<AddIcon fontSize="small" />}
+            onClick={() => setOpen(true)}
+            sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
+          >
+            {isDesktop ? t("Новая идея") : t("Идея")}
+          </Button>
         </Stack>
       </Stack>
 
@@ -779,13 +777,14 @@ export function CollectionsPage() {
                         loading={idx < 4 ? "eager" : "lazy"}
                         fetchPriority={idx < 2 ? "high" : "auto"}
                         decoding="async"
-                        sx={{ width: 88, height: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
+                        sx={{ width: 96, height: "100%", minHeight: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
                       />
                     ) : hasThumbs ? (
                       <Box
                         sx={{
-                          width: 88,
-                          height: 88,
+                          width: 96,
+                          height: "100%",
+                          minHeight: 88,
                           flexShrink: 0,
                           display: "grid",
                           gridTemplateColumns: "1fr 1fr",
@@ -1029,7 +1028,6 @@ export function CollectionsPage() {
           </Lightbox>
         );
       })()}
-      <MobileFab label={t("Идея")} onClick={() => setOpen(true)} />
     </Stack>
   );
 }
