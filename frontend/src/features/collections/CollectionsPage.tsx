@@ -1836,9 +1836,10 @@ export function CollectionDetailPage({ id }: { id: string }) {
             if (!targetId) return;
             scheduleDelete({
               key: `item:${targetId}`,
-              message: t("Элемент убран из идеи"),
+              message: t("Элемент в корзине"),
               commit: async () => {
                 await del(`/api/v1/collections/${id}/items/${targetId}`);
+                void qc.invalidateQueries({ queryKey: ["trash"] });
                 invalidate();
               },
             });

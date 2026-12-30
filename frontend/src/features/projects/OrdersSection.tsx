@@ -697,7 +697,7 @@ export function OrdersSection({
                   </Stack>
 
                   {/* Статус и срок: рабочий статус всегда отдельно от метки срока */}
-                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.85 }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: { xs: 1.25, sm: 1 } }}>
                     <Chip
                       size="small"
                       clickable={!o.archived}
@@ -756,8 +756,8 @@ export function OrdersSection({
                   {o.total_price != null && (
                     <Box
                       sx={{
-                        mt: 0.85,
-                        py: { xs: 0.55, sm: 0.65 },
+                        mt: { xs: 1.25, sm: 1 },
+                        py: { xs: 0.75, sm: 0.65 },
                         px: { xs: 1, sm: 1.25 },
                         borderRadius: "12px",
                         bgcolor: theme.md3.surfaceContainerLow,
@@ -952,7 +952,7 @@ export function OrdersSection({
 
                   {/* На телефоне кнопки оплаты 38px по правому краю; поле доплаты на всех экранах */}
                   {hasBalance && (!isDesktop || partialOrderId === o.id) && (
-                    <Box sx={{ mt: { xs: 0.85, sm: 0.75 } }}>
+                    <Box sx={{ mt: { xs: 1.25, sm: 0.75 } }}>
                       {!isDesktop && (
                         <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" useFlexGap>
                           <Button
@@ -1025,7 +1025,7 @@ export function OrdersSection({
                       alignItems="center"
                       spacing={1}
                       sx={{
-                        mt: 0.85,
+                        mt: { xs: 1.25, sm: 1 },
                         px: 1.25,
                         py: 0.4,
                         borderRadius: "12px",

@@ -253,7 +253,7 @@ export function AppShell() {
   });
 
   const ordersSummary = useQuery({
-    queryKey: ["orders", "", "", "deadline"],
+    queryKey: ["orders", "", "", "", "deadline"],
     queryFn: () => get<AnyRec>("/api/v1/orders?page_size=100&sort=deadline"),
     enabled: !!me.data,
     staleTime: 60_000,

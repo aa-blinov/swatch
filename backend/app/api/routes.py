@@ -206,7 +206,12 @@ def page_params(request: Request) -> tuple[int, int]:
 
 
 def primary_media_url(db: Session, media_id) -> str | None:
-    return f"/api/v1/media/{media_id}/content?variant=thumb" if media_id else None
+    if not media_id:
+        return None
+    asset = db.get(MediaAsset, media_id)
+    if not asset or asset.archived:
+        return None
+    return f"/api/v1/media/{media_id}/content?variant=thumb"
 
 
 # ---------------------------------------------------------------- auth / settings
@@ -513,6 +518,7 @@ def patch_category(item_id: str, body: NameIn, db: Session = Depends(get_db),
 def archive_category(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     c = own(db, Category, user.id, item_id, "Категория")
     c.archived = True
+    c.archived_at = datetime.now(UTC)
     c.version += 1
     db.commit()
     return ser(c)
@@ -546,6 +552,7 @@ def patch_storage(item_id: str, body: NameIn, db: Session = Depends(get_db),
 def delete_storage(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = own(db, StorageLocation, user.id, item_id, "Место хранения")
     s.archived = True
+    s.archived_at = datetime.now(UTC)
     db.commit()
     return {"ok": True}
 
@@ -578,6 +585,7 @@ def create_stage(body: NameIn, db: Session = Depends(get_db), user: User = Depen
 def delete_stage(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = own(db, WorkStage, user.id, item_id, "Этап")
     s.archived = True
+    s.archived_at = datetime.now(UTC)
     db.commit()
     return {"ok": True}
 
@@ -682,7 +690,7 @@ def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Materi
     media_ids = list({m.primary_media_id for m in materials if m.primary_media_id})
     media_map: dict[uuid.UUID, MediaAsset] = {}
     for chunk in _chunked(media_ids, 400):
-        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk))).scalars().all():
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk), ~MediaAsset.archived)).scalars().all():
             media_map[asset.id] = asset
 
     out: dict[uuid.UUID, dict] = {}
@@ -877,7 +885,7 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     cuts = db.execute(select(FabricCut).where(FabricCut.material_id == m.id)).scalars().all()
     media = db.execute(select(MediaAsset).where(
         MediaAsset.user_id == user.id, MediaAsset.owner_type == "material",
-        MediaAsset.owner_id == m.id).order_by(MediaAsset.sort_order)).scalars().all()
+        MediaAsset.owner_id == m.id, ~MediaAsset.archived).order_by(MediaAsset.sort_order)).scalars().all()
     usage = db.execute(select(StockMovement).where(
         StockMovement.material_id == m.id, StockMovement.type == "consumption")
         .order_by(StockMovement.created_at.desc()).limit(50)).scalars().all()
@@ -950,7 +958,8 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     if m.primary_media_id:
         primary_media = next((x for x in media if x.id == m.primary_media_id), None)
         if primary_media is None:
-            primary_media = db.get(MediaAsset, m.primary_media_id)
+            cand = db.get(MediaAsset, m.primary_media_id)
+            primary_media = cand if (cand and not cand.archived) else None
     media_dims = (
         {"primary_media_width": primary_media.width, "primary_media_height": primary_media.height}
         if primary_media else {}
@@ -1032,6 +1041,10 @@ def patch_material(item_id: str, body: MaterialIn, db: Session = Depends(get_db)
             if k in ("category_id", "storage_location_id", "primary_media_id"):
                 v = uq(v)
             setattr(m, k, v)
+    if m.archived and m.archived_at is None:
+        m.archived_at = datetime.now(UTC)
+    elif not m.archived and m.archived_at is not None:
+        m.archived_at = None
     m.version += 1
     db.commit()
     return ser(m, material_extra(db, m))
@@ -1229,7 +1242,7 @@ def projects_extra_bulk(db: Session, user_id: uuid.UUID, projects: list[Project]
     existing_media: set[uuid.UUID] = set()
     for chunk in _chunked(media_ids, 400):
         existing_media.update(
-            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(chunk))).scalars().all()
+            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(chunk), ~MediaAsset.archived)).scalars().all()
         )
 
     out: dict[uuid.UUID, dict] = {}
@@ -1329,11 +1342,11 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         materials.append(ser(pm, {**extra, "reserved_qty": pm_res_map.get(pm.id, 0.0)}))
     consumptions = db.execute(select(inv.MaterialConsumption).where(
         inv.MaterialConsumption.project_id == p.id)).scalars().all()
-    expenses = db.execute(select(ProjectExpense).where(ProjectExpense.project_id == p.id)).scalars().all()
+    expenses = db.execute(select(ProjectExpense).where(ProjectExpense.project_id == p.id, ~ProjectExpense.archived)).scalars().all()
     sessions = db.execute(select(WorkSession).where(
         WorkSession.project_id == p.id).order_by(WorkSession.created_at.desc())).scalars().all()
     journal = db.execute(select(JournalEntry).where(
-        JournalEntry.project_id == p.id).order_by(JournalEntry.created_at)).scalars().all()
+        JournalEntry.project_id == p.id, ~JournalEntry.archived).order_by(JournalEntry.created_at)).scalars().all()
     patterns = db.execute(select(ProjectPattern).where(ProjectPattern.project_id == p.id)).scalars().all()
     pattern_links_out: list[dict] = []
     if patterns:
@@ -1348,7 +1361,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         })
         pat_media_map: dict[uuid.UUID, MediaAsset] = {}
         if pat_media_ids:
-            for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(pat_media_ids))).scalars().all():
+            for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(pat_media_ids), ~MediaAsset.archived)).scalars().all():
                 pat_media_map[asset.id] = asset
         for x in patterns:
             pt = pat_by_id.get(x.pattern_id)
@@ -1643,7 +1656,8 @@ def delete_expense(item_id: str, exp_id: str, db: Session = Depends(get_db),
     e = own(db, ProjectExpense, user.id, exp_id, "Расход")
     if e.project_id != p.id:
         raise err("not_found", "Расход не найден", 404)
-    db.delete(e)
+    e.archived = True
+    e.archived_at = datetime.now(UTC)
     db.flush()
     refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
@@ -1683,7 +1697,7 @@ def create_journal(item_id: str, body: JournalIn, db: Session = Depends(get_db),
 @router.get("/projects/{item_id}/journal")
 def list_journal(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
-    rows = db.execute(select(JournalEntry).where(JournalEntry.project_id == p.id)
+    rows = db.execute(select(JournalEntry).where(JournalEntry.project_id == p.id, ~JournalEntry.archived)
                       .order_by(JournalEntry.created_at)).scalars().all()
     return [ser(r) for r in rows]
 
@@ -1695,7 +1709,8 @@ def delete_journal(item_id: str, entry_id: str, db: Session = Depends(get_db),
     entry = own(db, JournalEntry, user.id, entry_id, "Запись дневника")
     if entry.project_id != p.id:
         raise err("not_found", "Запись дневника не найдена", 404)
-    db.delete(entry)
+    entry.archived = True
+    entry.archived_at = datetime.now(UTC)
     db.commit()
     return {"ok": True}
 
@@ -2147,6 +2162,7 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
         o.client_id = _find_or_create_client(db, user.id, data["client_name"], data["contact"]).id
     if body.archived is not None:
         o.archived = body.archived
+        o.archived_at = datetime.now(UTC) if o.archived else None
     o.version += 1
     sync_order_projects(db, user, o, project_ids, current_id)
     try:
@@ -2176,6 +2192,7 @@ def set_order_current_project(item_id: str, body: CurrentProjectIn,
 def delete_order(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     o = own(db, Order, user.id, item_id, "Заказ")
     o.archived = True
+    o.archived_at = datetime.now(UTC)
     o.version += 1
     db.commit()
     return ser(o, order_extra(db, user, o))
@@ -2286,6 +2303,7 @@ def patch_client(item_id: str, body: ClientPatch, db: Session = Depends(get_db),
         c.notes = updates["notes"]
     if "archived" in updates and updates["archived"] is not None:
         c.archived = bool(updates["archived"])
+        c.archived_at = datetime.now(UTC) if c.archived else None
     c.version += 1
     db.commit()
     return _client_detail_payload(db, user.id, c)
@@ -2295,6 +2313,7 @@ def patch_client(item_id: str, body: ClientPatch, db: Session = Depends(get_db),
 def delete_client(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     c = own(db, Client, user.id, item_id, "Клиент")
     c.archived = True
+    c.archived_at = datetime.now(UTC)
     c.version += 1
     db.commit()
     return {"ok": True}
@@ -2487,7 +2506,7 @@ def collections_extra_bulk(db: Session, user_id: uuid.UUID, collections: list[Co
     for chunk in _chunked(col_ids, 400):
         for it in db.execute(
             select(CollectionItem)
-            .where(CollectionItem.collection_id.in_(chunk))
+            .where(CollectionItem.collection_id.in_(chunk), ~CollectionItem.archived)
             .order_by(CollectionItem.sort_order)
         ).scalars().all():
             bucket = items_by_col[it.collection_id]
@@ -2563,8 +2582,10 @@ def collections_feed(
         CollectionItem.user_id == user.id,
         Collection.user_id == user.id,
         ~Collection.archived,
+        ~CollectionItem.archived,
         CollectionItem.kind == "media",
         CollectionItem.media_id.is_not(None),
+        MediaAsset.archived.is_(False),
     ]
     if collection_id:
         base_filters.append(CollectionItem.collection_id == uq(collection_id))
@@ -2590,6 +2611,7 @@ def collections_feed(
         count_stmt = (
             select(func.count(CollectionItem.id))
             .join(Collection, Collection.id == CollectionItem.collection_id)
+            .outerjoin(MediaAsset, MediaAsset.id == CollectionItem.media_id)
             .where(*base_filters)
         )
         total = int(db.execute(count_stmt).scalar_one())
@@ -2635,7 +2657,7 @@ def collections_feed(
 @router.get("/collections/{item_id}")
 def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
-    items = db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)
+    items = db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id, ~CollectionItem.archived)
                        .order_by(CollectionItem.sort_order)).scalars().all()
     mat_map, proj_map, pat_map = _load_collection_refs(db, items)
     link = db.execute(
@@ -2657,7 +2679,7 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
     )
     media_map: dict[uuid.UUID, MediaAsset] = {}
     if all_media_ids:
-        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(all_media_ids))).scalars().all():
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(all_media_ids), ~MediaAsset.archived)).scalars().all():
             media_map[asset.id] = asset
     for idx, it in enumerate(items):
         if it.kind == "pattern" and it.ref_id and it.ref_id in pat_map and not it.media_id:
@@ -2729,6 +2751,7 @@ def patch_collection(item_id: str, body: CollectionIn, db: Session = Depends(get
         c.cover_media_id = uq(data["cover_media_id"])
     if "archived" in data and data["archived"] is not None:
         c.archived = bool(data["archived"])
+        c.archived_at = datetime.now(UTC) if c.archived else None
     c.version += 1
     db.commit()
     return ser(c, collection_extra(db, c))
@@ -2738,6 +2761,7 @@ def patch_collection(item_id: str, body: CollectionIn, db: Session = Depends(get
 def delete_collection(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
     c.archived = True
+    c.archived_at = datetime.now(UTC)
     c.version += 1
     db.commit()
     return {"ok": True}
@@ -2752,7 +2776,8 @@ def add_collection_item(item_id: str, body: CollectionItemIn, db: Session = Depe
         existing = db.execute(select(CollectionItem).where(
             CollectionItem.collection_id == c.id,
             CollectionItem.kind == body.kind,
-            CollectionItem.ref_id == ref_id)).scalars().first()
+            CollectionItem.ref_id == ref_id,
+            ~CollectionItem.archived)).scalars().first()
         if existing:
             return ser(existing)
     max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
@@ -2784,7 +2809,8 @@ def delete_collection_item(item_id: str, it_id: str, db: Session = Depends(get_d
     it = own(db, CollectionItem, user.id, it_id, "Элемент")
     if it.collection_id != c.id:
         raise err("not_found", "Элемент не найден", 404)
-    db.delete(it)
+    it.archived = True
+    it.archived_at = datetime.now(UTC)
     db.commit()
     return {"ok": True}
 
@@ -3209,7 +3235,7 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
     db.flush()
     seen_material_ids: set[uuid.UUID] = set()
     seen_pattern_ids: set[uuid.UUID] = set()
-    for it in db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id)).scalars().all():
+    for it in db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id, ~CollectionItem.archived)).scalars().all():
         if it.kind == "material" and it.ref_id:
             if it.ref_id in seen_material_ids:
                 continue
@@ -3350,7 +3376,7 @@ def _serialize_patterns_bulk(db: Session, user_id: uuid.UUID, rows: list[Pattern
     })
     media_map: dict[uuid.UUID, MediaAsset] = {}
     for chunk in _chunked(media_ids, 400):
-        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk))).scalars().all():
+        for asset in db.execute(select(MediaAsset).where(MediaAsset.id.in_(chunk), ~MediaAsset.archived)).scalars().all():
             media_map[asset.id] = asset
     pat_ids = [p.id for p in rows]
     proj_counts: dict[uuid.UUID, int] = {}
@@ -3419,7 +3445,7 @@ def get_pattern_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
     proj_media_ids = list({proj.primary_media_id for _lk, proj in links if proj.primary_media_id})
     proj_media_set: set[uuid.UUID] = set()
     if proj_media_ids:
-        for mid, in db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(proj_media_ids), MediaAsset.kind == "image")).all():
+        for mid, in db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(proj_media_ids), MediaAsset.kind == "image", ~MediaAsset.archived)).all():
             proj_media_set.add(mid)
     projects_out = [
         {
@@ -3509,7 +3535,7 @@ def pattern_to_project(item_id: str, body: PatternToProjectIn, db: Session = Dep
     cover_id = None
     if pat.primary_media_id:
         asset = db.get(MediaAsset, pat.primary_media_id)
-        if asset and asset.kind == "image":
+        if asset and asset.kind == "image" and not asset.archived:
             cover_id = asset.id
     proj_name = (body.name or "").strip() or pat.name
     p = Project(
@@ -3549,6 +3575,7 @@ def pattern_to_project(item_id: str, body: PatternToProjectIn, db: Session = Dep
 def delete_pattern(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     pat = own(db, Pattern, user.id, item_id, "Выкройка")
     pat.archived = True
+    pat.archived_at = datetime.now(UTC)
     db.commit()
     return {"ok": True}
 
@@ -3590,6 +3617,8 @@ async def upload_media(file: UploadFile = File(...), owner_type: str | None = No
 @router.get("/media")
 def list_media(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     stmt = select(MediaAsset).where(MediaAsset.user_id == user.id)
+    if request.query_params.get("include_archived") != "true":
+        stmt = stmt.where(~MediaAsset.archived)
     if request.query_params.get("owner_type"):
         stmt = stmt.where(MediaAsset.owner_type == request.query_params["owner_type"])
     if request.query_params.get("owner_id"):
@@ -3613,17 +3642,334 @@ def media_content(item_id: str, request: Request, db: Session = Depends(get_db),
     )
 
 
+def _next_active_media_id(
+    db: Session, user_id: uuid.UUID, owner_type: str, owner_id: uuid.UUID, *, kind: str | None = None
+) -> uuid.UUID | None:
+    stmt = select(MediaAsset.id).where(
+        MediaAsset.user_id == user_id,
+        MediaAsset.owner_type == owner_type,
+        MediaAsset.owner_id == owner_id,
+        ~MediaAsset.archived,
+    )
+    if kind:
+        stmt = stmt.where(MediaAsset.kind == kind)
+    return db.execute(stmt.order_by(MediaAsset.sort_order, MediaAsset.created_at)).scalars().first()
+
+
+def _detach_archived_media(db: Session, user_id: uuid.UUID, asset: MediaAsset) -> None:
+    for m in db.execute(select(Material).where(Material.user_id == user_id, Material.primary_media_id == asset.id)).scalars().all():
+        m.primary_media_id = _next_active_media_id(db, user_id, "material", m.id, kind="image")
+    for p in db.execute(select(Project).where(Project.user_id == user_id, Project.primary_media_id == asset.id)).scalars().all():
+        p.primary_media_id = _next_active_media_id(db, user_id, "project", p.id, kind="image")
+    for col in db.execute(select(Collection).where(Collection.user_id == user_id, Collection.cover_media_id == asset.id)).scalars().all():
+        col.cover_media_id = None
+    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.primary_media_id == asset.id)).scalars().all():
+        pat.primary_media_id = _next_active_media_id(db, user_id, "pattern", pat.id, kind="image")
+    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.pdf_media_id == asset.id)).scalars().all():
+        pat.pdf_media_id = _next_active_media_id(db, user_id, "pattern", pat.id, kind="pdf")
+
+
 @router.delete("/media/{item_id}")
 def delete_media(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     asset = own(db, MediaAsset, user.id, item_id, "Файл")
+    asset.archived = True
+    asset.archived_at = datetime.now(UTC)
+    db.flush()
+    _detach_archived_media(db, user.id, asset)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- unified soft trash
+TRASH_MODELS: dict[str, tuple[type, str]] = {
+    "material": (Material, "Материал"),
+    "project": (Project, "Изделие"),
+    "order": (Order, "Заказ"),
+    "client": (Client, "Клиент"),
+    "pattern": (Pattern, "Выкройка"),
+    "collection": (Collection, "Доска идей"),
+    "collection_item": (CollectionItem, "Идея"),
+    "media": (MediaAsset, "Фото или файл"),
+    "expense": (ProjectExpense, "Расход"),
+    "journal": (JournalEntry, "Запись дневника"),
+    "shopping": (ShoppingItem, "Покупка"),
+    "category": (Category, "Категория"),
+    "storage_location": (StorageLocation, "Место хранения"),
+    "work_stage": (WorkStage, "Этап"),
+}
+
+TRASH_PURGE_ORDER = (
+    "collection_item",
+    "expense",
+    "journal",
+    "shopping",
+    "media",
+    "order",
+    "project",
+    "material",
+    "pattern",
+    "collection",
+    "client",
+    "category",
+    "storage_location",
+    "work_stage",
+)
+
+
+def _trash_ts(obj) -> str | None:
+    dt = getattr(obj, "archived_at", None) or getattr(obj, "updated_at", None) or getattr(obj, "created_at", None)
+    return dt.isoformat() if dt else None
+
+
+def _reattach_restored_media(db: Session, user_id: uuid.UUID, asset: MediaAsset) -> None:
+    if not asset.owner_type or not asset.owner_id:
+        return
+    if asset.owner_type == "material":
+        obj = db.get(Material, asset.owner_id)
+        if obj and obj.user_id == user_id and asset.kind == "image" and obj.primary_media_id is None:
+            obj.primary_media_id = asset.id
+    elif asset.owner_type == "project":
+        obj = db.get(Project, asset.owner_id)
+        if obj and obj.user_id == user_id and asset.kind == "image" and obj.primary_media_id is None:
+            obj.primary_media_id = asset.id
+    elif asset.owner_type == "collection":
+        obj = db.get(Collection, asset.owner_id)
+        if obj and obj.user_id == user_id and asset.kind == "image" and obj.cover_media_id is None:
+            obj.cover_media_id = asset.id
+    elif asset.owner_type == "pattern":
+        obj = db.get(Pattern, asset.owner_id)
+        if obj and obj.user_id == user_id:
+            if asset.kind == "pdf" and obj.pdf_media_id is None:
+                obj.pdf_media_id = asset.id
+            elif asset.kind == "image" and obj.primary_media_id is None:
+                obj.primary_media_id = asset.id
+
+
+def _purge_media_files_and_refs(db: Session, user_id: uuid.UUID, asset: MediaAsset) -> None:
+    for m in db.execute(select(Material).where(Material.user_id == user_id, Material.primary_media_id == asset.id)).scalars().all():
+        m.primary_media_id = None
+    for p in db.execute(select(Project).where(Project.user_id == user_id, Project.primary_media_id == asset.id)).scalars().all():
+        p.primary_media_id = None
+    for col in db.execute(select(Collection).where(Collection.user_id == user_id, Collection.cover_media_id == asset.id)).scalars().all():
+        col.cover_media_id = None
+    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.primary_media_id == asset.id)).scalars().all():
+        pat.primary_media_id = None
+    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.pdf_media_id == asset.id)).scalars().all():
+        pat.pdf_media_id = None
+    for fc in db.execute(select(FabricCut).where(FabricCut.user_id == user_id, FabricCut.media_id == asset.id)).scalars().all():
+        fc.media_id = None
+    for ci in db.execute(select(CollectionItem).where(CollectionItem.user_id == user_id, CollectionItem.media_id == asset.id)).scalars().all():
+        ci.media_id = None
+    db.flush()
     for name in (asset.filename, asset.thumb_filename):
         if name:
-            p = get_settings().media_dir / str(user.id) / name
+            p = get_settings().media_dir / str(user_id) / name
             if p.exists():
                 p.unlink()
     db.delete(asset)
+
+
+def _trash_owner_label(db: Session, user_id: uuid.UUID, owner_type: str | None, owner_id) -> str:
+    if not owner_type or not owner_id:
+        return ""
+    model_map = {
+        "material": ("Материал", Material),
+        "project": ("Изделие", Project),
+        "collection": ("Доска", Collection),
+        "pattern": ("Выкройка", Pattern),
+    }
+    entry = model_map.get(owner_type)
+    if not entry:
+        return ""
+    label, cls = entry
+    obj = db.get(cls, owner_id)
+    if obj and getattr(obj, "user_id", None) == user_id:
+        return f"{label} - {obj.name}"
+    return label
+
+
+@router.get("/trash")
+def list_trash(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    filter_kind = (request.query_params.get("kind") or "").strip()
+    if filter_kind and filter_kind not in TRASH_MODELS:
+        raise err("invalid_trash_kind", f"Неизвестный тип записи: {filter_kind}", 400)
+
+    proj_names: dict[uuid.UUID, str] = {}
+    col_names: dict[uuid.UUID, str] = {}
+    counts: dict[str, int] = {}
+    all_items: list[dict] = []
+
+    def _proj_name(pid):
+        if not pid:
+            return ""
+        if pid not in proj_names:
+            p = db.get(Project, pid)
+            proj_names[pid] = p.name if (p and p.user_id == user.id) else ""
+        return proj_names[pid]
+
+    def _col_name(cid):
+        if not cid:
+            return ""
+        if cid not in col_names:
+            c = db.get(Collection, cid)
+            col_names[cid] = c.name if (c and c.user_id == user.id) else ""
+        return col_names[cid]
+
+    for kind, (model, label) in TRASH_MODELS.items():
+        rows = db.execute(select(model).where(model.user_id == user.id, model.archived.is_(True))).scalars().all()
+        if rows:
+            counts[kind] = len(rows)
+        if filter_kind and filter_kind != kind:
+            continue
+        for r in rows:
+            thumb_url = None
+            title = label
+            subtitle = label
+            if kind == "material":
+                title = r.name
+                subtitle = label
+                thumb_url = primary_media_url(db, r.primary_media_id)
+            elif kind == "project":
+                title = r.name
+                subtitle = r.project_type or label
+                thumb_url = primary_media_url(db, r.primary_media_id)
+            elif kind == "order":
+                title = r.client_name
+                subtitle = f"{label} - {r.total_price:.0f} {r.currency}" if r.total_price is not None else label
+            elif kind == "client":
+                title = r.name
+                subtitle = r.contact or label
+            elif kind == "pattern":
+                title = r.name
+                subtitle = r.project_type or label
+                thumb_url = primary_media_url(db, r.primary_media_id)
+            elif kind == "collection":
+                title = r.name
+                subtitle = label
+                thumb_url = primary_media_url(db, r.cover_media_id)
+            elif kind == "collection_item":
+                title = r.title or (r.text[:60] if r.text else label)
+                cname = _col_name(r.collection_id)
+                subtitle = f"{label} - {cname}" if cname else label
+                if r.media_id:
+                    thumb_url = f"/api/v1/media/{r.media_id}/content?variant=thumb"
+            elif kind == "media":
+                title = r.original_name or ("PDF" if r.kind == "pdf" else "Фото")
+                owner_lbl = _trash_owner_label(db, user.id, r.owner_type, r.owner_id)
+                subtitle = f"{label} - {owner_lbl}" if owner_lbl else label
+                if r.kind == "image":
+                    thumb_url = f"/api/v1/media/{r.id}/content?variant=thumb"
+            elif kind == "expense":
+                title = r.name
+                pname = _proj_name(r.project_id)
+                amt = f"{float(money(Decimal(r.amount))):g} {r.currency}"
+                subtitle = f"{pname} - {amt}" if pname else amt
+            elif kind == "journal":
+                title = (r.text or label).strip()[:80] or label
+                pname = _proj_name(r.project_id)
+                subtitle = f"{label} - {pname}" if pname else label
+            elif kind == "shopping":
+                title = r.name
+                subtitle = f"{label} - {float(r.qty):g} {r.unit}" if r.qty is not None else label
+            else:
+                title = r.name
+                subtitle = label
+            all_items.append({
+                "id": str(r.id),
+                "kind": kind,
+                "title": title,
+                "subtitle": subtitle,
+                "thumb_url": thumb_url,
+                "archived_at": _trash_ts(r),
+            })
+
+    all_items.sort(key=lambda x: x["archived_at"] or "", reverse=True)
+    total = sum(counts.values())
+    return {"items": all_items, "total": total, "counts": counts}
+
+
+@router.post("/trash/{kind}/{item_id}/restore")
+def restore_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    entry = TRASH_MODELS.get(kind)
+    if not entry:
+        raise err("invalid_trash_kind", f"Неизвестный тип записи: {kind}", 400)
+    model, label = entry
+    obj = own(db, model, user.id, item_id, label)
+    obj.archived = False
+    obj.archived_at = None
+    if hasattr(obj, "version") and isinstance(getattr(obj, "version"), int):
+        obj.version += 1
+    if kind == "project" and obj.status == "archived":
+        obj.status = "idea"
+    elif kind == "expense":
+        proj = db.get(Project, obj.project_id)
+        if proj and proj.user_id == user.id:
+            db.flush()
+            refresh_cost_snapshot_if_completed(db, user_id=user.id, project=proj)
+    elif kind == "media":
+        db.flush()
+        _reattach_restored_media(db, user.id, obj)
+    elif kind == "collection_item":
+        col = db.get(Collection, obj.collection_id)
+        if col and col.user_id == user.id and col.archived:
+            col.archived = False
+            col.archived_at = None
+    db.commit()
+    return {"ok": True, "kind": kind, "id": str(obj.id)}
+
+
+@router.delete("/trash/{kind}/{item_id}")
+def purge_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    entry = TRASH_MODELS.get(kind)
+    if not entry:
+        raise err("invalid_trash_kind", f"Неизвестный тип записи: {kind}", 400)
+    model, label = entry
+    obj = own(db, model, user.id, item_id, label)
+    if not obj.archived:
+        raise err("not_in_trash", "Сначала перенесите запись в корзину", 400)
+    if kind == "media":
+        _purge_media_files_and_refs(db, user.id, obj)
+        db.commit()
+        return {"ok": True}
+    parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
+    try:
+        with db.begin_nested():
+            db.delete(obj)
+            db.flush()
+    except IntegrityError:
+        raise err("trash_in_use", "Нельзя удалить навсегда: запись используется в истории учёта", 409)
+    if parent_proj and parent_proj.user_id == user.id:
+        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=parent_proj)
     db.commit()
     return {"ok": True}
+
+
+@router.delete("/trash")
+def empty_trash(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    deleted = 0
+    kept = 0
+    for kind in TRASH_PURGE_ORDER:
+        model, _ = TRASH_MODELS[kind]
+        rows = db.execute(select(model).where(model.user_id == user.id, model.archived.is_(True))).scalars().all()
+        for obj in rows:
+            if kind == "media":
+                _purge_media_files_and_refs(db, user.id, obj)
+                deleted += 1
+                continue
+            parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
+            try:
+                with db.begin_nested():
+                    db.delete(obj)
+                    db.flush()
+                if parent_proj and parent_proj.user_id == user.id:
+                    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=parent_proj)
+                deleted += 1
+            except IntegrityError:
+                kept += 1
+    db.commit()
+    return {"ok": True, "deleted": deleted, "kept": kept}
 
 
 # ---------------------------------------------------------------- shopping
@@ -3763,7 +4109,7 @@ def deficit_items(db: Session, user: User) -> list[dict]:
 
 @router.get("/shopping")
 def list_shopping(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = db.execute(select(ShoppingItem).where(ShoppingItem.user_id == user.id)).scalars().all()
+    rows = db.execute(select(ShoppingItem).where(ShoppingItem.user_id == user.id, ~ShoppingItem.archived)).scalars().all()
     manual = [ser(r, {"source": "manual"}) for r in rows]
     return {"items": manual, "deficit": deficit_items(db, user)}
 
@@ -3796,7 +4142,9 @@ def patch_shopping(item_id: str, body: ShoppingIn, db: Session = Depends(get_db)
 @router.delete("/shopping/{item_id}")
 def delete_shopping(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     item = own(db, ShoppingItem, user.id, item_id, "Позиция")
-    db.delete(item)
+    item.archived = True
+    item.archived_at = datetime.now(UTC)
+    item.auto_key = None
     db.commit()
     return {"ok": True}
 
@@ -3963,7 +4311,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     existing_media: set[uuid.UUID] = set()
     if media_ids:
         existing_media = set(
-            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(media_ids))).scalars().all()
+            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(media_ids), ~MediaAsset.archived)).scalars().all()
         )
 
     inventory_value = Decimal(0)
@@ -4295,6 +4643,8 @@ def backup_status(user: User = Depends(get_current_user)):
         "auto_backup_includes": ["database", "media"],
         "last_auto_backup_at": last_auto_backup_at,
         "backup_count": backup_count,
+        "offsite_backup_enabled": settings.offsite_backup_enabled,
+        "offsite_backup_bucket": settings.offsite_backup_bucket if settings.offsite_backup_enabled else None,
     }
 
 

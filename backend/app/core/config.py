@@ -16,6 +16,8 @@ class Settings:
         self.app_base_url: str = os.getenv("APP_BASE_URL", "").rstrip("/")
         _auto_backup = os.getenv("AUTO_BACKUP_DIR", "").strip()
         self.auto_backup_dir: Path | None = Path(_auto_backup) if _auto_backup else None
+        self.offsite_backup_enabled: bool = os.getenv("OFFSITE_BACKUP_ENABLED", "false").lower() in ("1", "true", "yes")
+        self.offsite_backup_bucket: str = os.getenv("OFFSITE_BACKUP_BUCKET", "").strip()
         # SMTP (необязательно): нужна для восстановления пароля / тестовой почты
         self.smtp_enabled: bool = os.getenv("SMTP_ENABLED", "false").lower() in ("1", "true", "yes")
         self.smtp_host: str = os.getenv("SMTP_HOST", "")

@@ -63,6 +63,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
+import { TrashSheet } from "../../components/TrashSheet";
 import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
@@ -1656,6 +1657,12 @@ function SettingsTab() {
     }
   });
   const [showTechDetails, setShowTechDetails] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const trashSummary = useQuery({
+    queryKey: ["trash"],
+    queryFn: () => get<{ items: AnyRec[]; total: number; counts: Record<string, number> }>("/api/v1/trash"),
+    staleTime: 30_000,
+  });
 
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ["me"] });
@@ -1734,7 +1741,9 @@ function SettingsTab() {
             >
               <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
               <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
-                {t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
+                {backupStatus.data?.offsite_backup_enabled
+                  ? t("settings.autoBackupWithS3At", { date: dateRu(backupStatus.data.last_auto_backup_at) })
+                  : t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })}
               </Typography>
             </Box>
           )}
@@ -1809,7 +1818,32 @@ function SettingsTab() {
               {
                 icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
                 label: t("Удаление:"),
-                text: t("ткани, изделия и заказы - в «Архив» (восстановление в 1 клик); фото и расходы - сразу с отменой 5 сек."),
+                text: (
+                  <>
+                    {t("всё уходит в «Корзину» - отмена за 5 сек. или восстановление позже.")}{" "}
+                    <Box
+                      component="button"
+                      type="button"
+                      onClick={() => setTrashOpen(true)}
+                      sx={{
+                        border: 0,
+                        p: 0,
+                        bgcolor: "transparent",
+                        fontFamily: "inherit",
+                        fontSize: "inherit",
+                        fontWeight: 600,
+                        color: "primary.main",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                        "&:hover": { textDecoration: "underline" },
+                      }}
+                    >
+                      {trashSummary.data?.total
+                        ? `${t("Открыть корзину")} (${trashSummary.data.total}) ›`
+                        : `${t("Открыть корзину")} ›`}
+                    </Box>
+                  </>
+                ),
               },
               {
                 icon: <WifiOffOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
@@ -1883,6 +1917,7 @@ function SettingsTab() {
           </Box>
         </CardContent>
       </Card>
+      <TrashSheet open={trashOpen} onClose={() => setTrashOpen(false)} />
 
       <Card>
         <CardContent sx={{ p: { xs: 2, md: 3 } }}>

@@ -91,6 +91,7 @@ class Category(Base):
     parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at = ts_col()
 
@@ -101,6 +102,7 @@ class StorageLocation(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Tag(Base):
@@ -126,6 +128,8 @@ class MediaAsset(Base):
     owner_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     owner_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
 
 
@@ -164,6 +168,7 @@ class Material(Base):
     cutting_notes: Mapped[str] = mapped_column(Text, default="")
     primary_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     updated_at = ts_col(onupdate=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -257,6 +262,7 @@ class Project(Base):
     planned_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     primary_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     updated_at = ts_col(onupdate=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -304,6 +310,7 @@ class WorkStage(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class WorkSession(Base):
@@ -335,6 +342,8 @@ class ProjectExpense(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), default="KZT")
     comment: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     occurred_at = ts_col()
 
 
@@ -360,6 +369,7 @@ class Collection(Base):
     tags: Mapped[list] = mapped_column(JSON, default=list)
     cover_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     updated_at = ts_col(onupdate=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -377,6 +387,8 @@ class CollectionItem(Base):
     title: Mapped[str] = mapped_column(String(200), default="")
     text: Mapped[str] = mapped_column(Text, default="")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Pattern(Base):
@@ -397,6 +409,7 @@ class Pattern(Base):
     primary_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     pdf_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     version: Mapped[int] = mapped_column(Integer, default=1)
 
@@ -419,6 +432,8 @@ class JournalEntry(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     media_ids: Mapped[list] = mapped_column(JSON, default=list)
     stage_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("work_stages.id"), nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
 
 
@@ -436,6 +451,8 @@ class ShoppingItem(Base):
     url: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(16), default="needed")  # needed|purchased
     auto_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     version: Mapped[int] = mapped_column(Integer, default=1)
 
@@ -451,6 +468,7 @@ class Client(Base):
     measurements: Mapped[dict] = mapped_column(JSON, default=dict)
     notes: Mapped[str] = mapped_column(Text, default="")
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     updated_at = ts_col(onupdate=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -474,6 +492,7 @@ class Order(Base):
     currency: Mapped[str] = mapped_column(String(8), default="KZT")
     notes: Mapped[str] = mapped_column(Text, default="")
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at = ts_col()
     updated_at = ts_col(onupdate=utcnow)
     version: Mapped[int] = mapped_column(Integer, default=1)

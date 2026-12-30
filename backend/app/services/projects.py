@@ -45,8 +45,10 @@ def change_status(db: Session, *, user_id, project: Project, new_status: str) ->
     project.status = new_status
     if new_status == "archived":
         project.archived = True
+        project.archived_at = datetime.now(UTC)
     elif project.archived and new_status != "archived":
         project.archived = False
+        project.archived_at = None
     project.version += 1
     db.flush()
     return project
@@ -77,6 +79,7 @@ def complete_project(db: Session, *, user_id, project: Project, consumptions: li
     project.status = "completed"
     project.completed_at = datetime.now(UTC)
     project.archived = False
+    project.archived_at = None
     project.version += 1
     db.flush()
     cost = project_cost(db, user_id, project)

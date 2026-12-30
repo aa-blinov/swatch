@@ -28,6 +28,7 @@ RUN apk add --no-cache nginx nginx-mod-http-brotli \
     && ln -sf /dev/stdout /var/log/nginx/access.log \
     && ln -sf /dev/stderr /var/log/nginx/error.log \
     && mkdir -p /usr/share/nginx/html /run/nginx
+COPY infrastructure/security-headers.conf /etc/nginx/security-headers.conf
 COPY infrastructure/nginx.conf /etc/nginx/http.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

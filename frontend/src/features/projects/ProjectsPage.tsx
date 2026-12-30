@@ -101,6 +101,10 @@ export function ProjectsPage() {
   const preselectMaterial = preselectMaterialId ? preselectMaterialQuery.data : null;
 
   useEffect(() => {
+    void loadOrdersSection();
+  }, []);
+
+  useEffect(() => {
     if (search.tab === "orders" || search.add === "order" || search.orderId || search.filter) {
       setTab("orders");
     } else {
@@ -496,7 +500,7 @@ export function ProjectsPage() {
                         ) : (
                           <Box
                             sx={{
-                              width: 64,
+                              width: 88,
                               minHeight: 88,
                               display: "flex",
                               alignItems: "center",

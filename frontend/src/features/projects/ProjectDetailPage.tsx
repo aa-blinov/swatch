@@ -1394,7 +1394,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               ) : null}
                             </Box>
                           )}
-                          <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.25, mt: 0.5 }}>
+                          <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.5, mt: 0.75 }}>
                             <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
                               {t("План")}{" "}
                               <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
@@ -1575,8 +1575,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         };
                         const planBtnSx = {
                           minWidth: 0,
-                          px: 0.9,
-                          fontSize: "0.73rem",
+                          minHeight: 34,
+                          px: 1.25,
+                          fontSize: "0.75rem",
                           whiteSpace: "nowrap",
                           bgcolor: "transparent",
                           color: "text.primary",
@@ -1593,7 +1594,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         if (finished) {
                           const canConsume = !isTemp && actualVal > 0;
                           return (
-                            <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                            <Stack direction="row" spacing={0} flexWrap="wrap" justifyContent="flex-end" sx={{ mt: 1.25, gap: 1, display: { xs: "flex", md: "none" } }}>
                               {(isTemp || !canConsume) ? (
                                 <Button
                                   size="small"
@@ -1611,8 +1612,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 0.95,
-                                    fontSize: "0.73rem",
+                                    minHeight: 34,
+                                    px: 1.25,
+                                    fontSize: "0.75rem",
                                     whiteSpace: "nowrap",
                                     border: "none",
                                     ...(done === 0
@@ -1638,7 +1640,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         const showConsumeOnly = !isTemp && !canReserve && actualVal > 0 && reservedVal > 0;
                         const showReserveOnly = !isTemp && canReserve && actualVal <= 0;
                         return (
-                          <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 1, display: { xs: "flex", md: "none" } }}>
+                          <Stack direction="row" spacing={0} flexWrap="wrap" justifyContent="flex-end" sx={{ mt: 1.25, gap: 1, display: { xs: "flex", md: "none" } }}>
                             {showConsumeAndReserve ? (
                               <>
                                 <Button
@@ -1656,8 +1658,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 0.9,
-                                    fontSize: "0.73rem",
+                                    minHeight: 34,
+                                    px: 1.25,
+                                    fontSize: "0.75rem",
                                     whiteSpace: "nowrap",
                                     border: "none",
                                     bgcolor: theme.md3.surfaceContainer,
@@ -1674,8 +1677,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 0.9,
-                                    fontSize: "0.73rem",
+                                    minHeight: 34,
+                                    px: 1.25,
+                                    fontSize: "0.75rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -1703,8 +1707,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("reserve")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 0.9,
-                                    fontSize: "0.73rem",
+                                    minHeight: 34,
+                                    px: 1.25,
+                                    fontSize: "0.75rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -1732,8 +1737,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   onClick={() => openRowAction("consume")}
                                   sx={{
                                     minWidth: 0,
-                                    px: 0.9,
-                                    fontSize: "0.73rem",
+                                    minHeight: 34,
+                                    px: 1.25,
+                                    fontSize: "0.75rem",
                                     whiteSpace: "nowrap",
                                     bgcolor: theme.md3.primaryContainer,
                                     color: theme.md3.onPrimaryContainer,
@@ -2422,9 +2428,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             onClick={() =>
                               scheduleDelete({
                                 key: `exp:${ex.id}`,
-                                message: t("Расход «{{name}}» удалён", { name: ex.name }),
+                                message: t("Расход «{{name}}» в корзине", { name: ex.name }),
                                 commit: async () => {
                                   await del(`/api/v1/projects/${id}/expenses/${ex.id}`);
+                                  void qc.invalidateQueries({ queryKey: ["trash"] });
                                   invalidate();
                                 },
                               })
@@ -2777,9 +2784,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           onClick={() =>
                             scheduleDelete({
                               key: `gal:${x.id}`,
-                              message: t("Фотография удалена"),
+                              message: t("Фотография в корзине"),
                               commit: async () => {
                                 await del(`/api/v1/media/${x.id}`);
+                                void qc.invalidateQueries({ queryKey: ["trash"] });
                                 qc.invalidateQueries({ queryKey: ["project-media", id] });
                                 invalidate();
                               },
@@ -2898,9 +2906,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           onClick={() =>
                             scheduleDelete({
                               key: `jrn:${j.id}`,
-                              message: t("Запись дневника удалена"),
+                              message: t("Запись дневника в корзине"),
                               commit: async () => {
                                 await del(`/api/v1/projects/${id}/journal/${j.id}`);
+                                void qc.invalidateQueries({ queryKey: ["trash"] });
                                 invalidate();
                               },
                             })

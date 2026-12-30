@@ -1645,20 +1645,10 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   if (!pid) return;
                   scheduleDelete({
                     key: `photo:${pid}`,
-                    message: t("Фотография удалена"),
+                    message: t("Фотография в корзине"),
                     commit: async () => {
                       await del(`/api/v1/media/${pid}`);
-                      if (m.primary_media_id === pid) {
-                        const rest = (m.media || []).filter((x: AnyRec) => x.id !== pid);
-                        await patch(`/api/v1/materials/${id}`, {
-                          name: m.name,
-                          category_id: m.category_id || null,
-                          material_type: m.material_type,
-                          base_unit: m.base_unit,
-                          storage_location_id: m.storage_location_id || null,
-                          primary_media_id: rest[0]?.id || null,
-                        });
-                      }
+                      void qc.invalidateQueries({ queryKey: ["trash"] });
                       invalidate();
                     },
                   });

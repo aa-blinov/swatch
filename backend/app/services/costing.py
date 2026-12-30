@@ -100,7 +100,7 @@ def projects_cost_bulk(
                 sess_by_proj[ws.project_id].append(ws)
     if preloaded_expenses is not None:
         for exp in preloaded_expenses:
-            if exp.project_id in proj_set:
+            if exp.project_id in proj_set and not exp.archived:
                 exp_by_proj[exp.project_id].append(exp)
     if preloaded_patterns is not None:
         for pp in preloaded_patterns:
@@ -127,7 +127,7 @@ def projects_cost_bulk(
                 if ws.project_id in proj_set:
                     sess_by_proj[ws.project_id].append(ws)
         if preloaded_expenses is None:
-            for exp in db.execute(select(ProjectExpense).where(ProjectExpense.user_id == user_id)).scalars().all():
+            for exp in db.execute(select(ProjectExpense).where(ProjectExpense.user_id == user_id, ~ProjectExpense.archived)).scalars().all():
                 if exp.project_id in proj_set:
                     exp_by_proj[exp.project_id].append(exp)
         if preloaded_patterns is None:
@@ -166,7 +166,7 @@ def projects_cost_bulk(
                 for ws in db.execute(select(WorkSession).where(WorkSession.project_id.in_(chunk))).scalars().all():
                     sess_by_proj[ws.project_id].append(ws)
             if preloaded_expenses is None:
-                for exp in db.execute(select(ProjectExpense).where(ProjectExpense.project_id.in_(chunk))).scalars().all():
+                for exp in db.execute(select(ProjectExpense).where(ProjectExpense.project_id.in_(chunk), ~ProjectExpense.archived)).scalars().all():
                     exp_by_proj[exp.project_id].append(exp)
             if preloaded_patterns is None:
                 for pp in db.execute(select(ProjectPattern).where(ProjectPattern.project_id.in_(chunk))).scalars().all():

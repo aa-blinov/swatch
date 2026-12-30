@@ -5,6 +5,7 @@ backend/media/
 frontend/node_modules/
 frontend/dist/
 frontend/test-results/
+*.tsbuildinfo
 workers/api/node_modules/
 workers/api/.wrangler/
 __pycache__/

@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,18 +24,8 @@ if "pytest" not in sys.modules and not logger.handlers:
     logger.addHandler(_handler)
     logger.setLevel(logging.INFO)
 
-app = FastAPI(title="Swatch API", version="1.0.0")
-app.add_middleware(GZipMiddleware, minimum_size=500)
-_settings = get_settings()
-if _settings.cors_origins:
-    app.add_middleware(
-        CORSMiddleware, allow_origins=_settings.cors_origins,
-        allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
-app.include_router(router, prefix="/api/v1")
-
-
-@app.on_event("startup")
-def _create_tables() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     # Для локальной разработки; в проде таблицы создаёт Alembic-миграция.
     Base.metadata.create_all(bind=engine)
     indexes = (
@@ -54,6 +45,17 @@ def _create_tables() -> None:
             conn.execute(text(ddl))
     if "pytest" not in sys.modules and os.getenv("DISABLE_BACKGROUND_TASKS") != "1":
         start_pinterest_worker()
+    yield
+
+
+app = FastAPI(title="Swatch API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+_settings = get_settings()
+if _settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware, allow_origins=_settings.cors_origins,
+        allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.include_router(router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
