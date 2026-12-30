@@ -108,8 +108,9 @@ export function ResponsiveSheet({
         sx: {
           borderTopLeftRadius: 24,
           borderTopRightRadius: 24,
-          bottom: "var(--kb, 0px)",
-          maxHeight: "calc(var(--vvh, 100dvh) * 0.9)",
+          // Фон доходит до низа экрана и под клавиатурой: пока она выезжает, под окном не видно страницы
+          pb: "var(--kb, 0px)",
+          maxHeight: "calc(var(--vvh, 100dvh) * 0.9 + var(--kb, 0px))",
           display: "flex",
           flexDirection: "column",
         },

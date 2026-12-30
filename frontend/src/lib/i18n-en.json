@@ -1272,5 +1272,9 @@
   "Перенести в идею": "Move to collection",
   "Перенести в другую идею": "Move to another collection",
   "Перенесено в «{{name}}»": "Moved to “{{name}}”",
-  "Открыть": "Open"
+  "Открыть": "Open",
+  "Выбрать несколько": "Select several",
+  "Выбрано: {{count}}": "Selected: {{count}}",
+  "Отметьте нужное": "Tap items to select",
+  "Выбор элементов": "Item selection"
 }

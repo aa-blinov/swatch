@@ -28,6 +28,7 @@ from app.api.schemas import (
     CollectionIn,
     CollectionItemIn,
     CollectionItemMoveIn,
+    CollectionItemsMoveIn,
     CompleteIn,
     ConsumptionIn,
     CurrentProjectIn,
@@ -2808,14 +2809,8 @@ def reorder_items(item_id: str, body: ReorderIn, db: Session = Depends(get_db),
     return get_collection(item_id, db, user)
 
 
-@router.post("/collections/{item_id}/items/{it_id}/move")
-def move_collection_item(item_id: str, it_id: str, body: CollectionItemMoveIn, db: Session = Depends(get_db),
-                         user: User = Depends(get_current_user)):
-    """Перенос элемента в другую идею; с new_name идея создаётся в той же транзакции."""
-    c = own(db, Collection, user.id, item_id, "Подборка")
-    it = own(db, CollectionItem, user.id, it_id, "Элемент")
-    if it.collection_id != c.id or it.archived:
-        raise err("not_found", "Элемент не найден", 404)
+def _move_items(db: Session, user: User, items: list[CollectionItem], body: CollectionItemMoveIn) -> dict:
+    """Перенос в другую идею одной транзакцией; с new_name идея создаётся в ней же."""
     name = body.new_name.strip()
     if name:
         target = Collection(user_id=user.id, name=name, description="", tags=[])
@@ -2827,28 +2822,49 @@ def move_collection_item(item_id: str, it_id: str, body: CollectionItemMoveIn, d
             raise err("not_found", "Подборка не найдена", 404)
     else:
         raise err("target_required", "Выберите идею или укажите название новой", 400)
-    if target.id != c.id:
-        duplicate = it.kind in ("material", "pattern", "project") and it.ref_id and db.execute(
-            select(CollectionItem.id).where(
-                CollectionItem.collection_id == target.id,
-                CollectionItem.kind == it.kind,
-                CollectionItem.ref_id == it.ref_id,
-                ~CollectionItem.archived)).first()
-        if duplicate:
-            db.delete(it)  # там уже есть ссылка на ту же запись, вторая не нужна
-        else:
-            max_order = db.execute(select(func.coalesce(func.max(CollectionItem.sort_order), -1)).where(
-                CollectionItem.collection_id == target.id)).scalar_one()
-            it.collection_id = target.id
-            it.sort_order = int(max_order) + 1
-            if it.media_id:
-                if c.cover_media_id == it.media_id:
-                    c.cover_media_id = None
-                asset = db.get(MediaAsset, it.media_id)
-                if asset and asset.owner_type == "collection" and asset.owner_id == c.id:
-                    asset.owner_id = target.id
-        db.commit()
+    there = db.execute(select(CollectionItem).where(CollectionItem.collection_id == target.id)).scalars().all()
+    order = max((x.sort_order for x in there), default=-1)
+    refs = {(x.kind, x.ref_id) for x in there if x.ref_id and not x.archived}
+    for it in items:
+        if it.collection_id == target.id:
+            continue
+        if it.kind in ("material", "pattern", "project") and it.ref_id:
+            if (it.kind, it.ref_id) in refs:
+                db.delete(it)  # там уже есть ссылка на ту же запись, вторая не нужна
+                continue
+            refs.add((it.kind, it.ref_id))
+        if it.media_id:
+            source = db.get(Collection, it.collection_id)
+            if source and source.cover_media_id == it.media_id:
+                source.cover_media_id = None
+            asset = db.get(MediaAsset, it.media_id)
+            if asset and asset.owner_type == "collection" and asset.owner_id == it.collection_id:
+                asset.owner_id = target.id
+        order += 1
+        it.collection_id = target.id
+        it.sort_order = order
+    db.commit()
     return {"id": str(target.id), "name": target.name}
+
+
+@router.post("/collections/{item_id}/items/{it_id}/move")
+def move_collection_item(item_id: str, it_id: str, body: CollectionItemMoveIn, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    it = own(db, CollectionItem, user.id, it_id, "Элемент")
+    if it.collection_id != uq(item_id) or it.archived:
+        raise err("not_found", "Элемент не найден", 404)
+    return _move_items(db, user, [it], body)
+
+
+@router.post("/collections/move-items")
+def move_collection_items(body: CollectionItemsMoveIn, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    ids = list(dict.fromkeys(uq(i) for i in body.item_ids))
+    found = {it.id: it for it in db.execute(select(CollectionItem).where(
+        CollectionItem.id.in_(ids), CollectionItem.user_id == user.id, ~CollectionItem.archived)).scalars()}
+    if len(found) != len(ids):
+        raise err("not_found", "Часть элементов уже удалена, обновите страницу", 404)
+    return _move_items(db, user, [found[i] for i in ids], body)
 
 
 @router.delete("/collections/{item_id}/items/{it_id}")

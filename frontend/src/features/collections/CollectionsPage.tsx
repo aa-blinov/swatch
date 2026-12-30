@@ -3,6 +3,7 @@ import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import ChecklistIcon from "@mui/icons-material/Checklist";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
@@ -60,7 +61,8 @@ import { toast, useCategories, usePersistentState } from "../../lib/hooks";
 import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
-import { MoveIdeaItemSheet } from "./MoveIdeaItemSheet";
+import { PickMark, SelectionBar, useItemSelection } from "./itemSelection";
+import { MoveIdeaItemSheet, type MoveItem } from "./MoveIdeaItemSheet";
 import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
 import { syncPinterestLinkLoop, type PinterestStatusResponse } from "./PinterestIntegrationPanel";
 
@@ -161,7 +163,8 @@ export function CollectionsPage() {
   const [sort, setSort] = usePersistentState<"created_desc" | "name">("swatch.collections.sort", "created_desc");
   const [viewMode, setViewMode] = usePersistentState<"feed" | "boards">("swatch.collections.view", "feed");
   const [feedBoardId, setFeedBoardId] = useState<string>("");
-  const [moveTarget, setMoveTarget] = useState<{ id: string; collectionId: string } | null>(null);
+  const [moveTarget, setMoveTarget] = useState<MoveItem[] | null>(null);
+  const selection = useItemSelection();
   const [feedLightboxIdx, setFeedLightboxIdx] = useState<number | null>(null);
   const [creatingFeedItemId, setCreatingFeedItemId] = useState<string | null>(null);
   const creatingFeedItemRef = useRef(false);
@@ -348,6 +351,11 @@ export function CollectionsPage() {
     }
   };
 
+  // Фильтр доски может скрыть отмеченное: переносим только то, что видно
+  const pickedItems: MoveItem[] = feedItems
+    .filter((it) => selection.picked?.includes(it.id))
+    .map((it) => ({ id: it.id, collectionId: it.collection_id }));
+
   const visible = useMemo(() => {
     const list = [...(query.data || [])];
     const needle = q.trim().toLocaleLowerCase();
@@ -442,12 +450,25 @@ export function CollectionsPage() {
             clickable
             color={viewMode === "boards" ? "primary" : "default"}
             variant={viewMode === "boards" ? "filled" : "outlined"}
-            onClick={() => setViewMode("boards")}
+            onClick={() => {
+              selection.setPicked(null);
+              setViewMode("boards");
+            }}
             sx={{
               fontWeight: 600,
               ...(viewMode !== "boards" ? { bgcolor: theme.md3.surfaceContainerLow } : {}),
             }}
           />
+          {viewMode === "feed" && feedItems.length > 1 && !selection.picked && (
+            <Button
+              size="small"
+              startIcon={<ChecklistIcon />}
+              onClick={() => selection.setPicked([])}
+              sx={{ ml: "auto !important" }}
+            >
+              {t("Выбрать")}
+            </Button>
+          )}
         </Stack>
 
         {viewMode === "feed" && (query.data || []).length > 0 && (
@@ -637,8 +658,10 @@ export function CollectionsPage() {
                         key={item.id}
                         onPointerDown={() => void preloadImage(item.full_url, { priority: "high" })}
                         onMouseEnter={() => void preloadImage(item.full_url, { priority: "high" })}
+                        {...selection.cardProps(item.id)}
                         onClick={() => setFeedLightboxIdx(index)}
                         sx={{
+                          position: "relative",
                           borderRadius: "16px",
                           overflow: "hidden",
                           cursor: "pointer",
@@ -651,6 +674,7 @@ export function CollectionsPage() {
                             : {}),
                         }}
                       >
+                        <PickMark picked={selection.picked} id={item.id} />
                         <SwatchImage
                           src={item.thumb_url}
                           alt={item.title || item.collection_name || t("Фото")}
@@ -953,7 +977,20 @@ export function CollectionsPage() {
         />
       )}
 
-      {moveTarget && <MoveIdeaItemSheet item={moveTarget} onClose={() => setMoveTarget(null)} />}
+      {selection.picked && (
+        <SelectionBar
+          count={pickedItems.length}
+          onCancel={() => selection.setPicked(null)}
+          onMove={() => setMoveTarget(pickedItems)}
+        />
+      )}
+      {moveTarget && (
+        <MoveIdeaItemSheet
+          items={moveTarget}
+          onClose={() => setMoveTarget(null)}
+          onMoved={() => selection.setPicked(null)}
+        />
+      )}
 
       {feedLightboxIdx !== null && feedItems.length > 0 && (() => {
         const safeIdx = Math.min(feedLightboxIdx, feedItems.length - 1);
@@ -1027,7 +1064,7 @@ export function CollectionsPage() {
                   startIcon={<DriveFileMoveOutlinedIcon fontSize="small" />}
                   onClick={() => {
                     setFeedLightboxIdx(null);
-                    setMoveTarget({ id: current.id, collectionId: current.collection_id });
+                    setMoveTarget([{ id: current.id, collectionId: current.collection_id }]);
                   }}
                   sx={{
                     color: "#fff",
@@ -1098,7 +1135,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const creatingProjectRef = useRef(false);
   const [creatingItemId, setCreatingItemId] = useState<string | null>(null);
   const creatingItemRef = useRef(false);
-  const [moveTarget, setMoveTarget] = useState<{ id: string; collectionId: string } | null>(null);
+  const [moveTarget, setMoveTarget] = useState<MoveItem[] | null>(null);
+  const selection = useItemSelection();
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
 
@@ -1209,6 +1247,9 @@ export function CollectionDetailPage({ id }: { id: string }) {
   }
 
   const visibleItems: AnyRec[] = (c.items || []).filter((it: AnyRec) => !isItemPending(`item:${it.id}`));
+  const pickedItems: MoveItem[] = visibleItems
+    .filter((it: AnyRec) => selection.picked?.includes(String(it.id)))
+    .map((it: AnyRec) => ({ id: String(it.id), collectionId: id }));
   const visibleIndexById = new Map<string, number>(visibleItems.map((it: AnyRec, i: number) => [String(it.id), i]));
   const mediaItems = visibleItems.filter((it: AnyRec) => it.kind === "media" && Boolean(it.thumb_url));
   const nonMediaItems = visibleItems.filter((it: AnyRec) => !(it.kind === "media" && Boolean(it.thumb_url)));
@@ -1347,6 +1388,19 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 <SyncIcon fontSize="small" />
               </ListItemIcon>
               <ListItemText>{t("Синхронизировать сейчас")}</ListItemText>
+            </MenuItem>
+          )}
+          {visibleItems.length > 1 && (
+            <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                selection.setPicked([]);
+              }}
+            >
+              <ListItemIcon>
+                <ChecklistIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>{t("Выбрать несколько")}</ListItemText>
             </MenuItem>
           )}
           <MenuItem
@@ -1497,7 +1551,11 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 const idx = visibleIndexById.get(String(it.id)) ?? 0;
                 return (
                   <Grid key={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
-                    <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
+                    <Card
+                      {...selection.cardProps(String(it.id))}
+                      sx={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}
+                    >
+                      <PickMark picked={selection.picked} id={String(it.id)} />
                       <Box
                         sx={{
                           height: 40,
@@ -1732,6 +1790,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           const targetIdx = mediaIndexById.get(String(it.id)) ?? mIdx;
                           setLightboxIdx(targetIdx);
                         }}
+                        {...selection.cardProps(String(it.id))}
                         sx={{
                           position: "relative",
                           borderRadius: "16px",
@@ -1745,6 +1804,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                             : {}),
                         }}
                       >
+                        <PickMark picked={selection.picked} id={String(it.id)} />
                         <SwatchImage
                           src={it.thumb_url}
                           alt={label || t("Фото")}
@@ -1814,7 +1874,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           onClick={() => {
             const targetId = itemMenu?.id;
             setItemMenu(null);
-            if (targetId) setMoveTarget({ id: targetId, collectionId: id });
+            if (targetId) setMoveTarget([{ id: targetId, collectionId: id }]);
           }}
         >
           <ListItemIcon>
@@ -1822,6 +1882,20 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </ListItemIcon>
           <ListItemText>{t("Перенести в другую идею")}</ListItemText>
         </MenuItem>
+        {visibleItems.length > 1 && (
+          <MenuItem
+            onClick={() => {
+              const targetId = itemMenu?.id;
+              setItemMenu(null);
+              if (targetId) selection.setPicked([String(targetId)]);
+            }}
+          >
+            <ListItemIcon>
+              <ChecklistIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Выбрать несколько")}</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem
           disabled={!itemMenu || itemMenu.idx === 0}
           onClick={() => {
@@ -2323,7 +2397,20 @@ export function CollectionDetailPage({ id }: { id: string }) {
         />
       )}
 
-      {moveTarget && <MoveIdeaItemSheet item={moveTarget} onClose={() => setMoveTarget(null)} />}
+      {selection.picked && (
+        <SelectionBar
+          count={pickedItems.length}
+          onCancel={() => selection.setPicked(null)}
+          onMove={() => setMoveTarget(pickedItems)}
+        />
+      )}
+      {moveTarget && (
+        <MoveIdeaItemSheet
+          items={moveTarget}
+          onClose={() => setMoveTarget(null)}
+          onMoved={() => selection.setPicked(null)}
+        />
+      )}
 
       {lightboxIdx !== null && mediaItems.length > 0 && (() => {
         const safeLightboxIdx = Math.min(lightboxIdx, mediaItems.length - 1);
@@ -2378,7 +2465,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   startIcon={<DriveFileMoveOutlinedIcon fontSize="small" />}
                   onClick={() => {
                     setLightboxIdx(null);
-                    setMoveTarget({ id: String(currentMedia.id), collectionId: id });
+                    setMoveTarget([{ id: String(currentMedia.id), collectionId: id }]);
                   }}
                   sx={{
                     color: "#fff",
@@ -2406,49 +2493,51 @@ export function CollectionDetailPage({ id }: { id: string }) {
         );
       })()}
 
-      <MobileBottomBar>
-        {c.pinterest_link_id ? (
+      {!selection.picked && (
+        <MobileBottomBar>
+          {c.pinterest_link_id ? (
+            <Button
+              variant="outlined"
+              disabled={syncingPinterest || Boolean(c.pinterest_syncing)}
+              startIcon={c.pinterest_syncing ? <CircularProgress size={16} color="inherit" /> : <SyncIcon />}
+              onClick={() => void syncLinkedBoard()}
+              sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+            >
+              {syncingPinterest || c.pinterest_syncing ? t("Синхронизация…") : t("Синхронизировать")}
+            </Button>
+          ) : (
+            <Button
+              variant="outlined"
+              startIcon={<AddIcon />}
+              onClick={() => setAddOpen(true)}
+              sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+            >
+              {t("Элемент")}
+            </Button>
+          )}
           <Button
-            variant="outlined"
-            disabled={syncingPinterest || Boolean(c.pinterest_syncing)}
-            startIcon={c.pinterest_syncing ? <CircularProgress size={16} color="inherit" /> : <SyncIcon />}
-            onClick={() => void syncLinkedBoard()}
-            sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
+            variant="contained"
+            disabled={creatingProject}
+            onClick={async () => {
+              if (creatingProjectRef.current) return;
+              creatingProjectRef.current = true;
+              setCreatingProject(true);
+              try {
+                const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
+                qc.invalidateQueries({ queryKey: ["projects"] });
+                toast(t("Изделие создано из идеи"));
+                void navigate({ to: "/projects/$id", params: { id: p.id } });
+              } finally {
+                creatingProjectRef.current = false;
+                setCreatingProject(false);
+              }
+            }}
+            sx={{ flex: 1.25, minHeight: 46, whiteSpace: "nowrap" }}
           >
-            {syncingPinterest || c.pinterest_syncing ? t("Синхронизация…") : t("Синхронизировать")}
+            {creatingProject ? t("Сохранение…") : t("Создать изделие")}
           </Button>
-        ) : (
-          <Button
-            variant="outlined"
-            startIcon={<AddIcon />}
-            onClick={() => setAddOpen(true)}
-            sx={{ flex: 1, minHeight: 46, whiteSpace: "nowrap" }}
-          >
-            {t("Элемент")}
-          </Button>
-        )}
-        <Button
-          variant="contained"
-          disabled={creatingProject}
-          onClick={async () => {
-            if (creatingProjectRef.current) return;
-            creatingProjectRef.current = true;
-            setCreatingProject(true);
-            try {
-              const p = await post<AnyRec>(`/api/v1/collections/${id}/to-project`, {});
-              qc.invalidateQueries({ queryKey: ["projects"] });
-              toast(t("Изделие создано из идеи"));
-              void navigate({ to: "/projects/$id", params: { id: p.id } });
-            } finally {
-              creatingProjectRef.current = false;
-              setCreatingProject(false);
-            }
-          }}
-          sx={{ flex: 1.25, minHeight: 46, whiteSpace: "nowrap" }}
-        >
-          {creatingProject ? t("Сохранение…") : t("Создать изделие")}
-        </Button>
-      </MobileBottomBar>
+        </MobileBottomBar>
+      )}
     </Stack>
   );
 }

@@ -287,6 +287,10 @@ class CollectionItemMoveIn(BaseModel):
     new_name: str = Field(default="", max_length=200)
 
 
+class CollectionItemsMoveIn(CollectionItemMoveIn):
+    item_ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class ReorderIn(BaseModel):
     item_ids: list[str]
 

@@ -13,16 +13,24 @@ import { useState } from "react";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { get, post, type AnyRec } from "../../lib/api";
+import { pluralItems } from "../../lib/format";
 import { toast } from "../../lib/hooks";
 import { useTranslation } from "../../lib/i18n";
 
-/** Перенос элемента в другую идею, в том числе сразу в новую. */
+export interface MoveItem {
+  id: string;
+  collectionId: string;
+}
+
+/** Перенос одного или нескольких элементов в другую идею, в том числе сразу в новую. */
 export function MoveIdeaItemSheet({
-  item,
+  items,
   onClose,
+  onMoved,
 }: {
-  item: { id: string; collectionId: string };
+  items: MoveItem[];
   onClose: () => void;
+  onMoved?: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -30,21 +38,23 @@ export function MoveIdeaItemSheet({
   const [name, setName] = useState("");
   const [moving, setMoving] = useState(false);
   const collections = useQuery({ queryKey: ["collections"], queryFn: () => get<AnyRec[]>("/api/v1/collections") });
-  const others = (collections.data || []).filter((c: AnyRec) => c.id !== item.collectionId);
+  const others = (collections.data || []).filter((c: AnyRec) => items.some((it) => it.collectionId !== c.id));
 
   const move = async (body: { collection_id: string } | { new_name: string }) => {
     if (moving) return;
     setMoving(true);
     try {
       const target = await post<{ id: string; name: string }>(
-        `/api/v1/collections/${item.collectionId}/items/${item.id}/move`,
-        body,
+        "/api/v1/collections/move-items",
+        { ...body, item_ids: items.map((it) => it.id) },
       );
       for (const key of ["collection", "collections", "collections-feed"]) {
         void qc.invalidateQueries({ queryKey: [key] });
       }
       onClose();
-      toast(t("Перенесено в «{{name}}»", { name: target.name }), {
+      onMoved?.();
+      const done = t("Перенесено в «{{name}}»", { name: target.name });
+      toast(items.length > 1 ? `${done}: ${pluralItems(items.length)}` : done, {
         actionLabel: t("Открыть"),
         onAction: () => void navigate({ to: "/collections/$id", params: { id: target.id } }),
       });
@@ -54,7 +64,7 @@ export function MoveIdeaItemSheet({
   };
 
   return (
-    <ResponsiveSheet open onClose={onClose} title={t("Перенести в идею")} maxWidth="xs">
+    <ResponsiveSheet open onClose={onClose} title={items.length > 1 ? `${t("Перенести в идею")}: ${pluralItems(items.length)}` : t("Перенести в идею")} maxWidth="xs">
       <Stack spacing={2}>
         <Box
           component="form"
