@@ -544,18 +544,96 @@ def _upgrade_pinimg_url(url: str) -> str:
     return re.sub(r"/(?:236x|474x|564x)/", "/736x/", url, count=1)
 
 
-def _fetch_public_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: int = 12) -> tuple[bytes, str, str]:
+def _ascii_url(url: str) -> str:
+    parts = urllib.parse.urlsplit(url.strip())
+    path = urllib.parse.quote(urllib.parse.unquote(parts.path), safe="/:@!$&'()*+,;=-._~")
+    query = urllib.parse.quote(urllib.parse.unquote(parts.query), safe="=&/:@!$()*+,;-._~")
+    fragment = urllib.parse.quote(urllib.parse.unquote(parts.fragment), safe="/:@!$&'()*+,;=-._~")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, fragment))
+
+
+def _is_resolved_pinterest_target(url: str) -> bool:
+    if not is_allowed_pinterest_url(url):
+        return False
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if host == "api.pinterest.com" or parsed.path.startswith("/url_shortener/"):
+        return False
+    segs = [s for s in parsed.path.split("/") if s]
+    return len(segs) >= 2
+
+
+def _extract_html_redirect_url(body_text: str) -> str | None:
+    patterns = (
+        r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']',
+        r'<meta[^>]+http-equiv=["\']refresh["\'][^>]+content=["\'][^"\']*url=([^"\';\s]+)',
+    )
+    for pat in patterns:
+        m = re.search(pat, body_text, re.IGNORECASE)
+        if m:
+            candidate = html.unescape(m.group(1).strip())
+            if is_allowed_pinterest_url(candidate):
+                return candidate
+    return None
+
+
+def _expand_pinit_url(url: str, *, timeout: int = 10) -> str:
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
     opener = urllib.request.build_opener(_NoRedirect)
     current = url
-    for _ in range(5):
+    for _ in range(8):
         if not is_allowed_pinterest_or_pinit_url(current):
             raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
+        safe_current = _ascii_url(current)
+        next_loc: str | None = None
+        for method in ("HEAD", "GET"):
+            req = urllib.request.Request(
+                safe_current,
+                headers={"User-Agent": BROWSER_UA, "Accept-Language": "ru,en;q=0.9"},
+                method=method,
+            )
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    if method == "GET":
+                        body = resp.read(64 * 1024).decode("utf-8", errors="ignore")
+                        found = _extract_html_redirect_url(body)
+                        if found:
+                            return found
+                    break
+            except urllib.error.HTTPError as exc:
+                if exc.code in (301, 302, 303, 307, 308):
+                    next_loc = exc.headers.get("Location")
+                    break
+                if method == "HEAD" and exc.code in (403, 405):
+                    continue
+                raise
+        if not next_loc:
+            break
+        next_url = urllib.parse.urljoin(safe_current, next_loc)
+        if not is_allowed_pinterest_or_pinit_url(next_url):
+            raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
+        if _is_resolved_pinterest_target(next_url):
+            return next_url
+        current = next_url
+    return current
+
+
+def _fetch_public_bytes(url: str, *, max_bytes: int = 6 * 1024 * 1024, timeout: int = 12) -> tuple[bytes, str, str]:
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    current = url
+    for _ in range(8):
+        if not is_allowed_pinterest_or_pinit_url(current):
+            raise err("invalid_pinterest_url", "Недопустимый адрес перенаправления", 400)
+        safe_current = _ascii_url(current)
         req = urllib.request.Request(
-            current,
+            safe_current,
             headers={"User-Agent": BROWSER_UA, "Accept-Language": "ru,en;q=0.9"},
         )
         try:
@@ -569,7 +647,7 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: 
                 loc = exc.headers.get("Location")
                 if not loc:
                     raise
-                current = urllib.parse.urljoin(current, loc)
+                current = urllib.parse.urljoin(safe_current, loc)
                 continue
             raise
     raise err("invalid_pinterest_url", "Слишком много перенаправлений", 400)
@@ -577,6 +655,9 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 4 * 1024 * 1024, timeout: 
 
 def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
     url = raw_url.strip()
+    url_match = re.search(r"https?://\S+", url, re.IGNORECASE)
+    if url_match:
+        url = url_match.group(0).rstrip(".,);>]\"'")
     if not url:
         raise err(
             "invalid_pinterest_url",
@@ -594,8 +675,7 @@ def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
     parsed = urllib.parse.urlparse(url)
     if parsed.hostname and PIN_IT_RE.match(parsed.hostname.lower()):
         try:
-            _, _, final_url = _fetch_public_bytes(url, max_bytes=256 * 1024, timeout=10)
-            url = final_url
+            url = _expand_pinit_url(url, timeout=10)
         except ApiError:
             raise
         except Exception:
@@ -611,19 +691,21 @@ def resolve_public_board_url(raw_url: str) -> tuple[str, str, str, str]:
             "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
             400,
         )
-    user_seg = segs[0]
-    board_seg = re.sub(r"\.rss$", "", segs[1], flags=re.IGNORECASE)
-    if not board_seg or board_seg.lower() == "feed":
+    user_decoded = urllib.parse.unquote(segs[0]).strip()
+    board_decoded = re.sub(r"\.rss$", "", urllib.parse.unquote(segs[1]).strip(), flags=re.IGNORECASE)
+    if not user_decoded or not board_decoded or board_decoded.lower() == "feed":
         raise err(
             "invalid_pinterest_url",
             "Укажите ссылку на публичную доску Pinterest, например https://pinterest.com/имя/доска/",
             400,
         )
-    board_url = f"https://www.pinterest.com/{user_seg}/{board_seg}/"
-    rss_url = f"https://www.pinterest.com/{user_seg}/{board_seg}.rss"
-    raw_id = f"public:{user_seg.lower()}/{board_seg.lower()}"
+    user_quoted = urllib.parse.quote(user_decoded, safe="-_.~")
+    board_quoted = urllib.parse.quote(board_decoded, safe="-_.~")
+    board_url = f"https://www.pinterest.com/{user_quoted}/{board_quoted}/"
+    rss_url = f"https://www.pinterest.com/{user_quoted}/{board_quoted}.rss"
+    raw_id = f"public:{user_decoded.lower()}/{board_decoded.lower()}"
     board_id = raw_id if len(raw_id) <= 128 else f"public:{hashlib.sha1(raw_id.encode()).hexdigest()}"
-    fallback_title = urllib.parse.unquote(board_seg).replace("-", " ").strip().capitalize() or "Доска Pinterest"
+    fallback_title = board_decoded.replace("-", " ").strip().capitalize() or "Доска Pinterest"
     return board_id, board_url, rss_url, fallback_title[:200]
 
 

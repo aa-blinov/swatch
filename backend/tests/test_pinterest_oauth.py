@@ -375,10 +375,12 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
     png = _make_png_bytes()
     fetch_urls = []
 
-    def fake_public_fetch(url, *, max_bytes=4 * 1024 * 1024, timeout=12):
+    def fake_expand_pinit(url, *, timeout=10):
         fetch_urls.append(url)
-        if "pin.it/" in url:
-            return b"", "text/html", "https://ru.pinterest.com/anastasia/letnie-obrazy/"
+        return "https://ru.pinterest.com/anastasia/letnie-obrazy/"
+
+    def fake_public_fetch(url, *, max_bytes=6 * 1024 * 1024, timeout=12):
+        fetch_urls.append(url)
         assert url == "https://www.pinterest.com/anastasia/letnie-obrazy.rss"
         return SAMPLE_PUBLIC_RSS.encode("utf-8"), "text/xml; charset=utf-8", url
 
@@ -388,6 +390,7 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
         img_urls.append(url)
         return png, "image/png"
 
+    monkeypatch.setattr(pin_svc, "_expand_pinit_url", fake_expand_pinit)
     monkeypatch.setattr(pin_svc, "_fetch_public_bytes", fake_public_fetch)
     monkeypatch.setattr(pin_svc, "_fetch_image_bytes", fake_fetch_image)
 
@@ -442,3 +445,65 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
     final_col = auth_client.get(f"/api/v1/collections/{col_id}").json()
     assert final_col["pinterest_link_id"] is None
     assert len(final_col["items"]) == 1
+
+
+def test_pinit_redirect_stops_at_board_url_without_downloading_html(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    seen: list[tuple[str, str]] = []
+    target_url = (
+        "https://www.pinterest.ru/somovamaximum/"
+        "%D0%B2%D1%8B%D0%BA%D1%80%D0%BE%D0%B9%D0%BA%D0%B8-%D0%B8-%D0%B8%D0%B4%D0%B5%D0%B8/"
+        "?invite_code=abc"
+    )
+
+    class _FakeOpener:
+        def open(self, req, timeout=10):
+            seen.append((req.get_method(), req.full_url))
+            if "pin.it/" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    308,
+                    "Permanent Redirect",
+                    {"Location": "https://api.pinterest.com/url_shortener/6T87wWryP/redirect/"},
+                    None,
+                )
+            if "api.pinterest.com/url_shortener/" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    302,
+                    "Found",
+                    {"Location": target_url},
+                    None,
+                )
+            raise AssertionError(f"Should never fetch target board HTML: {req.full_url}")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args, **_kw: _FakeOpener())
+
+    resolved = pin_svc._expand_pinit_url("https://pin.it/6T87wWryP")
+    assert resolved == target_url
+    assert len(seen) == 2
+    assert seen[0][0] == "HEAD"
+    assert seen[1][0] == "HEAD"
+
+
+def test_cyrillic_and_share_text_public_board_urls():
+    raw_cyr = "https://ru.pinterest.com/somovamaximum/выкройки-и-идеи-для-шитья/"
+    encoded = (
+        "https://www.pinterest.ru/somovamaximum/"
+        "%D0%B2%D1%8B%D0%BA%D1%80%D0%BE%D0%B9%D0%BA%D0%B8-%D0%B8-%D0%B8%D0%B4%D0%B5%D0%B8-"
+        "%D0%B4%D0%BB%D1%8F-%D1%88%D0%B8%D1%82%D1%8C%D1%8F/?invite_code=123"
+    )
+    share_text = f"Посмотри доску «Выкройки» {raw_cyr}"
+
+    r1 = pin_svc.resolve_public_board_url(raw_cyr)
+    r2 = pin_svc.resolve_public_board_url(encoded)
+    r3 = pin_svc.resolve_public_board_url(share_text)
+
+    assert r1 == r2 == r3
+    board_id, board_url, rss_url, fallback_title = r1
+    assert board_id == "public:somovamaximum/выкройки-и-идеи-для-шитья"
+    assert board_url.isascii() and "%D0%B2%D1%8B%D0%BA%D1%80%D0%BE%D0%B9%D0%BA%D0%B8" in board_url
+    assert rss_url.isascii() and rss_url.endswith(".rss")
+    assert fallback_title == "Выкройки и идеи для шитья"
