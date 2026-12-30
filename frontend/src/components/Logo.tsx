@@ -67,11 +67,10 @@ export function Logo({
           height: size,
           borderRadius: "50%",
           overflow: "hidden",
+          clipPath: "circle(50%)",
+          isolation: "isolate",
           flexShrink: 0,
-          boxShadow:
-            theme.palette.mode === "dark"
-              ? "0 0 0 1px rgba(255,255,255,0.14)"
-              : undefined,
+          boxShadow: theme.palette.mode === "dark" ? "none" : undefined,
           animation:
             animated === "loading"
               ? "swLogoBreathe 2.2s ease-in-out infinite"
