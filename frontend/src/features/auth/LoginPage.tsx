@@ -3,8 +3,6 @@ import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import Skeleton from "@mui/material/Skeleton";
@@ -142,6 +140,33 @@ export function LoginPage() {
     submit.mutate();
   };
 
+  const isLight = theme.palette.mode === "light";
+  const flatToggleSx = {
+    bgcolor: theme.md3.surfaceContainer,
+    borderRadius: 999,
+    p: 0.35,
+    border: 0,
+    boxShadow: "none",
+    "& .MuiToggleButtonGroup-grouped": {
+      border: 0,
+      borderRadius: "999px !important",
+      m: 0,
+      color: theme.md3.onSurfaceVariant,
+      fontWeight: 500,
+      "&.Mui-selected": {
+        bgcolor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerHigh,
+        color: theme.md3.onSurface,
+        boxShadow: "none",
+        "&:hover": {
+          bgcolor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerHigh,
+        },
+      },
+      "&:hover": {
+        bgcolor: "transparent",
+      },
+    },
+  };
+
   return (
     <Box
       component="main"
@@ -150,10 +175,10 @@ export function LoginPage() {
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "flex-start",
-        px: 2,
-        pt: { xs: "3dvh", sm: "8dvh" },
-        pb: 3,
+        justifyContent: { xs: "flex-start", sm: "center" },
+        px: 2.5,
+        pt: { xs: "6dvh", sm: 4 },
+        pb: { xs: "max(24px, env(safe-area-inset-bottom))", sm: 6 },
         position: "relative",
       }}
     >
@@ -168,6 +193,7 @@ export function LoginPage() {
             changeLanguage(next);
           }}
           aria-label={t("settings.language")}
+          sx={flatToggleSx}
         >
           <ToggleButton value="ru" sx={{ minHeight: 32, px: 1.5, fontSize: "0.75rem" }}>
             RU
@@ -178,10 +204,25 @@ export function LoginPage() {
         </ToggleButtonGroup>
       </Box>
 
-      <Box sx={{ width: "100%", maxWidth: 420 }}>
-        <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 2, sm: 3 }, textAlign: "center" }}>
-          <Logo size={isSmUp ? 132 : 104} animated="idle" />
-          <Typography variant="h1" sx={{ fontSize: "clamp(1.125rem, 4.6vw, 1.75rem)", lineHeight: 1.2 }}>
+      <Box
+        sx={{
+          width: "100%",
+          maxWidth: 380,
+          flex: { xs: 1, sm: "0 0 auto" },
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 3, sm: 3.5 }, textAlign: "center" }}>
+          <Logo size={isSmUp ? 136 : 116} animated="idle" />
+          <Typography
+            variant="h1"
+            sx={{
+              fontSize: "clamp(1.18rem, 4.6vw, 1.45rem)",
+              lineHeight: 1.2,
+              whiteSpace: { sm: "nowrap" },
+            }}
+          >
             {t("brand.name")}
           </Typography>
           <Typography variant="body2" color="text.secondary">
@@ -189,56 +230,78 @@ export function LoginPage() {
           </Typography>
         </Stack>
 
-        <Card>
-          <CardContent sx={{ p: { xs: 2.25, sm: 3.5 } }}>
-            {state.isPending ? (
-              <Stack spacing={1.75} sx={{ minHeight: 284 }}>
-                <Skeleton width="55%" height={30} />
-                <Skeleton variant="rounded" height={36} />
-                <Skeleton variant="rounded" height={52} />
-                <Skeleton variant="rounded" height={52} />
-                <Skeleton variant="rounded" height={44} />
-              </Stack>
-            ) : (
-            <Box component="form" onSubmit={handleSubmit} noValidate>
-              <Stack spacing={effectiveMode === "register" ? 1.5 : 2}>
-                <Box>
-                  <Typography variant="h2" sx={{ mb: 0.5 }}>
-                    {needsSetup
-                      ? t("login.createOwner")
-                      : effectiveMode === "register"
-                        ? t("login.registerTitle")
-                        : effectiveMode === "reset-request"
-                          ? t("login.resetTitle")
-                          : effectiveMode === "reset-confirm"
-                            ? t("login.resetConfirmTitle")
-                            : t("login.welcomeBack")}
+        {state.isPending ? (
+          <Stack
+            spacing={1.75}
+            sx={{ flex: { xs: 1, sm: "0 0 auto" }, minHeight: 248 }}
+          >
+            <Skeleton variant="rounded" height={40} sx={{ borderRadius: 999 }} />
+            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "14px" }} />
+            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "14px" }} />
+            <Skeleton
+              variant="rounded"
+              height={50}
+              sx={{ borderRadius: 999, mt: { xs: "auto !important", sm: 0 } }}
+            />
+          </Stack>
+        ) : (
+        <Box
+          component="form"
+          onSubmit={handleSubmit}
+          noValidate
+          sx={{
+            flex: { xs: 1, sm: "0 0 auto" },
+            display: "flex",
+            flexDirection: "column",
+            "& .MuiOutlinedInput-root": {
+              borderRadius: "14px",
+              backgroundColor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerLow,
+              "& .MuiOutlinedInput-notchedOutline": {
+                borderColor: isLight ? "rgba(62, 95, 70, 0.14)" : theme.md3.outlineVariant,
+              },
+              "&:hover .MuiOutlinedInput-notchedOutline": {
+                borderColor: isLight ? "rgba(62, 95, 70, 0.3)" : theme.md3.outline,
+              },
+            },
+          }}
+        >
+          <Stack spacing={effectiveMode === "register" ? 1.5 : 2}>
+            {(needsSetup || effectiveMode === "reset-request" || effectiveMode === "reset-confirm") && (
+              <Box sx={{ textAlign: "center" }}>
+                <Typography variant="h3" sx={{ mb: needsSetup ? 0.5 : 0 }}>
+                  {needsSetup
+                    ? t("login.createOwner")
+                    : effectiveMode === "reset-request"
+                      ? t("login.resetTitle")
+                      : t("login.resetConfirmTitle")}
+                </Typography>
+                {needsSetup && (
+                  <Typography variant="body2" color="text.secondary">
+                    {t("login.setupHint")}
                   </Typography>
-                  {needsSetup && (
-                    <Typography variant="body2" color="text.secondary">
-                      {t("login.setupHint")}
-                    </Typography>
-                  )}
-                </Box>
-
-                {!needsSetup && allowRegistration && (effectiveMode === "login" || effectiveMode === "register") && (
-                  <ToggleButtonGroup
-                    exclusive
-                    fullWidth
-                    size="small"
-                    value={effectiveMode}
-                    onChange={(_e, next) => {
-                      if (!next) return;
-                      setError("");
-                      setFieldErrors({});
-                      setResetSent(false);
-                      setMode(next);
-                    }}
-                  >
-                    <ToggleButton value="login">{t("login.tabLogin")}</ToggleButton>
-                    <ToggleButton value="register">{t("login.tabRegister")}</ToggleButton>
-                  </ToggleButtonGroup>
                 )}
+              </Box>
+            )}
+
+            {!needsSetup && allowRegistration && (effectiveMode === "login" || effectiveMode === "register") && (
+              <ToggleButtonGroup
+                exclusive
+                fullWidth
+                size="small"
+                value={effectiveMode}
+                onChange={(_e, next) => {
+                  if (!next) return;
+                  setError("");
+                  setFieldErrors({});
+                  setResetSent(false);
+                  setMode(next);
+                }}
+                sx={flatToggleSx}
+              >
+                <ToggleButton value="login" sx={{ minHeight: 38 }}>{t("login.tabLogin")}</ToggleButton>
+                <ToggleButton value="register" sx={{ minHeight: 38 }}>{t("login.tabRegister")}</ToggleButton>
+              </ToggleButtonGroup>
+            )}
 
                 {effectiveMode === "reset-request" ? (
                   <>
@@ -246,42 +309,18 @@ export function LoginPage() {
                     {resetSent ? (
                       <Alert severity="success">{t("login.resetSent")}</Alert>
                     ) : (
-                      <TextField
-                        label={t("login.resetIdentifier")}
-                        value={resetIdentifier}
-                        onChange={(e) => {
-                          setResetIdentifier(e.target.value);
-                          setFieldErrors((p) => ({ ...p, username: undefined }));
-                        }}
-                        error={!!fieldErrors.username}
-                        helperText={fieldErrors.username}
-                        fullWidth
-                      />
+                    <TextField
+                      label={t("login.resetIdentifier")}
+                      value={resetIdentifier}
+                      onChange={(e) => {
+                        setResetIdentifier(e.target.value);
+                        setFieldErrors((p) => ({ ...p, username: undefined }));
+                      }}
+                      error={!!fieldErrors.username}
+                      helperText={fieldErrors.username}
+                      fullWidth
+                    />
                     )}
-                    <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                      <Button
-                        type="button"
-                        variant="outlined"
-                        onClick={() => {
-                          setError("");
-                          setResetSent(false);
-                          setMode("reset-confirm");
-                        }}
-                      >
-                        {t("login.haveResetCode")}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="text"
-                        onClick={() => {
-                          setError("");
-                          setResetSent(false);
-                          setMode("login");
-                        }}
-                      >
-                        {t("login.backToLogin")}
-                      </Button>
-                    </Stack>
                   </>
                 ) : effectiveMode === "reset-confirm" ? (
                   <>
@@ -338,18 +377,6 @@ export function LoginPage() {
                       autoComplete="new-password"
                       fullWidth
                     />
-                    <Stack direction="row" justifyContent="flex-end">
-                      <Button
-                        type="button"
-                        variant="text"
-                        onClick={() => {
-                          setError("");
-                          setMode("login");
-                        }}
-                      >
-                        {t("login.backToLogin")}
-                      </Button>
-                    </Stack>
                   </>
                 ) : (
                   <>
@@ -431,27 +458,71 @@ export function LoginPage() {
                         fullWidth
                       />
                     )}
-
-                    {!needsSetup && effectiveMode === "login" && (
-                      <Stack direction="row" justifyContent="flex-end" sx={{ mt: -1 }}>
-                        <Button
-                          type="button"
-                          variant="text"
-                          size="small"
-                          onClick={() => {
-                            setError("");
-                            setResetSent(false);
-                            setMode("reset-request");
-                          }}
-                        >
-                          {t("login.forgotPassword")}
-                        </Button>
-                      </Stack>
-                    )}
                   </>
                 )}
 
                 {error && <Alert severity="error">{error}</Alert>}
+              </Stack>
+
+              <Stack spacing={1.25} sx={{ mt: { xs: "auto", sm: 2 }, pt: { xs: 3, sm: 0 } }}>
+                {!needsSetup && effectiveMode === "login" && (
+                  <Stack direction="row" justifyContent="flex-end">
+                    <Button
+                      type="button"
+                      variant="text"
+                      size="small"
+                      onClick={() => {
+                        setError("");
+                        setResetSent(false);
+                        setMode("reset-request");
+                      }}
+                    >
+                      {t("login.forgotPassword")}
+                    </Button>
+                  </Stack>
+                )}
+
+                {effectiveMode === "reset-request" && (
+                  <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                    <Button
+                      type="button"
+                      variant="outlined"
+                      onClick={() => {
+                        setError("");
+                        setResetSent(false);
+                        setMode("reset-confirm");
+                      }}
+                    >
+                      {t("login.haveResetCode")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="text"
+                      onClick={() => {
+                        setError("");
+                        setResetSent(false);
+                        setMode("login");
+                      }}
+                    >
+                      {t("login.backToLogin")}
+                    </Button>
+                  </Stack>
+                )}
+
+                {effectiveMode === "reset-confirm" && (
+                  <Stack direction="row" justifyContent="flex-end">
+                    <Button
+                      type="button"
+                      variant="text"
+                      onClick={() => {
+                        setError("");
+                        setMode("login");
+                      }}
+                    >
+                      {t("login.backToLogin")}
+                    </Button>
+                  </Stack>
+                )}
 
                 {!(effectiveMode === "reset-request" && resetSent) && (
                   <Button
@@ -459,7 +530,9 @@ export function LoginPage() {
                     variant="contained"
                     size="large"
                     fullWidth
+                    disableElevation
                     disabled={submit.isPending || (effectiveMode === "reset-request" && !resetEnabled)}
+                    sx={{ minHeight: { xs: 50, sm: 48 }, fontSize: "0.95rem", fontWeight: 600 }}
                   >
                     {submit.isPending
                       ? t("login.checking")
@@ -476,9 +549,7 @@ export function LoginPage() {
                 )}
               </Stack>
             </Box>
-            )}
-          </CardContent>
-        </Card>
+        )}
       </Box>
     </Box>
   );
