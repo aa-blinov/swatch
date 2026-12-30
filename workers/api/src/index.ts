@@ -11,6 +11,7 @@ type Bindings = {
   PINTEREST_CLIENT_SECRET?: string;
   PINTEREST_REDIRECT_URI?: string;
   PINTEREST_API_BASE?: string;
+  MIGRATION_TOKEN?: string;
 };
 type Ctx = { Bindings: Bindings; Variables: { userId: string; user: any } };
 
@@ -157,6 +158,7 @@ app.use("/api/*", async (c, next) => {
     "/api/v1/auth/password-reset/request",
     "/api/v1/auth/password-reset/confirm",
     "/api/v1/pinterest/oauth/callback",
+    "/api/v1/admin/export-r2",
   ];
   if (pub.includes(path)) return next();
   const token = getCookie(c, "swatch_session");
@@ -3248,6 +3250,25 @@ app.post("/api/v1/backup/import", async (c) => {
     imported[table] = count;
   }
   return c.json({ imported });
+});
+
+app.get("/api/v1/admin/export-r2", async (c) => {
+  const expected = String(c.env.MIGRATION_TOKEN || "").trim();
+  if (!expected) return c.json({ error: { code: "not_found", message: "Эндпоинт не найден" } }, 404);
+  const provided = String(c.req.header("x-migration-token") || "");
+  if (!provided || (await sha256hex(provided)) !== (await sha256hex(expected))) {
+    return c.json({ error: { code: "forbidden", message: "Неверный токен миграции" } }, 403);
+  }
+  const key = String(c.req.query("key") || "");
+  const parts = key.split("/");
+  if (!key || key.startsWith("/") || key.includes("..") || parts.length !== 2 || !parts[0] || !parts[1]) {
+    return c.json({ error: { code: "invalid_key", message: "Некорректный ключ" } }, 400);
+  }
+  const obj = await c.env.MEDIA.get(key);
+  if (!obj) return c.json({ error: { code: "not_found", message: "Файл не найден" } }, 404);
+  return new Response(obj.body, {
+    headers: { "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream" },
+  });
 });
 
 app.notFound(async (c) => {

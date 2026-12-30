@@ -61,5 +61,9 @@ def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
 
 
 def media_path(user_id: uuid.UUID, asset: MediaAsset, variant: str = "full") -> Path:
-    name = asset.thumb_filename if variant == "thumb" and asset.thumb_filename else asset.filename
-    return get_settings().media_dir / str(user_id) / name
+    root = get_settings().media_dir / str(user_id)
+    if variant == "thumb" and asset.thumb_filename:
+        thumb = root / asset.thumb_filename
+        if thumb.exists():
+            return thumb
+    return root / asset.filename
