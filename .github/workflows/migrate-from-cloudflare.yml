@@ -42,7 +42,7 @@ jobs:
           WORKER_BASE: "https://swatch.swatch-api-worker.workers.dev"
           TARGET_BASE: "https://studio.blinov.monster"
         run: |
-          sleep 4
+          sleep 15
           node --input-type=module <<'EOF'
           const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;
           const CF_TOKEN = process.env.CLOUDFLARE_API_TOKEN;
@@ -81,9 +81,18 @@ jobs:
             const names = [row.filename, row.thumb_filename].filter(Boolean).map(String);
             for (const fname of names) {
               const key = `${uid}/${fname}`;
-              const dl = await fetch(`${WORKER}/api/v1/admin/export-r2?key=${encodeURIComponent(key)}`, {
-                headers: { "X-Migration-Token": MIG_TOKEN },
-              });
+              let dl;
+              for (let attempt = 1; attempt <= 5; attempt++) {
+                dl = await fetch(`${WORKER}/api/v1/admin/export-r2?key=${encodeURIComponent(key)}`, {
+                  headers: { "X-Migration-Token": MIG_TOKEN },
+                });
+                if (dl.ok || dl.status === 404) break;
+                if ([401, 429, 500, 502, 503, 504].includes(dl.status) && attempt < 5) {
+                  await new Promise((r) => setTimeout(r, attempt * 1500));
+                  continue;
+                }
+                break;
+              }
               if (dl.status === 404) {
                 missing += 1;
                 console.warn("R2_MISSING:", key);
