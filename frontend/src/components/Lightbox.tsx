@@ -701,8 +701,11 @@ export function Lightbox({
                 transform: "translateY(-50%)",
                 zIndex: 2,
                 color: "#fff",
-                bgcolor: "rgba(255,255,255,0.12)",
-                "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" },
+                bgcolor: "rgba(10,10,12,0.72)",
+                border: "1px solid rgba(255,255,255,0.24)",
+                backdropFilter: "blur(6px)",
+                "&:hover": { bgcolor: "rgba(10,10,12,0.88)" },
+                "&.Mui-disabled": { color: "rgba(255,255,255,0.3)", bgcolor: "rgba(10,10,12,0.35)" },
               }}
             >
               <ChevronLeftIcon />
@@ -719,8 +722,11 @@ export function Lightbox({
                 transform: "translateY(-50%)",
                 zIndex: 2,
                 color: "#fff",
-                bgcolor: "rgba(255,255,255,0.12)",
-                "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" },
+                bgcolor: "rgba(10,10,12,0.72)",
+                border: "1px solid rgba(255,255,255,0.24)",
+                backdropFilter: "blur(6px)",
+                "&:hover": { bgcolor: "rgba(10,10,12,0.88)" },
+                "&.Mui-disabled": { color: "rgba(255,255,255,0.3)", bgcolor: "rgba(10,10,12,0.35)" },
               }}
             >
               <ChevronRightIcon />

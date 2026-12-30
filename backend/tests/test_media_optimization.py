@@ -139,3 +139,38 @@ def test_project_detail_exposes_max_free_piece_and_analytics_exposes_overdue_sum
         and item["deadline"] is not None
         for item in overdue
     )
+
+
+def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(auth_client):
+    bs = auth_client.get("/api/v1/backup/status")
+    assert bs.status_code == 200, bs.text
+    bs_data = bs.json()
+    assert bs_data["auto_backup_interval_hours"] >= 1
+    assert bs_data["auto_backup_includes"] == ["database", "media"]
+
+    proj = auth_client.post("/api/v1/projects", json={
+        "name": "Юбка миди",
+        "project_type": "Юбка",
+        "hourly_rate": 3000,
+    }).json()
+    ord_res = auth_client.post("/api/v1/orders", json={
+        "client_name": "Клиент план часов",
+        "status": "in_work",
+        "total_price": 20000,
+        "project_ids": [proj["id"]],
+    })
+    assert ord_res.status_code == 200, ord_res.text
+    ord_id = ord_res.json()["id"]
+
+    orders_before = auth_client.get("/api/v1/orders?page_size=50").json()["items"]
+    target_before = next(o for o in orders_before if o["id"] == ord_id)
+    assert target_before["planned_labor_is_actual_only"] is True
+
+    patch_proj = auth_client.patch(f"/api/v1/projects/{proj['id']}", json={
+        "planned_duration_seconds": 7200,
+    })
+    assert patch_proj.status_code == 200, patch_proj.text
+
+    orders_after = auth_client.get("/api/v1/orders?page_size=50").json()["items"]
+    target_after = next(o for o in orders_after if o["id"] == ord_id)
+    assert target_after["planned_labor_is_actual_only"] is False

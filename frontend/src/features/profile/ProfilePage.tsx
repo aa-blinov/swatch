@@ -530,9 +530,9 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             </Box>
                             {ord.total_price != null && (
                               <>
-                                {" "}
+                                {" - "}
                                 <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                                  —{"\u00A0"}{money(ord.total_price, a.currency)}
+                                  {money(ord.total_price, a.currency)}
                                 </Box>
                               </>
                             )}
@@ -1691,7 +1691,9 @@ function SettingsTab() {
             <Typography variant="body2" color="text.primary" sx={{ fontWeight: 400, lineHeight: 1.35 }}>
               {backupStatus.data?.last_auto_backup_at
                 ? t("settings.autoBackupAt", { date: dateRu(backupStatus.data.last_auto_backup_at) })
-                : t("Автокопия сервера: по расписанию (ещё не запускалась)")}
+                : backupStatus.data?.auto_backup_enabled
+                  ? t("settings.autoBackupPending")
+                  : t("settings.autoBackupDisabled")}
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
@@ -1758,11 +1760,9 @@ function SettingsTab() {
               {
                 icon: <StorageOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,
                 label: t("Хранение:"),
-                text: String(backupStatus.data?.engine || "").toLowerCase().includes("postgres")
-                  ? t("на сервере мастерской (PostgreSQL) с файлами фото; полная копия в 1 клик.")
-                  : t("база данных мастерской (WAL) и папка фото {{dir}}.", {
-                      dir: backupStatus.data?.media_dir || "/data/media",
-                    }),
+                text: String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
+                  ? t("settings.storagePlainPostgres")
+                  : t("settings.storagePlain"),
               },
               {
                 icon: <RestoreFromTrashOutlinedIcon sx={{ fontSize: 16, color: "text.secondary", flexShrink: 0, mt: 0.15 }} />,

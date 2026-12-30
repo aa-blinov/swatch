@@ -307,6 +307,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
     m.min_unit_cost != null &&
     m.max_unit_cost != null &&
     Number(m.min_unit_cost) !== Number(m.max_unit_cost);
+  const showMaxFreePiece =
+    m.max_free_piece != null &&
+    Number(m.pieces_count || 0) > 1 &&
+    Number(m.max_free_piece) > 0 &&
+    Number(m.max_free_piece) < Number(m.free_qty || 0);
   const priceLabel = hasPriceRange
     ? `${num(m.min_unit_cost)}–${money(m.max_unit_cost)} / ${unitLabel}`
     : m.unit_cost != null
@@ -591,6 +596,15 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     <Typography variant="caption" color="text.secondary">
                       {label}
                     </Typography>
+                    {idx === 2 && showMaxFreePiece && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
+                      >
+                        {t("до")} {num(m.max_free_piece)} {unitLabel} {t("куском")}
+                      </Typography>
+                    )}
                   </Box>
                 ))}
               </Box>
@@ -762,7 +776,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       [t("Всего"), `${num(m.actual_qty)} ${unitLabel}`],
                       [t("Отложено"), `${num(m.reserved_qty)} ${unitLabel}`],
                       [t("Свободно"), `${num(m.free_qty)} ${unitLabel}`],
-                    ].map(([label, val]) => (
+                    ].map(([label, val], idx) => (
                       <Grid key={label} size={{ xs: 4 }}>
                         <Box
                           sx={{
@@ -770,6 +784,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                             borderRadius: "14px",
                             bgcolor: theme.md3.surfaceContainerLow,
                             textAlign: "center",
+                            height: "100%",
                           }}
                         >
                           <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700 }}>
@@ -778,6 +793,15 @@ export function MaterialDetailPage({ id }: { id: string }) {
                           <Typography variant="caption" color="text.secondary">
                             {label}
                           </Typography>
+                          {idx === 2 && showMaxFreePiece && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
+                            >
+                              {t("до")} {num(m.max_free_piece)} {unitLabel} {t("куском")}
+                            </Typography>
+                          )}
                         </Box>
                       </Grid>
                     ))}

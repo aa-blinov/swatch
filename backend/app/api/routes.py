@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import uuid
 import zipfile
@@ -1840,6 +1841,7 @@ def orders_extra_bulk(
         planned_total = Decimal(0)
         actual_total = Decimal(0)
         all_snapshot = bool(links)
+        planned_labor_missing = False
         for link in links:
             p = proj_map.get(link.project_id)
             if not p:
@@ -1853,6 +1855,8 @@ def orders_extra_bulk(
             actual_total += actual
             if not snap:
                 all_snapshot = False
+            if p.status not in ("completed", "cancelled", "archived") and cost.get("planned_duration_seconds") is None:
+                planned_labor_missing = True
             extra["projects"].append({
                 "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
                 "is_current": bool(link.is_current), "sort_order": link.sort_order,
@@ -1875,6 +1879,9 @@ def orders_extra_bulk(
                 basis_total = actual_total if all_snapshot else planned_total
                 extra["profit"] = float(money(Decimal(o.total_price) - basis_total))
                 extra["profit_basis"] = "snapshot" if all_snapshot else "planned"
+        extra["planned_labor_is_actual_only"] = bool(
+            extra["profit_basis"] == "planned" and planned_labor_missing
+        )
         out[o.id] = extra
     return out
 
@@ -4260,10 +4267,16 @@ def backup_status(user: User = Depends(get_current_user)):
                 last_auto_backup_at = latest_data.get("created_at")
             except Exception:
                 last_auto_backup_at = None
+    try:
+        interval_hours = max(1, int(os.getenv("BACKUP_INTERVAL_SECONDS", "86400")) // 3600)
+    except ValueError:
+        interval_hours = 24
     return {
         "storage_engine": engine,
         "media_dir": str(settings.media_dir),
         "auto_backup_enabled": bool(auto_dir),
+        "auto_backup_interval_hours": interval_hours,
+        "auto_backup_includes": ["database", "media"],
         "last_auto_backup_at": last_auto_backup_at,
         "backup_count": backup_count,
     }

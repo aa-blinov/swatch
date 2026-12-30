@@ -371,48 +371,50 @@ export function CollectionsPage() {
 
   return (
     <Stack spacing={2}>
-      <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1.25}>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h1">{t("Идеи")}</Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t("Доски вдохновения — ткани со склада здесь не откладываются")}
+      <Stack spacing={0.5}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.25}>
+          <Typography variant="h1" sx={{ minWidth: 0 }}>
+            {t("Идеи")}
           </Typography>
-        </Box>
-        <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0, pt: { xs: 0.5, md: 0 } }}>
-          {linkedBoardsCount > 0 && (
-            <IconButton
-              aria-label={t("Синхронизировать все доски Pinterest")}
-              title={t("Синхронизировать все доски Pinterest")}
-              disabled={syncingBoardsCount > 0}
-              onClick={() => void syncAllBoards()}
-              sx={{ bgcolor: theme.md3.surfaceContainerLow }}
+          <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+            {linkedBoardsCount > 0 && (
+              <IconButton
+                aria-label={t("Синхронизировать все доски Pinterest")}
+                title={t("Синхронизировать все доски Pinterest")}
+                disabled={syncingBoardsCount > 0}
+                onClick={() => void syncAllBoards()}
+                sx={{ bgcolor: theme.md3.surfaceContainerLow }}
+              >
+                {syncingBoardsCount > 0 ? <CircularProgress size={18} /> : <SyncIcon fontSize="small" />}
+              </IconButton>
+            )}
+            <Button
+              variant="outlined"
+              size={isDesktop ? "medium" : "small"}
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={() => setPinterestOpen(true)}
+              sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
             >
-              {syncingBoardsCount > 0 ? <CircularProgress size={18} /> : <SyncIcon fontSize="small" />}
-            </IconButton>
-          )}
-          <Button
-            variant="outlined"
-            size={isDesktop ? "medium" : "small"}
-            startIcon={<AddIcon fontSize="small" />}
-            onClick={() => setPinterestOpen(true)}
-            sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
-          >
-            {isDesktop
-              ? linkedBoardsCount > 0
-                ? t("Доски Pinterest ({{count}})", { count: linkedBoardsCount })
-                : t("Доска Pinterest")
-              : t("Pinterest")}
-          </Button>
-          <Button
-            variant="contained"
-            size={isDesktop ? "medium" : "small"}
-            startIcon={<AddIcon fontSize="small" />}
-            onClick={() => setOpen(true)}
-            sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
-          >
-            {isDesktop ? t("Новая идея") : t("Идея")}
-          </Button>
+              {isDesktop
+                ? linkedBoardsCount > 0
+                  ? t("Доски Pinterest ({{count}})", { count: linkedBoardsCount })
+                  : t("Доска Pinterest")
+                : t("Pinterest")}
+            </Button>
+            <Button
+              variant="contained"
+              size={isDesktop ? "medium" : "small"}
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={() => setOpen(true)}
+              sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
+            >
+              {isDesktop ? t("Новая идея") : t("Идея")}
+            </Button>
+          </Stack>
         </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {t("Доски и фото для вдохновения")}
+        </Typography>
       </Stack>
 
       <Stack spacing={1}>
