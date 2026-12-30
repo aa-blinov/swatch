@@ -46,40 +46,100 @@
   }
 }
 
-@keyframes swLogoBreathe {
+@keyframes swSnipLoadR {
   0%, 100% {
-    transform: scale(1);
+    transform: rotate(25deg);
   }
-  50% {
-    transform: scale(1.038);
+  18% {
+    transform: rotate(29deg);
+  }
+  44%, 54% {
+    transform: rotate(10deg);
+  }
+  86% {
+    transform: rotate(25deg);
   }
 }
 
-@keyframes swStitchSpin {
-  to {
-    transform: rotate(360deg);
+@keyframes swSnipLoadL {
+  0%, 100% {
+    transform: rotate(-25deg);
+  }
+  18% {
+    transform: rotate(-29deg);
+  }
+  44%, 54% {
+    transform: rotate(-10deg);
+  }
+  86% {
+    transform: rotate(-25deg);
   }
 }
 
-@keyframes swGoldSheen {
-  0%, 72% {
-    transform: translateX(-160%) skewX(-22deg);
-    opacity: 0;
+@keyframes swSnipIdleR {
+  0%, 70%, 96%, 100% {
+    transform: rotate(25deg);
   }
-  82% {
-    opacity: 0.45;
+  76% {
+    transform: rotate(28deg);
   }
-  100% {
-    transform: translateX(180%) skewX(-22deg);
-    opacity: 0;
+  84%, 87% {
+    transform: rotate(11deg);
   }
+}
+
+@keyframes swSnipIdleL {
+  0%, 70%, 96%, 100% {
+    transform: rotate(-25deg);
+  }
+  76% {
+    transform: rotate(-28deg);
+  }
+  84%, 87% {
+    transform: rotate(-11deg);
+  }
+}
+
+.sw-blade-r,
+.sw-blade-l {
+  transform-origin: 0 0;
+}
+
+.sw-blade-r {
+  transform: rotate(25deg);
+}
+
+.sw-blade-l {
+  transform: rotate(-25deg);
+}
+
+.sw-blade-r.sw-snip-load {
+  animation: swSnipLoadR 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.sw-blade-l.sw-snip-load {
+  animation: swSnipLoadL 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.sw-blade-r.sw-snip-idle {
+  animation: swSnipIdleR 5.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.sw-blade-l.sw-snip-idle {
+  animation: swSnipIdleL 5.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sw-logo-anim,
-  .sw-logo-sheen,
-  .sw-logo-ring {
+  .sw-blade-r,
+  .sw-blade-l {
     animation: none !important;
     transition: none !important;
+  }
+  .sw-blade-r {
+    transform: rotate(25deg);
+  }
+  .sw-blade-l {
+    transform: rotate(-25deg);
   }
 }
