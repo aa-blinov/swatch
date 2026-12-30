@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 
 import { Logo } from "../../components/Logo";
 import { get, post, type AnyRec } from "../../lib/api";
+import { clearMediaCaches } from "../../lib/imagePreload";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 
 type AuthMode = "login" | "register" | "reset-request" | "reset-confirm";
@@ -113,6 +114,7 @@ export function LoginPage() {
         setResetSent(true);
         return;
       }
+      await clearMediaCaches();
       await qc.invalidateQueries();
       void navigate({ to: "/" });
     },

@@ -4,8 +4,9 @@ import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
+import { isImageReady, markImageReady } from "../lib/imagePreload";
 import { apiUrl } from "../platform";
 
 /**
@@ -27,21 +28,31 @@ export function SwatchImage({
   compact?: boolean;
   isPdf?: boolean;
   borderRadius?: number | string;
-  priority?: boolean;
+  priority?: boolean | "high" | "eager";
 }) {
   const theme = useTheme();
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const resolvedSrc = src ? apiUrl(src) : null;
+  const isHigh = priority === true || priority === "high";
+  const isEager = Boolean(priority);
+  const [loaded, setLoaded] = useState(() => Boolean(resolvedSrc && isImageReady(resolvedSrc)));
+  const [wasWarmOnMount, setWasWarmOnMount] = useState(loaded);
   const [errored, setErrored] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setErrored(false);
-    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+    const warm =
+      Boolean(resolvedSrc && isImageReady(resolvedSrc)) ||
+      Boolean(imgRef.current?.complete && imgRef.current.naturalWidth > 0);
+    if (warm) {
+      if (resolvedSrc) markImageReady(resolvedSrc);
+      setWasWarmOnMount(true);
       setLoaded(true);
     } else {
+      setWasWarmOnMount(false);
       setLoaded(false);
     }
-  }, [src]);
+  }, [resolvedSrc]);
 
   if (isPdf) {
     return (
@@ -94,12 +105,15 @@ export function SwatchImage({
         <Box
           ref={imgRef}
           component="img"
-          src={apiUrl(src)}
+          src={resolvedSrc ?? ""}
           alt={alt}
-          loading={priority ? "eager" : "lazy"}
+          loading={isEager ? "eager" : "lazy"}
           decoding="async"
-          fetchPriority={priority ? "high" : "auto"}
-          onLoad={() => setLoaded(true)}
+          fetchPriority={isHigh ? "high" : "auto"}
+          onLoad={() => {
+            if (resolvedSrc) markImageReady(resolvedSrc);
+            setLoaded(true);
+          }}
           onError={() => setErrored(true)}
           sx={{
             position: "absolute",
@@ -108,8 +122,8 @@ export function SwatchImage({
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            opacity: priority || loaded ? 1 : 0,
-            transition: priority ? "none" : "opacity 160ms ease",
+            opacity: wasWarmOnMount || isHigh || loaded ? 1 : 0,
+            transition: wasWarmOnMount || isHigh ? "none" : "opacity 160ms ease",
           }}
         />
       </Box>

@@ -31,6 +31,18 @@ export default defineConfig({
         globIgnores: ["**/i18n-en-*.js", "**/color-utils-*.js", "**/dynamicPalette-*.js"],
         runtimeCaching: [
           {
+            urlPattern: ({ url, request }) =>
+              request.method === "GET" &&
+              request.destination === "image" &&
+              /^\/api\/v1\/media\/[^/]+\/content$/.test(url.pathname),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "swatch-images",
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 400, maxAgeSeconds: 86400 * 30, purgeOnQuotaError: true },
+            },
+          },
+          {
             urlPattern: ({ url }) => url.pathname.startsWith("/api/"),
             handler: "NetworkOnly",
           },
@@ -42,7 +54,7 @@ export default defineConfig({
           {
             urlPattern: ({ request }) => request.destination === "image",
             handler: "StaleWhileRevalidate",
-            options: { cacheName: "swatch-images", expiration: { maxEntries: 200, maxAgeSeconds: 86400 * 30 } },
+            options: { cacheName: "swatch-static-images", expiration: { maxEntries: 100, maxAgeSeconds: 86400 * 30 } },
           },
         ],
       },

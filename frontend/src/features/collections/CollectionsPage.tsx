@@ -47,6 +47,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
 import { Lightbox } from "../../components/Lightbox";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
@@ -56,6 +57,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { pluralItems } from "../../lib/format";
 import { toast, useCategories, usePersistentState } from "../../lib/hooks";
+import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
@@ -199,6 +201,17 @@ export function CollectionsPage() {
 
   const linkedBoardsCount = (pinStatusQ.data?.links || []).length;
   const syncingBoardsCount = (pinStatusQ.data?.links || []).filter((lk) => lk.sync_in_progress).length;
+  const prevSyncingRef = useRef(0);
+
+  useEffect(() => {
+    if (prevSyncingRef.current > 0 && syncingBoardsCount === 0) {
+      void Promise.all([
+        qc.invalidateQueries({ queryKey: ["collections"] }),
+        qc.invalidateQueries({ queryKey: ["collections-feed"] }),
+      ]);
+    }
+    prevSyncingRef.current = syncingBoardsCount;
+  }, [syncingBoardsCount, qc]);
 
   useEffect(() => {
     const st = pinStatusQ.data;
@@ -220,8 +233,10 @@ export function CollectionsPage() {
       .then((res) => {
         if ((res?.queued && res.queued > 0) || (res?.added && res.added > 0)) {
           void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
-          void qc.invalidateQueries({ queryKey: ["collections"] });
-          void qc.invalidateQueries({ queryKey: ["collections-feed"] });
+          if (res?.added && res.added > 0) {
+            void qc.invalidateQueries({ queryKey: ["collections"] });
+            void qc.invalidateQueries({ queryKey: ["collections-feed"] });
+          }
         }
       })
       .catch(() => {});
@@ -230,7 +245,6 @@ export function CollectionsPage() {
   const query = useQuery({
     queryKey: ["collections"],
     queryFn: () => get<AnyRec[]>("/api/v1/collections"),
-    refetchInterval: syncingBoardsCount > 0 ? 3000 : false,
   });
 
   const trimmedQ = q.trim();
@@ -247,12 +261,22 @@ export function CollectionsPage() {
       return get<FeedPage>(`/api/v1/collections/feed?${params.toString()}`);
     },
     getNextPageParam: (lastPage) => (lastPage.has_more ? lastPage.page + 1 : undefined),
-    refetchInterval: syncingBoardsCount > 0 ? 3000 : false,
   });
 
   const feedItems = useMemo(
     () => (feedQuery.data?.pages || []).flatMap((p) => p.items || []),
     [feedQuery.data],
+  );
+  const feedLightboxImages = useMemo(
+    () =>
+      feedItems.map((it) => ({
+        src: it.full_url,
+        thumbSrc: it.thumb_url,
+        width: it.width,
+        height: it.height,
+        alt: it.title || it.collection_name || t("Фото"),
+      })),
+    [feedItems, t],
   );
   const feedTotal = feedQuery.data?.pages?.[0]?.total ?? 0;
   const feedColumns = useMemo(
@@ -270,7 +294,7 @@ export function CollectionsPage() {
           void feedQuery.fetchNextPage();
         }
       },
-      { rootMargin: "400px" },
+      { rootMargin: "900px" },
     );
     obs.observe(node);
     return () => obs.disconnect();
@@ -279,7 +303,7 @@ export function CollectionsPage() {
   useEffect(() => {
     if (
       feedLightboxIdx !== null &&
-      feedLightboxIdx >= feedItems.length - 6 &&
+      feedLightboxIdx >= feedItems.length - 10 &&
       feedQuery.hasNextPage &&
       !feedQuery.isFetchingNextPage
     ) {
@@ -608,6 +632,8 @@ export function CollectionsPage() {
                     return (
                       <Card
                         key={item.id}
+                        onPointerDown={() => void preloadImage(item.full_url, { priority: "high" })}
+                        onMouseEnter={() => void preloadImage(item.full_url, { priority: "high" })}
                         onClick={() => setFeedLightboxIdx(index)}
                         sx={{
                           borderRadius: "16px",
@@ -617,13 +643,16 @@ export function CollectionsPage() {
                           transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                           "&:hover": { transform: isDesktop ? "translateY(-2px)" : "none" },
                           "&:active": { transform: "scale(0.985)" },
+                          ...(index >= 16
+                            ? { contentVisibility: "auto", containIntrinsicSize: "auto 260px" }
+                            : {}),
                         }}
                       >
                         <SwatchImage
                           src={item.thumb_url}
                           alt={item.title || item.collection_name || t("Фото")}
                           aspectRatio={clampedAspectRatio(item.width, item.height).css}
-                          priority={index < 6}
+                          priority={index < 3 ? "high" : index < 8 ? "eager" : false}
                         />
                         {(showTitle || showBoard) && (
                           <Box sx={{ px: 1.25, py: 0.75 }}>
@@ -716,13 +745,29 @@ export function CollectionsPage() {
         />
       ) : (
         <Grid container spacing={1.5}>
-          {visible.map((c) => {
+          {visible.map((c, idx) => {
             const hasCover = !!c.cover_url;
             const hasThumbs = (c.thumb_urls || []).length > 0;
             return (
               <Grid key={c.id} size={{ xs: 12, md: 6 }}>
                 <Card sx={{ height: "100%" }}>
                   <CardActionArea
+                    onMouseEnter={() => {
+                      prefetchRoute("/collections/$id");
+                      void qc.prefetchQuery({
+                        queryKey: ["collection", c.id],
+                        queryFn: () => get<AnyRec>(`/api/v1/collections/${c.id}`),
+                        staleTime: 60_000,
+                      });
+                    }}
+                    onTouchStart={() => {
+                      prefetchRoute("/collections/$id");
+                      void qc.prefetchQuery({
+                        queryKey: ["collection", c.id],
+                        queryFn: () => get<AnyRec>(`/api/v1/collections/${c.id}`),
+                        staleTime: 60_000,
+                      });
+                    }}
                     onClick={() => void navigate({ to: "/collections/$id", params: { id: c.id } })}
                     sx={{ height: "100%", display: "flex", flexDirection: "row", alignItems: "stretch", justifyContent: "flex-start" }}
                   >
@@ -731,7 +776,8 @@ export function CollectionsPage() {
                         component="img"
                         src={apiUrl(c.cover_url)}
                         alt={c.name}
-                        loading="lazy"
+                        loading={idx < 4 ? "eager" : "lazy"}
+                        fetchPriority={idx < 2 ? "high" : "auto"}
                         decoding="async"
                         sx={{ width: 88, height: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
                       />
@@ -754,7 +800,8 @@ export function CollectionsPage() {
                             component="img"
                             src={apiUrl(u)}
                             alt=""
-                            loading="lazy"
+                            loading={idx < 4 ? "eager" : "lazy"}
+                            fetchPriority={idx < 2 && i === 0 ? "high" : "auto"}
                             decoding="async"
                             sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                           />
@@ -911,10 +958,7 @@ export function CollectionsPage() {
             : null;
         return (
           <Lightbox
-            images={feedItems.map((it) => ({
-              src: it.full_url,
-              alt: it.title || it.collection_name || t("Фото"),
-            }))}
+            images={feedLightboxImages}
             totalCount={feedTotal}
             index={safeIdx}
             onClose={() => setFeedLightboxIdx(null)}
@@ -1052,6 +1096,24 @@ export function CollectionDetailPage({ id }: { id: string }) {
     }
     return ids;
   }, [c]);
+
+  const detailLightboxImages = useMemo(
+    () =>
+      ((c?.items || []) as AnyRec[])
+        .filter((it: AnyRec) => !isItemPending(`item:${it.id}`) && it.kind === "media" && Boolean(it.thumb_url))
+        .map((it: AnyRec) => ({
+          src:
+            it.full_url ||
+            (it.media_id
+              ? `/api/v1/media/${it.media_id}/content`
+              : String(it.thumb_url).replace("?variant=thumb", "")),
+          thumbSrc: it.thumb_url,
+          width: it.width ?? null,
+          height: it.height ?? null,
+          alt: it.title || it.ref_name || t("Фото"),
+        })),
+    [c, isItemPending, t],
+  );
 
   const materials = useQuery({
     queryKey: ["materials-picker-all"],
@@ -1635,9 +1697,16 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   {col.map(({ item: it, index: mIdx }) => {
                     const idx = visibleIndexById.get(String(it.id)) ?? 0;
                     const label = it.ref_name || it.title;
+                    const fullSrc =
+                      it.full_url ||
+                      (it.media_id
+                        ? `/api/v1/media/${it.media_id}/content`
+                        : String(it.thumb_url).replace("?variant=thumb", ""));
                     return (
                       <Card
                         key={it.id}
+                        onPointerDown={() => void preloadImage(fullSrc, { priority: "high" })}
+                        onMouseEnter={() => void preloadImage(fullSrc, { priority: "high" })}
                         onClick={() => {
                           const targetIdx = mediaIndexById.get(String(it.id)) ?? mIdx;
                           setLightboxIdx(targetIdx);
@@ -1650,13 +1719,16 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           bgcolor: theme.md3.surfaceContainerLow,
                           transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                           "&:active": { transform: "scale(0.985)" },
+                          ...(mIdx >= 16
+                            ? { contentVisibility: "auto", containIntrinsicSize: "auto 260px" }
+                            : {}),
                         }}
                       >
                         <SwatchImage
                           src={it.thumb_url}
                           alt={label || t("Фото")}
                           aspectRatio={clampedAspectRatio(it.width, it.height).css}
-                          priority={mIdx < 6}
+                          priority={mIdx < 3 ? "high" : mIdx < 8 ? "eager" : false}
                         />
                         <IconButton
                           size="small"
@@ -2225,14 +2297,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             : null;
         return (
           <Lightbox
-            images={mediaItems.map((it: AnyRec) => ({
-              src:
-                it.full_url ||
-                (it.media_id
-                  ? `/api/v1/media/${it.media_id}/content`
-                  : String(it.thumb_url).replace("?variant=thumb", "")),
-              alt: it.title || it.ref_name || t("Фото"),
-            }))}
+            images={detailLightboxImages}
             index={safeLightboxIdx}
             onClose={() => setLightboxIdx(null)}
             onIndex={setLightboxIdx}

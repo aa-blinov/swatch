@@ -45,7 +45,7 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { MobileBottomBar } from "../../components/MobileBottomBar";
@@ -59,6 +59,7 @@ import { cmToMm, formatEditableDecimal, metersToMm, mmToCm, parseDecimal } from 
 import { MATERIAL_TYPES, UNITS, dateRu, money, num } from "../../lib/format";
 import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { CategorySelectPair } from "./QuickMaterialDialog";
@@ -224,6 +225,18 @@ export function MaterialDetailPage({ id }: { id: string }) {
     },
     onError: (e) => toastError(e, t("common.error")),
   });
+
+  const lightboxImages = useMemo(
+    () =>
+      (m?.media || []).map((x: AnyRec) => ({
+        src: `/api/v1/media/${x.id}/content`,
+        thumbSrc: `/api/v1/media/${x.id}/content?variant=thumb`,
+        width: x.width ?? null,
+        height: x.height ?? null,
+        alt: m?.name || "",
+      })),
+    [m],
+  );
 
   if (query.isPending) {
     return (
@@ -399,6 +412,14 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <Stack spacing={1}>
               <Stack direction="row" spacing={1.5} alignItems="center">
                 <Box
+                  onPointerDown={() => {
+                    const target = (m.media || []).find((x: AnyRec) => x.id === m.primary_media_id) || m.media?.[0];
+                    if (target) void preloadImage(`/api/v1/media/${target.id}/content`, { priority: "high" });
+                  }}
+                  onMouseEnter={() => {
+                    const target = (m.media || []).find((x: AnyRec) => x.id === m.primary_media_id) || m.media?.[0];
+                    if (target) void preloadImage(`/api/v1/media/${target.id}/content`, { priority: "high" });
+                  }}
                   onClick={() => {
                     if ((m.media || []).length > 0) {
                       const idx = Math.max(0, m.media.findIndex((x: AnyRec) => x.id === m.primary_media_id));
@@ -459,6 +480,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       component="img"
                       src={apiUrl(x.url)}
                       alt=""
+                      onPointerDown={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
+                      onMouseEnter={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
                       onClick={() => setLightbox(idx)}
                       sx={{
                         width: 40,
@@ -585,6 +608,14 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <Grid container spacing={{ sm: 2, md: 2.5 }} alignItems="center">
               <Grid size={{ sm: 2.5 }}>
                 <Box
+                  onPointerDown={() => {
+                    const target = (m.media || []).find((x: AnyRec) => x.id === m.primary_media_id) || m.media?.[0];
+                    if (target) void preloadImage(`/api/v1/media/${target.id}/content`, { priority: "high" });
+                  }}
+                  onMouseEnter={() => {
+                    const target = (m.media || []).find((x: AnyRec) => x.id === m.primary_media_id) || m.media?.[0];
+                    if (target) void preloadImage(`/api/v1/media/${target.id}/content`, { priority: "high" });
+                  }}
                   onClick={() => {
                     if ((m.media || []).length > 0) {
                       const idx = Math.max(0, m.media.findIndex((x: AnyRec) => x.id === m.primary_media_id));
@@ -622,6 +653,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         component="img"
                         src={apiUrl(x.url)}
                         alt=""
+                        onPointerDown={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
+                        onMouseEnter={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
                         onClick={() => setLightbox(idx)}
                         sx={{
                           width: 44,
@@ -1532,9 +1565,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
       </ResponsiveSheet>
 
       {/* Lightbox */}
-      {lightbox !== null && (m.media || []).length > 0 && (
+      {lightbox !== null && lightboxImages.length > 0 && (
         <Lightbox
-          images={m.media.map((x: AnyRec) => ({ src: `/api/v1/media/${x.id}/content`, alt: m.name }))}
+          images={lightboxImages}
           index={lightbox}
           onClose={() => setLightbox(null)}
           onIndex={setLightbox}

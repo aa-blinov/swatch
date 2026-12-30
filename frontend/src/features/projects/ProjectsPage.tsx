@@ -37,6 +37,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
 import { MobileFab } from "../../components/MobileFab";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -448,6 +449,22 @@ export function ProjectsPage() {
                         role="link"
                         tabIndex={0}
                         aria-label={p.name}
+                        onMouseEnter={() => {
+                          prefetchRoute("/projects/$id");
+                          void qc.prefetchQuery({
+                            queryKey: ["project", p.id],
+                            queryFn: () => get<AnyRec>(`/api/v1/projects/${p.id}`),
+                            staleTime: 60_000,
+                          });
+                        }}
+                        onTouchStart={() => {
+                          prefetchRoute("/projects/$id");
+                          void qc.prefetchQuery({
+                            queryKey: ["project", p.id],
+                            queryFn: () => get<AnyRec>(`/api/v1/projects/${p.id}`),
+                            staleTime: 60_000,
+                          });
+                        }}
                         onClick={() => void navigate({ to: "/projects/$id", params: { id: p.id } })}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {

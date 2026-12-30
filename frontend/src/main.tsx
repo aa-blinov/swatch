@@ -28,6 +28,13 @@ if (hasSessionHint && initialPath !== "/login") {
       queryFn: () => get("/api/v1/categories"),
       staleTime: 60_000,
     });
+  } else if (
+    initialPath === "/collections" ||
+    initialPath === "/projects" ||
+    initialPath === "/orders" ||
+    initialPath === "/profile"
+  ) {
+    prefetchRoute(initialPath);
   }
 } else if (!hasSessionHint) {
   void queryClient.prefetchQuery({
@@ -76,11 +83,6 @@ createRoot(document.getElementById("root")!).render(
 );
 
 if ("serviceWorker" in navigator) {
-  const safeToReload = () => {
-    const el = document.activeElement;
-    const typing = el instanceof HTMLElement && el.matches("input, textarea, select, [contenteditable]");
-    return !typing && !document.querySelector("[role=dialog]");
-  };
   let pending = false;
   const updateSW = registerSW({
     immediate: true,
@@ -95,16 +97,17 @@ if ("serviceWorker" in navigator) {
     },
     onNeedRefresh() {
       pending = true;
-      const apply = () => {
-        if (pending && (document.hidden || safeToReload())) {
+      const applyWhenHidden = () => {
+        if (pending && document.hidden) {
           pending = false;
+          document.removeEventListener("visibilitychange", applyWhenHidden);
           void updateSW(true);
         }
       };
-      apply();
-      if (pending) {
-        document.addEventListener("visibilitychange", apply);
-        document.addEventListener("focusout", () => window.setTimeout(apply, 400));
+      if (document.hidden) {
+        applyWhenHidden();
+      } else {
+        document.addEventListener("visibilitychange", applyWhenHidden);
         window.dispatchEvent(
           new CustomEvent("swatch-toast", {
             detail: { message: i18n.t("Доступно обновление. Применится, когда закончите ввод"), kind: "info" },

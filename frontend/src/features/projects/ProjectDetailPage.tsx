@@ -79,6 +79,7 @@ import {
 } from "../../lib/format";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
@@ -580,10 +581,26 @@ export function ProjectDetailPage({ id }: { id: string }) {
         (j.media_ids || []).map((mid: string) => ({
           mid,
           src: `/api/v1/media/${mid}/content`,
+          thumbSrc: `/api/v1/media/${mid}/content?variant=thumb`,
           alt: t("Этап пошива"),
         })),
       ),
     [p, t],
+  );
+
+  const galleryImages = useMemo(
+    () =>
+      gallery
+        .filter((x: AnyRec) => !isUndoPending(`gal:${x.id}`))
+        .map((x: AnyRec) => ({
+          id: x.id,
+          src: `/api/v1/media/${x.id}/content`,
+          thumbSrc: `/api/v1/media/${x.id}/content?variant=thumb`,
+          width: x.width ?? null,
+          height: x.height ?? null,
+          alt: p?.name || "",
+        })),
+    [gallery, isUndoPending, p?.name],
   );
 
   const projectTypes: string[] = me.data?.settings?.project_types?.length
@@ -2546,7 +2563,12 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   {visibleGallery.map((x, i) => (
                     <Grid key={x.id} size={{ xs: 4, sm: 3 }}>
                       <Box sx={{ position: "relative" }}>
-                        <Box onClick={() => setGalleryIndex(i)} sx={{ cursor: "pointer" }}>
+                        <Box
+                          onPointerDown={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
+                          onMouseEnter={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
+                          onClick={() => setGalleryIndex(i)}
+                          sx={{ cursor: "pointer" }}
+                        >
                           <SwatchImage src={`/api/v1/media/${x.id}/content?variant=thumb`} alt={t("Фото изделия")} aspectRatio="1 / 1" borderRadius="12px" />
                         </Box>
                         {p.primary_media_id === x.id && (
@@ -2720,6 +2742,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 component="button"
                                 type="button"
                                 aria-label={t("Открыть фотографию этапа")}
+                                onPointerDown={() => void preloadImage(`/api/v1/media/${mid}/content`, { priority: "high" })}
+                                onMouseEnter={() => void preloadImage(`/api/v1/media/${mid}/content`, { priority: "high" })}
                                 onClick={() => idx >= 0 && setJournalLightbox(idx)}
                                 sx={{ border: 0, p: 0, bgcolor: "transparent", cursor: "pointer", width: 120 }}
                               >
@@ -3434,9 +3458,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
         </ResponsiveSheet>
       )}
 
-      {galleryIndex !== null && visibleGallery.length > 0 && (
+      {galleryIndex !== null && galleryImages.length > 0 && (
         <Lightbox
-          images={visibleGallery.map((x) => ({ src: `/api/v1/media/${x.id}/content`, alt: p.name }))}
+          images={galleryImages}
           index={galleryIndex}
           onClose={() => setGalleryIndex(null)}
           onIndex={setGalleryIndex}

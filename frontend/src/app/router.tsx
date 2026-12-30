@@ -1,14 +1,21 @@
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Stack from "@mui/material/Stack";
 import {
   createRootRoute,
   createRoute,
   createRouter,
   lazyRouteComponent,
   redirect,
+  type ErrorComponentProps,
 } from "@tanstack/react-router";
 
 import { AppShell } from "../components/AppShell";
 import { BrandLoader } from "../components/BrandLoader";
 import { ApiError, get } from "../lib/api";
+import i18n from "../lib/i18n";
+import { preloadImageBatch } from "../lib/imagePreload";
 import { queryClient } from "../lib/query-client";
 
 const loaders = {
@@ -25,19 +32,27 @@ const loaders = {
 export function prefetchRoute(target: string) {
   if (target === "/") {
     void loaders.materials();
-    void queryClient.prefetchInfiniteQuery({
-      queryKey: ["materials", "page_size=48&sort=created_desc"],
-      initialPageParam: 1,
-      queryFn: ({ pageParam }) =>
-        get<{ items?: unknown[]; total?: number; page?: number }>(
-          `/api/v1/materials?page_size=48&sort=created_desc&page=${pageParam}`,
-        ),
-      getNextPageParam: (lastPage, allPages) => {
-        const loaded = allPages.reduce((sum, pg) => sum + (pg.items || []).length, 0);
-        return loaded < Number(lastPage.total || 0) ? Number(lastPage.page || allPages.length) + 1 : undefined;
-      },
-      staleTime: 60_000,
-    });
+    void queryClient
+      .prefetchInfiniteQuery({
+        queryKey: ["materials", "page_size=48&sort=created_desc"],
+        initialPageParam: 1,
+        queryFn: ({ pageParam }) =>
+          get<{ items?: { primary_media_url?: string }[]; total?: number; page?: number }>(
+            `/api/v1/materials?page_size=48&sort=created_desc&page=${pageParam}`,
+          ),
+        getNextPageParam: (lastPage, allPages) => {
+          const loaded = allPages.reduce((sum, pg) => sum + (pg.items || []).length, 0);
+          return loaded < Number(lastPage.total || 0) ? Number(lastPage.page || allPages.length) + 1 : undefined;
+        },
+        staleTime: 60_000,
+      })
+      .then(() => {
+        const data = queryClient.getQueryData<{
+          pages?: { items?: { primary_media_url?: string }[] }[];
+        }>(["materials", "page_size=48&sort=created_desc"]);
+        const urls = (data?.pages?.[0]?.items || []).slice(0, 4).map((it) => it.primary_media_url);
+        if (urls.length) void preloadImageBatch(urls, { priority: "low", concurrency: 2 });
+      });
   } else if (target === "/materials/$id") {
     void loaders.materialDetail();
   } else if (target === "/collections") {
@@ -47,6 +62,24 @@ export function prefetchRoute(target: string) {
       queryFn: () => get("/api/v1/collections"),
       staleTime: 60_000,
     });
+    void queryClient
+      .prefetchInfiniteQuery({
+        queryKey: ["collections-feed", "", ""],
+        initialPageParam: 1,
+        queryFn: ({ pageParam }) =>
+          get<{ items?: { thumb_url?: string }[]; has_more?: boolean; page?: number }>(
+            `/api/v1/collections/feed?page=${pageParam}&page_size=60`,
+          ),
+        getNextPageParam: (lastPage) => (lastPage.has_more ? Number(lastPage.page || 1) + 1 : undefined),
+        staleTime: 60_000,
+      })
+      .then(() => {
+        const data = queryClient.getQueryData<{
+          pages?: { items?: { thumb_url?: string }[] }[];
+        }>(["collections-feed", "", ""]);
+        const urls = (data?.pages?.[0]?.items || []).slice(0, 6).map((it) => it.thumb_url);
+        if (urls.length) void preloadImageBatch(urls, { priority: "low", concurrency: 3 });
+      });
   } else if (target === "/collections/$id") {
     void loaders.collections();
   } else if (target === "/projects") {
@@ -190,12 +223,39 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
+function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
+  const message =
+    error instanceof Error && error.message ? error.message : i18n.t("Ошибка загрузки");
+  return (
+    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 520, mx: "auto", mt: 4 }}>
+      <Alert severity="error" sx={{ mb: 2 }}>
+        {message}
+      </Alert>
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button variant="outlined" onClick={() => void router.navigate({ to: "/" })}>
+          {i18n.t("nav.materials")}
+        </Button>
+        <Button
+          variant="contained"
+          onClick={() => {
+            reset();
+            void router.invalidate();
+          }}
+        >
+          {i18n.t("common.retry")}
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
 // Без defaultViewTransition: исключает AbortError «Transition was skipped» при быстрой навигации.
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
   defaultPendingComponent: BrandLoader,
   defaultPendingMs: 250,
+  defaultErrorComponent: RouteErrorFallback,
 });
 
 window.addEventListener("swatch-unauthorized", () => {

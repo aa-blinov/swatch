@@ -1,6 +1,13 @@
 /* Минимальный базовый CSS: только safe-area, табличные цифры и скрытие скроллбаров.
    Вся визуальная система и компоненты строятся на MUI Material Design 3. */
 
+button,
+a,
+[role="button"],
+[role="link"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

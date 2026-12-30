@@ -9,12 +9,154 @@ import Fade from "@mui/material/Fade";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "../lib/i18n";
 
+import { deriveThumbUrl, isImageReady, markImageReady, preloadImageBatch } from "../lib/imagePreload";
 import { apiUrl } from "../platform";
 
 const SLIDE_MS = 260;
+const DISMISS_MS = 160;
+const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+export interface LightboxImage {
+  src: string;
+  thumbSrc?: string | null;
+  width?: number | null;
+  height?: number | null;
+  alt: string;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function touchDistance(
+  a: { clientX: number; clientY: number },
+  b: { clientX: number; clientY: number },
+): number {
+  return Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+}
+
+const LightboxSlide = memo(function LightboxSlide({
+  img,
+  offsetPercent,
+  isCurrent,
+  scale,
+  isPinching,
+  onToggleZoom,
+}: {
+  img: LightboxImage;
+  offsetPercent: number;
+  isCurrent: boolean;
+  scale: number;
+  isPinching: boolean;
+  onToggleZoom: () => void;
+}) {
+  const fullUrl = apiUrl(img.src);
+  const rawThumb = img.thumbSrc ?? deriveThumbUrl(img.src);
+  const thumbUrl = rawThumb && rawThumb !== img.src ? apiUrl(rawThumb) : null;
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [fullLoaded, setFullLoaded] = useState(() => isImageReady(fullUrl));
+  const [skipFade, setSkipFade] = useState(() => isImageReady(fullUrl));
+
+  useLayoutEffect(() => {
+    const ready =
+      isImageReady(fullUrl) ||
+      Boolean(imgRef.current?.complete && imgRef.current.naturalWidth > 0);
+    if (ready) {
+      markImageReady(fullUrl);
+      setSkipFade(true);
+      setFullLoaded(true);
+    } else {
+      setSkipFade(false);
+      setFullLoaded(false);
+    }
+  }, [fullUrl]);
+
+  return (
+    <Box
+      sx={{
+        position: "absolute",
+        inset: 0,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        px: 1,
+        pb: 2,
+        transform: `translate3d(${offsetPercent}%, 0, 0)`,
+        pointerEvents: isCurrent ? "auto" : "none",
+      }}
+    >
+      <Box
+        sx={{
+          position: "relative",
+          width: "100%",
+          height: "100%",
+          maxWidth: img.width && img.width > 0 ? `${img.width}px` : "100%",
+          maxHeight: img.height && img.height > 0 ? `${img.height}px` : "100%",
+          transform: isCurrent && scale !== 1 ? `scale(${scale.toFixed(3)})` : "none",
+          transition: isCurrent && !isPinching ? `transform 180ms ${EASE}` : "none",
+          transformOrigin: "center center",
+        }}
+      >
+        {thumbUrl && !fullLoaded && (
+          <Box
+            component="img"
+            src={thumbUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            data-lightbox-thumb={img.src}
+            sx={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              borderRadius: "8px",
+              opacity: 1,
+              userSelect: "none",
+              WebkitUserDrag: "none",
+              pointerEvents: "none",
+            }}
+          />
+        )}
+        <Box
+          ref={imgRef}
+          component="img"
+          src={fullUrl}
+          alt={img.alt}
+          draggable={false}
+          decoding="async"
+          fetchPriority={isCurrent ? "high" : "auto"}
+          data-lightbox-img={img.src}
+          onDoubleClick={isCurrent ? onToggleZoom : undefined}
+          onLoad={() => {
+            markImageReady(fullUrl);
+            setFullLoaded(true);
+          }}
+          sx={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            borderRadius: "8px",
+            opacity: fullLoaded ? 1 : 0,
+            transition: skipFade ? "none" : "opacity 140ms ease",
+            userSelect: "none",
+            WebkitUserDrag: "none",
+          }}
+        />
+      </Box>
+    </Box>
+  );
+});
 
 export function Lightbox({
   images,
@@ -24,7 +166,7 @@ export function Lightbox({
   onIndex,
   children,
 }: {
-  images: { src: string; alt: string }[];
+  images: LightboxImage[];
   index: number;
   totalCount?: number;
   onClose: () => void;
@@ -33,13 +175,25 @@ export function Lightbox({
 }) {
   const { t } = useTranslation();
   const [scale, setScale] = useState(1);
-  const [trackX, setTrackX] = useState(0);
-  const [dragY, setDragY] = useState(0);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [isPinching, setIsPinching] = useState(false);
 
+  const paperRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const prevBtnRef = useRef<HTMLButtonElement | null>(null);
+  const nextBtnRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const animTimerRef = useRef<number | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+
+  const scaleRef = useRef(1);
+  const lastDirRef = useRef<-1 | 1>(1);
+  const pendingIdxRef = useRef<number | null>(null);
+  const animatingRef = useRef(false);
+  const closingRef = useRef(false);
+  const transitionCleanupRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<number>(0);
+  const pinchRef = useRef<{ startDist: number; startScale: number } | null>(null);
   const gestureRef = useRef<{
     startX: number;
     startY: number;
@@ -51,70 +205,238 @@ export function Lightbox({
 
   const safeIdx = images.length ? Math.min(Math.max(0, index), images.length - 1) : 0;
 
-  const clearAnimTimer = useCallback(() => {
-    if (animTimerRef.current !== null) {
-      window.clearTimeout(animTimerRef.current);
-      animTimerRef.current = null;
+  useEffect(() => {
+    scaleRef.current = scale;
+  }, [scale]);
+
+  const clearPendingTransition = useCallback(() => {
+    if (transitionCleanupRef.current) {
+      transitionCleanupRef.current();
+      transitionCleanupRef.current = null;
     }
   }, []);
 
-  useEffect(() => () => clearAnimTimer(), [clearAnimTimer]);
+  useEffect(() => () => clearPendingTransition(), [clearPendingTransition]);
 
-  useEffect(() => {
+  const applyDragStyles = useCallback(
+    (dx: number, dy: number, transition = "none", fadeAlphaOverride?: number) => {
+      const dismissScale = dy > 0 ? 1 - Math.min(0.14, dy / 1600) : 1;
+      const backdropAlpha =
+        fadeAlphaOverride !== undefined
+          ? fadeAlphaOverride
+          : 0.96 * Math.max(0.25, 1 - Math.max(0, dy) / 380);
+      const chromeOpacity =
+        fadeAlphaOverride !== undefined
+          ? Math.min(1, fadeAlphaOverride / 0.96)
+          : Math.max(0, 1 - Math.max(0, dy) / 220);
+      const controlOpacity =
+        fadeAlphaOverride !== undefined
+          ? Math.min(1, fadeAlphaOverride / 0.96)
+          : Math.max(0, 1 - Math.max(0, dy) / 180);
+
+      const track = trackRef.current;
+      if (track) {
+        track.style.transition = transition;
+        track.style.transform = `translate3d(${dx}px, ${dy}px, 0)${
+          dismissScale !== 1 ? ` scale(${dismissScale.toFixed(3)})` : ""
+        }`;
+      }
+      const paper = paperRef.current;
+      if (paper) {
+        paper.style.transition =
+          transition === "none" ? "none" : `background-color ${SLIDE_MS}ms ease`;
+        paper.style.backgroundColor = `rgba(10,10,12,${backdropAlpha.toFixed(3)})`;
+      }
+      const chromeTransition = transition === "none" ? "none" : "opacity 200ms ease";
+      if (headerRef.current) {
+        headerRef.current.style.transition = chromeTransition;
+        headerRef.current.style.opacity = chromeOpacity.toFixed(3);
+      }
+      if (footerRef.current) {
+        footerRef.current.style.transition = chromeTransition;
+        footerRef.current.style.opacity = chromeOpacity.toFixed(3);
+      }
+      if (controlsRef.current) {
+        controlsRef.current.style.transition = chromeTransition;
+        controlsRef.current.style.opacity = controlOpacity.toFixed(3);
+      }
+      if (prevBtnRef.current) {
+        prevBtnRef.current.style.transition = chromeTransition;
+        prevBtnRef.current.style.opacity = controlOpacity.toFixed(3);
+      }
+      if (nextBtnRef.current) {
+        nextBtnRef.current.style.transition = chromeTransition;
+        nextBtnRef.current.style.opacity = controlOpacity.toFixed(3);
+      }
+    },
+    [],
+  );
+
+  // Атомарный сброс позиции трека ДО отрисовки нового кадра — 0px и 0 кадров скачка.
+  useLayoutEffect(() => {
+    clearPendingTransition();
+    pendingIdxRef.current = null;
+    animatingRef.current = false;
+    closingRef.current = false;
+    scaleRef.current = 1;
     setScale(1);
-    setTrackX(0);
-    setDragY(0);
-    setIsAnimating(false);
-  }, [safeIdx]);
+    applyDragStyles(0, 0, "none");
+  }, [safeIdx, applyDragStyles, clearPendingTransition]);
 
-  // Предзагрузка соседних слайдов на 2 шага вперёд/назад для мгновенного свайпа
+  // Направленная предзагрузка и декодирование соседних слайдов вне главного потока.
   useEffect(() => {
     if (!images.length) return;
-    for (const offset of [-2, 2]) {
-      const target = images[safeIdx + offset];
-      if (!target) continue;
-      const pre = new Image();
-      pre.src = apiUrl(target.src);
-    }
+    const d = lastDirRef.current;
+    void preloadImageBatch(
+      [images[safeIdx + d]?.src, images[safeIdx + 2 * d]?.src],
+      { priority: "high", concurrency: 2 },
+    );
+    void preloadImageBatch(
+      [
+        images[safeIdx + 3 * d]?.src,
+        images[safeIdx + 4 * d]?.src,
+        images[safeIdx - d]?.src,
+        images[safeIdx - 2 * d]?.src,
+      ],
+      { priority: "low", concurrency: 2 },
+    );
   }, [images, safeIdx]);
 
   const getStageWidth = useCallback(
-    () => stageRef.current?.clientWidth || window.innerWidth || 390,
+    () => stageRef.current?.getBoundingClientRect().width || window.innerWidth || 390,
     [],
   );
 
   const animateTo = useCallback(
     (dir: -1 | 1) => {
-      const next = safeIdx + dir;
+      if (closingRef.current || !images.length) return;
+      const baseIdx = pendingIdxRef.current !== null ? pendingIdxRef.current : safeIdx;
+      const next = baseIdx + dir;
       if (next < 0 || next >= images.length) return;
-      clearAnimTimer();
-      const w = getStageWidth();
-      setIsAnimating(true);
-      setDragY(0);
-      setTrackX(-dir * w);
-      animTimerRef.current = window.setTimeout(() => {
-        animTimerRef.current = null;
-        setIsAnimating(false);
-        setTrackX(0);
+
+      lastDirRef.current = dir;
+      clearPendingTransition();
+
+      if (prefersReducedMotion()) {
+        pendingIdxRef.current = null;
+        animatingRef.current = false;
         onIndex(next);
-      }, SLIDE_MS);
+        return;
+      }
+
+      if (pendingIdxRef.current !== null) {
+        pendingIdxRef.current = next;
+        onIndex(next);
+        return;
+      }
+
+      const track = trackRef.current;
+      const w = getStageWidth();
+      pendingIdxRef.current = next;
+      animatingRef.current = true;
+
+      const commit = () => {
+        clearPendingTransition();
+        const targetIdx = pendingIdxRef.current;
+        pendingIdxRef.current = null;
+        animatingRef.current = false;
+        if (targetIdx !== null && targetIdx !== safeIdx) {
+          // Не сбрасываем transform здесь — useLayoutEffect([safeIdx]) сделает это атомарно до paint.
+          onIndex(targetIdx);
+        } else {
+          applyDragStyles(0, 0, "none");
+        }
+      };
+
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        commit();
+      };
+
+      const onEnd = (e: TransitionEvent) => {
+        if (e.target === track && e.propertyName === "transform") {
+          finish();
+        }
+      };
+      track?.addEventListener("transitionend", onEnd);
+      const timer = window.setTimeout(finish, SLIDE_MS + 70);
+      transitionCleanupRef.current = () => {
+        track?.removeEventListener("transitionend", onEnd);
+        window.clearTimeout(timer);
+      };
+
+      applyDragStyles(-dir * w, 0, `transform ${SLIDE_MS}ms ${EASE}`);
     },
-    [safeIdx, images.length, clearAnimTimer, getStageWidth, onIndex],
+    [safeIdx, images.length, clearPendingTransition, getStageWidth, applyDragStyles, onIndex],
   );
 
   const settleBack = useCallback(
     (ms = SLIDE_MS) => {
-      clearAnimTimer();
-      setIsAnimating(true);
-      setTrackX(0);
-      setDragY(0);
-      animTimerRef.current = window.setTimeout(() => {
-        animTimerRef.current = null;
-        setIsAnimating(false);
-      }, ms);
+      clearPendingTransition();
+      animatingRef.current = true;
+      const track = trackRef.current;
+      const onEnd = (e: TransitionEvent) => {
+        if (e.target === track && e.propertyName === "transform") {
+          clearPendingTransition();
+          animatingRef.current = false;
+          applyDragStyles(0, 0, "none");
+        }
+      };
+      track?.addEventListener("transitionend", onEnd);
+      const timer = window.setTimeout(() => {
+        clearPendingTransition();
+        animatingRef.current = false;
+        applyDragStyles(0, 0, "none");
+      }, ms + 60);
+      transitionCleanupRef.current = () => {
+        track?.removeEventListener("transitionend", onEnd);
+        window.clearTimeout(timer);
+      };
+      applyDragStyles(0, 0, `transform ${ms}ms ${EASE}`);
     },
-    [clearAnimTimer],
+    [clearPendingTransition, applyDragStyles],
   );
+
+  const dismissWithMotion = useCallback(
+    (startDy: number) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      clearPendingTransition();
+      if (prefersReducedMotion()) {
+        onClose();
+        return;
+      }
+      const track = trackRef.current;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearPendingTransition();
+        onClose();
+      };
+      const onEnd = (e: TransitionEvent) => {
+        if (e.target === track && e.propertyName === "transform") finish();
+      };
+      track?.addEventListener("transitionend", onEnd);
+      const timer = window.setTimeout(finish, DISMISS_MS + 60);
+      transitionCleanupRef.current = () => {
+        track?.removeEventListener("transitionend", onEnd);
+        window.clearTimeout(timer);
+      };
+      applyDragStyles(0, startDy + 140, `transform ${DISMISS_MS}ms ${EASE}`, 0);
+    },
+    [clearPendingTransition, applyDragStyles, onClose],
+  );
+
+  const toggleZoom = useCallback(() => {
+    setScale((s) => {
+      const next = s > 1 ? 1 : 2;
+      scaleRef.current = next;
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -126,62 +448,12 @@ export function Lightbox({
   }, [animateTo]);
 
   if (!images.length) return null;
-  const prevImg = safeIdx > 0 ? images[safeIdx - 1] : null;
-  const current = images[safeIdx];
-  const nextImg = safeIdx < images.length - 1 ? images[safeIdx + 1] : null;
 
-  const backdropAlpha = 0.96 * Math.max(0.25, 1 - dragY / 380);
-  const dismissScale = 1 - Math.min(0.14, dragY / 1600);
-  const ease = "cubic-bezier(0.22, 1, 0.36, 1)";
-
-  const renderSlide = (
-    img: { src: string; alt: string } | null,
-    offsetPercent: number,
-    isCurrent: boolean,
-  ) => (
-    <Box
-      key={img ? `${offsetPercent}-${img.src}` : `empty-${offsetPercent}`}
-      sx={{
-        position: "absolute",
-        inset: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        px: 2,
-        pb: 2,
-        transform: `translate3d(${offsetPercent}%, 0, 0)`,
-        pointerEvents: isCurrent ? "auto" : "none",
-      }}
-    >
-      {img && (
-        <Box
-          component="img"
-          src={apiUrl(img.src)}
-          alt={img.alt}
-          draggable={false}
-          onDoubleClick={isCurrent ? () => setScale((s) => (s > 1 ? 1 : 2)) : undefined}
-          sx={{
-            maxWidth: "100%",
-            maxHeight: "100%",
-            objectFit: "contain",
-            borderRadius: "8px",
-            transform: isCurrent
-              ? `scale(${(scale * dismissScale).toFixed(3)})`
-              : "scale(0.96)",
-            transition: isCurrent
-              ? isAnimating
-                ? `transform 240ms ${ease}`
-                : scale > 1
-                  ? `transform 180ms ${ease}`
-                  : "none"
-              : "none",
-            userSelect: "none",
-            WebkitUserDrag: "none",
-          }}
-        />
-      )}
-    </Box>
-  );
+  const slots: { idx: number; offset: number; img: LightboxImage | null }[] = [
+    { idx: safeIdx - 1, offset: -100, img: safeIdx > 0 ? images[safeIdx - 1] : null },
+    { idx: safeIdx, offset: 0, img: images[safeIdx] },
+    { idx: safeIdx + 1, offset: 100, img: safeIdx < images.length - 1 ? images[safeIdx + 1] : null },
+  ];
 
   return (
     <Dialog
@@ -191,26 +463,25 @@ export function Lightbox({
       aria-label={t("lightbox.viewPhoto")}
       slots={{ transition: Fade }}
       slotProps={{
-        transition: { timeout: 200 },
+        transition: { timeout: 180 },
         paper: {
+          ref: paperRef,
           sx: {
-            bgcolor: `rgba(10,10,12,${backdropAlpha.toFixed(3)})`,
+            bgcolor: "rgba(10,10,12,0.96)",
             color: "#fff",
             borderRadius: 0,
             overflow: "hidden",
-            transition: isAnimating ? "background-color 240ms ease" : "none",
           },
         },
       }}
     >
       <Box
+        ref={headerRef}
         sx={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           p: 1.5,
-          opacity: Math.max(0, 1 - dragY / 220),
-          transition: isAnimating ? "opacity 200ms ease" : "none",
         }}
       >
         <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.75)", pl: 1 }}>
@@ -228,9 +499,27 @@ export function Lightbox({
       <Box
         ref={stageRef}
         onTouchStart={(e) => {
-          if (e.touches.length !== 1 || scale > 1) return;
-          clearAnimTimer();
-          setIsAnimating(false);
+          if (closingRef.current) return;
+          if (e.touches.length === 2) {
+            gestureRef.current = null;
+            const d = touchDistance(e.touches[0], e.touches[1]);
+            if (d > 0) {
+              pinchRef.current = { startDist: d, startScale: scaleRef.current };
+              setIsPinching(true);
+            }
+            return;
+          }
+          if (e.touches.length !== 1 || scaleRef.current > 1) return;
+          if (pendingIdxRef.current !== null) {
+            const committed = pendingIdxRef.current;
+            clearPendingTransition();
+            pendingIdxRef.current = null;
+            animatingRef.current = false;
+            onIndex(committed);
+          } else {
+            clearPendingTransition();
+            animatingRef.current = false;
+          }
           const touch = e.touches[0];
           gestureRef.current = {
             startX: touch.clientX,
@@ -242,8 +531,21 @@ export function Lightbox({
           };
         }}
         onTouchMove={(e) => {
+          if (closingRef.current) return;
+          if (e.touches.length === 2 && pinchRef.current) {
+            const d = touchDistance(e.touches[0], e.touches[1]);
+            if (d > 0) {
+              const next = Math.min(
+                4,
+                Math.max(1, pinchRef.current.startScale * (d / pinchRef.current.startDist)),
+              );
+              scaleRef.current = next;
+              setScale(next);
+            }
+            return;
+          }
           const g = gestureRef.current;
-          if (!g || e.touches.length !== 1 || scale > 1) return;
+          if (!g || e.touches.length !== 1 || scaleRef.current > 1) return;
           const touch = e.touches[0];
           const dx = touch.clientX - g.startX;
           const dy = touch.clientY - g.startY;
@@ -256,24 +558,33 @@ export function Lightbox({
             const atStart = safeIdx === 0 && dx > 0;
             const atEnd = safeIdx >= images.length - 1 && dx < 0;
             const effectiveDx = atStart || atEnd ? dx * 0.28 : dx;
-            setTrackX(effectiveDx);
-            setDragY(0);
+            applyDragStyles(effectiveDx, 0, "none");
           } else if (g.axis === "y") {
-            setDragY(Math.max(0, dy > 0 ? dy : dy * 0.2));
-            setTrackX(0);
+            applyDragStyles(0, Math.max(0, dy > 0 ? dy : dy * 0.2), "none");
           }
         }}
-        onTouchEnd={() => {
+        onTouchEnd={(e) => {
+          if (pinchRef.current) {
+            if (e.touches.length < 2) {
+              pinchRef.current = null;
+              setIsPinching(false);
+              if (scaleRef.current < 1.05) {
+                scaleRef.current = 1;
+                setScale(1);
+              }
+            }
+            return;
+          }
           const g = gestureRef.current;
           gestureRef.current = null;
-          if (!g || scale > 1) return;
+          if (!g || scaleRef.current > 1 || closingRef.current) return;
           const dt = Math.max(1, performance.now() - g.startTime);
           const dx = g.lastX - g.startX;
           const dy = g.lastY - g.startY;
           if (g.axis === null) {
             const now = performance.now();
             if (now - lastTapRef.current < 280) {
-              setScale((s) => (s > 1 ? 1 : 2));
+              toggleZoom();
               lastTapRef.current = 0;
             } else {
               lastTapRef.current = now;
@@ -296,14 +607,16 @@ export function Lightbox({
           }
           const vy = dy / dt;
           if (dy > 95 || (dy > 36 && vy > 0.45)) {
-            onClose();
+            dismissWithMotion(Math.max(0, dy));
           } else {
             settleBack(240);
           }
         }}
         onTouchCancel={() => {
+          pinchRef.current = null;
+          setIsPinching(false);
           gestureRef.current = null;
-          settleBack(240);
+          if (!closingRef.current) settleBack(240);
         }}
         sx={{
           position: "relative",
@@ -313,22 +626,43 @@ export function Lightbox({
         }}
       >
         <Box
+          ref={trackRef}
           sx={{
             position: "absolute",
             inset: 0,
-            transform: `translate3d(${trackX}px, ${dragY}px, 0)`,
-            transition: isAnimating ? `transform ${SLIDE_MS}ms ${ease}` : "none",
+            transform: "translate3d(0px, 0px, 0)",
             willChange: "transform",
           }}
         >
-          {renderSlide(prevImg, -100, false)}
-          {renderSlide(current, 0, true)}
-          {renderSlide(nextImg, 100, false)}
+          {slots.map((slot) =>
+            slot.img ? (
+              <LightboxSlide
+                key={`${slot.idx}-${slot.img.src}`}
+                img={slot.img}
+                offsetPercent={slot.offset}
+                isCurrent={slot.offset === 0}
+                scale={slot.offset === 0 ? scale : 1}
+                isPinching={slot.offset === 0 && isPinching}
+                onToggleZoom={toggleZoom}
+              />
+            ) : (
+              <Box
+                key={`empty-${slot.offset}`}
+                sx={{
+                  position: "absolute",
+                  inset: 0,
+                  transform: `translate3d(${slot.offset}%, 0, 0)`,
+                  pointerEvents: "none",
+                }}
+              />
+            ),
+          )}
         </Box>
 
         {images.length > 1 && (
           <>
             <IconButton
+              ref={prevBtnRef}
               aria-label={t("lightbox.previous")}
               disabled={safeIdx === 0}
               onClick={() => animateTo(-1)}
@@ -340,13 +674,13 @@ export function Lightbox({
                 zIndex: 2,
                 color: "#fff",
                 bgcolor: "rgba(255,255,255,0.12)",
-                opacity: Math.max(0, 1 - dragY / 180),
                 "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" },
               }}
             >
               <ChevronLeftIcon />
             </IconButton>
             <IconButton
+              ref={nextBtnRef}
               aria-label={t("lightbox.next")}
               disabled={safeIdx === images.length - 1}
               onClick={() => animateTo(1)}
@@ -358,7 +692,6 @@ export function Lightbox({
                 zIndex: 2,
                 color: "#fff",
                 bgcolor: "rgba(255,255,255,0.12)",
-                opacity: Math.max(0, 1 - dragY / 180),
                 "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" },
               }}
             >
@@ -367,25 +700,37 @@ export function Lightbox({
           </>
         )}
         <Stack
+          ref={controlsRef}
           spacing={1}
           sx={{
             position: "absolute",
             right: 12,
             bottom: 12,
             zIndex: 2,
-            opacity: Math.max(0, 1 - dragY / 180),
           }}
         >
           <IconButton
             aria-label={t("lightbox.zoomIn")}
-            onClick={() => setScale((s) => Math.min(4, s + 0.5))}
+            onClick={() =>
+              setScale((s) => {
+                const next = Math.min(4, s + 0.5);
+                scaleRef.current = next;
+                return next;
+              })
+            }
             sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
           >
             <AddIcon />
           </IconButton>
           <IconButton
             aria-label={t("lightbox.zoomOut")}
-            onClick={() => setScale((s) => Math.max(1, s - 0.5))}
+            onClick={() =>
+              setScale((s) => {
+                const next = Math.max(1, s - 0.5);
+                scaleRef.current = next;
+                return next;
+              })
+            }
             sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
           >
             <RemoveIcon />
@@ -395,13 +740,12 @@ export function Lightbox({
 
       {children && (
         <Box
+          ref={footerRef}
           sx={{
             display: "flex",
             justifyContent: "center",
             pb: "max(16px, env(safe-area-inset-bottom))",
             px: 2,
-            opacity: Math.max(0, 1 - dragY / 220),
-            transition: isAnimating ? "opacity 200ms ease" : "none",
           }}
         >
           {children}

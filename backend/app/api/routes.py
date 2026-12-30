@@ -3867,11 +3867,25 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         start = now.replace(month=((now.month - 1) // 3) * 3 + 1, day=1, hour=0, minute=0, second=0, microsecond=0)
     elif period == "year":
         start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-    elif period == "custom" and request.query_params.get("from"):
-        start = datetime.fromisoformat(request.query_params["from"]).replace(tzinfo=UTC)
+    def _parse_period_dt(raw: str, end_of_day: bool = False) -> datetime:
+        val = raw.strip()
+        try:
+            dt = datetime.fromisoformat(val)
+        except ValueError as exc:
+            raise err("invalid_period", "Некорректный формат даты периода", 400) from exc
+        if end_of_day and len(val) == 10:
+            dt = dt.replace(hour=23, minute=59, second=59)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt
+
+    if period == "custom" and request.query_params.get("from"):
+        start = _parse_period_dt(request.query_params["from"])
     end = None
     if period == "custom" and request.query_params.get("to"):
-        end = datetime.fromisoformat(request.query_params["to"]).replace(tzinfo=UTC)
+        end = _parse_period_dt(request.query_params["to"], end_of_day=True)
+    if start is not None and end is not None and start > end:
+        start, end = end, start
     def in_period(dt):
         if not dt:
             return start is None and end is None

@@ -10,6 +10,10 @@ from app.core.errors import err
 from app.database.models import MediaAsset
 
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
+MAX_FULL_EDGE = 1920
+FULL_QUALITY = 82
+THUMB_EDGE = 480
+THUMB_QUALITY = 74
 
 
 def _media_root(user_id: uuid.UUID) -> Path:
@@ -41,18 +45,19 @@ def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
     image = ImageOps.exif_transpose(image)
     if image.mode not in ("RGB", "RGBA"):
         image = image.convert("RGB")
+    image.thumbnail((MAX_FULL_EDGE, MAX_FULL_EDGE), Image.Resampling.LANCZOS)
     width, height = image.size
     stem = str(uuid.uuid4())
     stored = f"{stem}.webp"
     buf = io.BytesIO()
-    image.save(buf, format="WEBP", quality=82)  # EXIF/GPS не сохраняются
+    image.save(buf, format="WEBP", quality=FULL_QUALITY, method=4)  # EXIF/GPS не сохраняются
     payload = buf.getvalue()
     (_media_root(user_id) / stored).write_bytes(payload)
     thumb_name = f"{stem}_thumb.webp"
     thumb = image.copy()
-    thumb.thumbnail((480, 480))
+    thumb.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
     tbuf = io.BytesIO()
-    thumb.save(tbuf, format="WEBP", quality=72)
+    thumb.save(tbuf, format="WEBP", quality=THUMB_QUALITY, method=4)
     (_media_root(user_id) / thumb_name).write_bytes(tbuf.getvalue())
     return MediaAsset(user_id=user_id, filename=stored, thumb_filename=thumb_name,
                       original_name=original_name, mime="image/webp", kind="image",

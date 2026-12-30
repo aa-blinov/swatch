@@ -67,6 +67,7 @@ import { parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { clearMediaCaches } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 import { queryClient } from "../../lib/query-client";
@@ -269,7 +270,20 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   });
 
   if (q.isPending) return <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />;
-  if (q.isError || !q.data) return <Alert severity="error">{t("Не удалось загрузить статистику.")}</Alert>;
+  if (q.isError || !q.data) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button color="inherit" size="small" onClick={() => void q.refetch()}>
+            {t("common.retry")}
+          </Button>
+        }
+      >
+        {t("Не удалось загрузить статистику.")}
+      </Alert>
+    );
+  }
 
   const isRu = (i18n.language || "ru").toLowerCase().startsWith("ru");
   const a = q.data;
@@ -808,6 +822,20 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   };
 
   if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
+  if (q.isError || !q.data) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button color="inherit" size="small" onClick={() => void q.refetch()}>
+            {t("common.retry")}
+          </Button>
+        }
+      >
+        {t("Ошибка загрузки")}
+      </Alert>
+    );
+  }
 
   const rawDeficits: AnyRec[] = q.data?.deficit || [];
   const deficits: AnyRec[] = fromProject
@@ -2271,6 +2299,7 @@ export function ProfilePage() {
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
     onSuccess: () => {
+      void clearMediaCaches();
       queryClient.clear();
       void navigate({ to: "/login" });
     },
