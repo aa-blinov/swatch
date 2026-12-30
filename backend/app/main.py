@@ -1,22 +1,20 @@
 import logging
 import os
 import sys
-import threading
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.errors import ApiError
-from app.database.models import Base, Collection, PinterestBoardLink, PinterestConnection
-from app.database.session import SessionLocal, engine
-from app.services.pinterest import is_configured as pinterest_is_configured
-from app.services.pinterest import is_public_board_link, sync_board_link, sync_public_board_link
+from app.database.models import Base
+from app.database.session import engine
+from app.services.pinterest_worker import start_pinterest_worker
 
 logger = logging.getLogger("swatch")
 if "pytest" not in sys.modules and not logger.handlers:
@@ -24,7 +22,6 @@ if "pytest" not in sys.modules and not logger.handlers:
     _handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s - %(message)s"))
     logger.addHandler(_handler)
     logger.setLevel(logging.INFO)
-_pinterest_stop = threading.Event()
 
 app = FastAPI(title="Swatch API", version="1.0.0")
 app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -34,37 +31,6 @@ if _settings.cors_origins:
         CORSMiddleware, allow_origins=_settings.cors_origins,
         allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(router, prefix="/api/v1")
-
-
-def _pinterest_sync_loop() -> None:
-    while not _pinterest_stop.wait(1800):
-        settings = get_settings()
-        try:
-            with SessionLocal() as db:
-                links = db.execute(
-                    select(PinterestBoardLink)
-                    .join(Collection, Collection.id == PinterestBoardLink.collection_id)
-                    .where(PinterestBoardLink.auto_sync.is_(True), ~Collection.archived)
-                ).scalars().all()
-                for link in links:
-                    try:
-                        if is_public_board_link(link):
-                            sync_public_board_link(db, link.user_id, link, limit=25)
-                        elif pinterest_is_configured(settings):
-                            conn = db.execute(
-                                select(PinterestConnection).where(PinterestConnection.user_id == link.user_id)
-                            ).scalar_one_or_none()
-                            if conn:
-                                sync_board_link(db, link.user_id, conn, link, settings, limit=25)
-                    except Exception as exc:
-                        logger.warning("Pinterest auto-sync failed for link %s: %s", link.id, exc)
-                        try:
-                            link.last_error = str(exc)[:240]
-                            db.commit()
-                        except Exception:
-                            db.rollback()
-        except Exception as exc:
-            logger.warning("Pinterest auto-sync loop error: %s", exc)
 
 
 @app.on_event("startup")
@@ -87,8 +53,7 @@ def _create_tables() -> None:
         for ddl in indexes:
             conn.execute(text(ddl))
     if "pytest" not in sys.modules and os.getenv("DISABLE_BACKGROUND_TASKS") != "1":
-        t = threading.Thread(target=_pinterest_sync_loop, daemon=True, name="pinterest-auto-sync")
-        t.start()
+        start_pinterest_worker()
 
 
 @app.get("/api/v1/health")

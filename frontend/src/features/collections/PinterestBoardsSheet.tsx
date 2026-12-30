@@ -25,7 +25,7 @@ export function PinterestBoardsSheet({
       footer={
         <Stack direction="row" justifyContent="flex-end" sx={{ width: "100%" }}>
           <Button variant="text" onClick={onClose}>
-            {t("Закрыть")}
+            {t("Готово")}
           </Button>
         </Stack>
       }

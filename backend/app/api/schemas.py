@@ -264,10 +264,12 @@ class PinterestLinkPatchIn(BaseModel):
 
 class PinterestSyncIn(BaseModel):
     limit: int = 20
+    background: bool = False
 
 
 class PinterestSyncAllIn(BaseModel):
     force: bool = False
+    background: bool = False
 
 
 class CollectionItemIn(BaseModel):

@@ -754,3 +754,197 @@ def test_pinterest_public_board_rss_fallback_drops_broken_e1_links_and_dedups_le
     col = auth_client.get(f"/api/v1/collections/{col_id}").json()
     assert len(col["items"]) == 1
     assert col["items"][0]["url"] == "https://www.pinterest.com/pin/665969863695646691/"
+
+
+def test_pinterest_background_sync_worker_completes_batches_and_endpoints_queue(
+    auth_client,
+    unconfigured_pinterest,
+    monkeypatch,
+):
+    from app.database.models import PinterestBoardLink
+    from app.services import pinterest_worker as worker
+
+    png = _make_png_bytes()
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_public_bytes",
+        lambda url, *, max_bytes=6 * 1024 * 1024, timeout=12: (
+            SAMPLE_PUBLIC_PIDGETS.encode("utf-8"),
+            "application/json",
+            url,
+        ),
+    )
+    monkeypatch.setattr(
+        pin_svc,
+        "_fetch_image_bytes",
+        lambda url, *, max_bytes=10 * 1024 * 1024, timeout=10: (png, "image/png"),
+    )
+
+    lk = auth_client.post(
+        "/api/v1/pinterest/public-links",
+        json={"url": "https://www.pinterest.com/anastasia/bg-worker-test/", "auto_sync": True},
+    )
+    assert lk.status_code == 200, lk.text
+    link_id = lk.json()["id"]
+    col_id = lk.json()["collection_id"]
+    link_uuid = uuid.UUID(link_id)
+
+    # Имитируем многопачечный sync_board_to_completion (limit=1 -> 2 пачки по 1 пину)
+    monkeypatch.setattr(worker, "BATCH_LIMIT", 1)
+    added = worker.sync_board_to_completion(link_uuid, max_batches=5)
+    assert added == 2
+    assert worker.is_link_syncing(link_uuid) is False
+
+    with SessionLocal() as db:
+        row = db.get(PinterestBoardLink, link_uuid)
+        assert row is not None and row.last_synced_at is not None
+
+    cols = auth_client.get("/api/v1/collections").json()
+    target_col = next(c for c in cols if c["id"] == col_id)
+    assert target_col["pinterest_syncing"] is False
+    col_detail = auth_client.get(f"/api/v1/collections/{col_id}").json()
+    assert col_detail["pinterest_syncing"] is False
+
+    # Имитируем запущенный воркер и проверяем неблокирующую постановку в очередь
+    from app.api import routes as api_routes
+
+    queued_calls: list[uuid.UUID] = []
+    monkeypatch.setattr(api_routes, "is_worker_running", lambda: True)
+    monkeypatch.setattr(api_routes, "enqueue_board_sync", lambda lid: (queued_calls.append(lid) or True))
+    monkeypatch.setattr(api_routes, "enqueue_boards_sync", lambda lids: (queued_calls.extend(lids) or len(lids)))
+
+    r_single = auth_client.post(
+        f"/api/v1/pinterest/links/{link_id}/sync",
+        json={"background": True},
+    )
+    assert r_single.status_code == 200, r_single.text
+    assert r_single.json()["queued"] is True
+    assert r_single.json()["sync_in_progress"] is True
+    assert link_uuid in queued_calls
+
+    queued_calls.clear()
+    r_all = auth_client.post(
+        "/api/v1/pinterest/sync-all",
+        json={"force": True, "background": True},
+    )
+    assert r_all.status_code == 200, r_all.text
+    assert r_all.json()["queued"] >= 1
+    assert r_all.json()["sync_in_progress"] is True
+    assert link_uuid in queued_calls
+
+
+def test_cleanup_broken_e1_migration_logic(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from sqlalchemy import create_engine, text
+
+    db_file = tmp_path / "mig_test.db"
+    db_url = f"sqlite:///{db_file}"
+    env = {**os.environ, "DATABASE_URL": db_url}
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # Доходим до ревизии ДО миграции очистки
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "a1b2c3d4e5f6"],
+        cwd=backend_dir,
+        env=env,
+        check=True,
+    )
+
+    eng = create_engine(db_url)
+    uid = uuid.uuid4().hex
+    cid = uuid.uuid4().hex
+    lid = uuid.uuid4().hex
+    m_bad1 = uuid.uuid4().hex
+    m_bad2 = uuid.uuid4().hex
+    m_good = uuid.uuid4().hex
+    m_manual = uuid.uuid4().hex
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, username, password_hash, display_name, version) "
+                "VALUES (:id, 'wife', 'hash', 'Wife', 1)"
+            ),
+            {"id": uid},
+        )
+        for mid in (m_bad1, m_bad2, m_good, m_manual):
+            conn.execute(
+                text(
+                    "INSERT INTO media_assets (id, user_id, filename, thumb_filename, original_name, "
+                    "mime, kind, width, height, size_bytes, owner_type, owner_id, sort_order) "
+                    "VALUES (:id, :uid, 'f.jpg', 't.jpg', 'f.jpg', 'image/jpeg', 'image', "
+                    "100, 100, 10, 'collection', :cid, 0)"
+                ),
+                {"id": mid, "uid": uid, "cid": cid},
+            )
+        conn.execute(
+            text(
+                "INSERT INTO collections (id, user_id, name, description, tags, cover_media_id, archived, version) "
+                "VALUES (:id, :uid, 'Выкройки', '', '[]', :cover, 0, 1)"
+            ),
+            {"id": cid, "uid": uid, "cover": m_bad1},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO pinterest_board_links (id, user_id, board_id, board_name, board_privacy, "
+                "board_url, collection_id, auto_sync, last_synced_at, last_sync_count, last_error) "
+                "VALUES (:id, :uid, 'public:wife/test', 'Test', 'PUBLIC', "
+                "'https://www.pinterest.com/wife/test/', :cid, 1, '2026-12-30 08:00:00', 25, '')"
+            ),
+            {"id": lid, "uid": uid, "cid": cid},
+        )
+        items_seed = [
+            (uuid.uuid4().hex, m_bad1, "https://www.pinterest.com/pin/e1_Abc123/", 0),
+            (uuid.uuid4().hex, m_bad2, "https://www.pinterest.com/pin/e1_Def456/", 1),
+            (uuid.uuid4().hex, m_good, "https://www.pinterest.com/pin/123456789/", 2),
+            (uuid.uuid4().hex, m_manual, "", 3),
+        ]
+        for iid, mid, url, order in items_seed:
+            conn.execute(
+                text(
+                    "INSERT INTO collection_items (id, user_id, collection_id, kind, media_id, "
+                    "url, title, text, sort_order) "
+                    "VALUES (:id, :uid, :cid, 'media', :mid, :url, '', '', :ord)"
+                ),
+                {"id": iid, "uid": uid, "cid": cid, "mid": mid, "url": url, "ord": order},
+            )
+        for pid in ("deadbeef1234567890abcdef", "123456789"):
+            conn.execute(
+                text(
+                    "INSERT INTO pinterest_synced_pins (id, user_id, link_id, pin_id) "
+                    "VALUES (:id, :uid, :lid, :pid)"
+                ),
+                {"id": uuid.uuid4().hex, "uid": uid, "lid": lid, "pid": pid},
+            )
+
+    # Применяем b2c3d4e5f6a7
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=backend_dir,
+        env=env,
+        check=True,
+    )
+
+    with eng.begin() as conn:
+        remaining_urls = [
+            r[0]
+            for r in conn.execute(
+                text("SELECT url FROM collection_items ORDER BY sort_order")
+            ).fetchall()
+        ]
+        assert remaining_urls == ["https://www.pinterest.com/pin/123456789/", ""]
+        cover = conn.execute(text("SELECT cover_media_id FROM collections")).scalar_one()
+        assert cover is None
+        remaining_pins = [
+            r[0]
+            for r in conn.execute(text("SELECT pin_id FROM pinterest_synced_pins")).fetchall()
+        ]
+        assert remaining_pins == ["123456789"]
+        last_synced, last_count = conn.execute(
+            text("SELECT last_synced_at, last_sync_count FROM pinterest_board_links")
+        ).one()
+        assert last_synced is None
+        assert last_count == 0
+    eng.dispose()

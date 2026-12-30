@@ -24,7 +24,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { del, get, patch, post } from "../../lib/api";
@@ -45,6 +45,7 @@ export interface PinterestLinkItem {
   last_synced_at: string | null;
   last_sync_count: number;
   last_error: string;
+  sync_in_progress?: boolean;
   source?: "public_url" | "oauth";
 }
 
@@ -78,7 +79,35 @@ interface SyncResponse {
   added: number;
   skipped: number;
   has_more: boolean;
-  last_synced_at: string;
+  queued?: boolean;
+  sync_in_progress?: boolean;
+  last_synced_at: string | null;
+}
+
+function extractPinterestUrls(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const matches = trimmed.match(/https?:\/\/\S+/gi);
+    const candidates = matches
+      ? matches.map((m) => m.replace(/[.,);>\]"']+$/, ""))
+      : [trimmed];
+    for (const c of candidates) {
+      if (!c) continue;
+      if (/(?:pinterest\.|pin\.it)/i.test(c) || matches) {
+        if (!seen.has(c)) {
+          seen.add(c);
+          out.push(c);
+        }
+      } else if (!seen.has(c)) {
+        seen.add(c);
+        out.push(c);
+      }
+    }
+  }
+  return out;
 }
 
 export async function syncPinterestLinkLoop(
@@ -138,10 +167,14 @@ export function PinterestIntegrationPanel({
   const [syncingLinkId, setSyncingLinkId] = useState<string | null>(null);
   const [syncProgressCount, setSyncProgressCount] = useState(0);
   const [boardQuery, setBoardQuery] = useState("");
+  const [linkedQuery, setLinkedQuery] = useState("");
+  const [syncAllBusy, setSyncAllBusy] = useState(false);
 
   const statusQ = useQuery({
     queryKey: ["pinterest-status"],
     queryFn: () => get<PinterestStatusResponse>("/api/v1/pinterest/status"),
+    refetchInterval: (q) =>
+      q.state.data?.links?.some((lk) => lk.sync_in_progress) ? 3000 : false,
   });
 
   const boardsQ = useQuery({
@@ -156,8 +189,34 @@ export function PinterestIntegrationPanel({
     () => (status?.links || []).filter((lk) => !isUnlinkPending(`pin-link:${lk.id}`)),
     [status?.links, isUnlinkPending],
   );
+  const filteredVisibleLinks = useMemo(() => {
+    const q = linkedQuery.trim().toLocaleLowerCase();
+    if (!q) return visibleLinks;
+    return visibleLinks.filter((lk) =>
+      `${lk.board_name} ${lk.collection_name}`.toLocaleLowerCase().includes(q),
+    );
+  }, [visibleLinks, linkedQuery]);
+  const prevSyncSignatureRef = useRef<string>("");
+  useEffect(() => {
+    const sig = visibleLinks
+      .map((lk) => `${lk.id}:${lk.sync_in_progress ? 1 : 0}:${lk.last_synced_at || ""}:${lk.last_sync_count}`)
+      .join("|");
+    if (prevSyncSignatureRef.current && prevSyncSignatureRef.current !== sig) {
+      void qc.invalidateQueries({ queryKey: ["collections"] });
+      for (const lk of visibleLinks) {
+        if (!lk.sync_in_progress && lk.last_synced_at) {
+          void qc.invalidateQueries({ queryKey: ["collection", lk.collection_id] });
+        }
+      }
+    }
+    prevSyncSignatureRef.current = sig;
+  }, [visibleLinks, qc]);
   const linkedBoardIds = useMemo(
     () => new Set(visibleLinks.map((lk) => lk.board_id)),
+    [visibleLinks],
+  );
+  const anySyncInProgress = useMemo(
+    () => visibleLinks.some((lk) => lk.sync_in_progress),
     [visibleLinks],
   );
 
@@ -169,47 +228,60 @@ export function PinterestIntegrationPanel({
   }, [boardsQ.data, linkedBoardIds, boardQuery]);
 
   const connectPublicBoard = async () => {
-    const url = publicUrl.trim();
-    if (!url) {
+    const urls = extractPinterestUrls(publicUrl);
+    if (!urls.length) {
       setPublicError(t("Вставьте ссылку на публичную доску Pinterest"));
       return;
     }
     setPublicError("");
     setPublicBusy(true);
-    setSyncProgressCount(0);
+    const createdList: PinterestLinkItem[] = [];
+    const failedLines: string[] = [];
+    let lastErrorMessage = "";
     try {
-      const created = await post<PinterestLinkItem>("/api/v1/pinterest/public-links", {
-        url,
-        auto_sync: true,
-      });
-      setPublicUrl("");
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
-        qc.invalidateQueries({ queryKey: ["collections"] }),
-      ]);
-      setSyncingLinkId(created.id);
-      const res = await syncPinterestLinkLoop(created.id, (n) => setSyncProgressCount(n));
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
-        qc.invalidateQueries({ queryKey: ["collections"] }),
-        qc.invalidateQueries({ queryKey: ["collection", created.collection_id] }),
-      ]);
-      toast(
-        t("Доска «{{name}}» добавлена в «Идеи» ({{count}})", {
-          name: created.board_name,
-          count: pinCountLabel(res.added),
-        }),
-      );
-    } catch (e) {
-      setPublicError(
-        e instanceof Error && e.message
-          ? e.message
-          : t("Не удалось подключить доску — проверьте, что она публичная и ссылка верная."),
-      );
+      for (const url of urls) {
+        try {
+          const created = await post<PinterestLinkItem>("/api/v1/pinterest/public-links", {
+            url,
+            auto_sync: true,
+          });
+          createdList.push(created);
+        } catch (e) {
+          failedLines.push(url);
+          lastErrorMessage =
+            e instanceof Error && e.message
+              ? e.message
+              : t("Не удалось подключить доску — проверьте, что она публичная и ссылка верная.");
+        }
+      }
+      if (createdList.length > 0) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
+          qc.invalidateQueries({ queryKey: ["collections"] }),
+        ]);
+        toast(
+          createdList.length === 1
+            ? t("Доска «{{name}}» добавлена — пины загружаются в фоне", {
+                name: createdList[0].board_name,
+              })
+            : t("Добавлено досок: {{count}} — пины загружаются в фоне", {
+                count: createdList.length,
+              }),
+        );
+      }
+      setPublicUrl(failedLines.join("\n"));
+      if (failedLines.length > 0) {
+        setPublicError(
+          failedLines.length === 1
+            ? lastErrorMessage
+            : t("Не удалось подключить {{count}} из {{total}}. Проверьте оставшиеся ссылки.", {
+                count: failedLines.length,
+                total: urls.length,
+              }),
+        );
+      }
     } finally {
       setPublicBusy(false);
-      setSyncingLinkId(null);
-      setSyncProgressCount(0);
     }
   };
 
@@ -253,6 +325,20 @@ export function PinterestIntegrationPanel({
     setSyncingLinkId(linkId);
     setSyncProgressCount(0);
     try {
+      const queuedRes = await post<SyncResponse>(`/api/v1/pinterest/links/${linkId}/sync`, {
+        background: true,
+      });
+      if (queuedRes.queued) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
+          qc.invalidateQueries({ queryKey: ["collections"] }),
+          ...(queuedRes.collection_id
+            ? [qc.invalidateQueries({ queryKey: ["collection", queuedRes.collection_id] })]
+            : []),
+        ]);
+        toast(t("Синхронизация запущена в фоне"));
+        return;
+      }
       const res = await syncPinterestLinkLoop(linkId, (n) => setSyncProgressCount(n));
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
@@ -274,9 +360,27 @@ export function PinterestIntegrationPanel({
     }
   };
 
+  const runSyncAll = async () => {
+    setSyncAllBusy(true);
+    try {
+      await post<{ queued?: number }>("/api/v1/pinterest/sync-all", {
+        force: true,
+        background: true,
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
+        qc.invalidateQueries({ queryKey: ["collections"] }),
+      ]);
+      toast(t("Фоновая синхронизация запущена для всех досок"));
+    } catch (e) {
+      toastError(e, t("Не удалось запустить синхронизацию"));
+    } finally {
+      setSyncAllBusy(false);
+    }
+  };
+
   const linkBoard = async (board: PinterestBoardItem) => {
     setLinkingBoardId(board.id);
-    setSyncProgressCount(0);
     try {
       const created = await post<PinterestLinkItem>("/api/v1/pinterest/links", {
         board_id: board.id,
@@ -289,27 +393,13 @@ export function PinterestIntegrationPanel({
         qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
         qc.invalidateQueries({ queryKey: ["pinterest-boards"] }),
         qc.invalidateQueries({ queryKey: ["collections"] }),
-      ]);
-      setSyncingLinkId(created.id);
-      const res = await syncPinterestLinkLoop(created.id, (n) => setSyncProgressCount(n));
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
-        qc.invalidateQueries({ queryKey: ["pinterest-boards"] }),
-        qc.invalidateQueries({ queryKey: ["collections"] }),
         qc.invalidateQueries({ queryKey: ["collection", created.collection_id] }),
       ]);
-      toast(
-        t("Доска «{{name}}» добавлена в «Идеи» ({{count}})", {
-          name: board.name,
-          count: pinCountLabel(res.added),
-        }),
-      );
+      toast(t("Доска «{{name}}» добавлена — пины загружаются в фоне", { name: board.name }));
     } catch (e) {
       toastError(e, t("Не удалось подключить доску"));
     } finally {
       setLinkingBoardId(null);
-      setSyncingLinkId(null);
-      setSyncProgressCount(0);
     }
   };
 
@@ -373,25 +463,28 @@ export function PinterestIntegrationPanel({
     <Stack spacing={2.5}>
       {/* Основной сценарий без настроек: публичная доска по ссылке */}
       <Stack spacing={1.5}>
-        <Typography variant="body2" color="text.secondary">
-          {t("Вставьте ссылку на публичную доску Pinterest — она появится отдельной идеей, а новые пины будут подтягиваться автоматически каждые 30 минут.")}
-        </Typography>
         <TextField
-          label={t("Ссылка на публичную доску Pinterest")}
-          placeholder="https://pinterest.com/username/board/"
+          label={t("Ссылки на публичные доски Pinterest")}
+          placeholder={t("https://pin.it/… (можно несколько, каждую с новой строки)")}
           value={publicUrl}
+          multiline
+          minRows={1}
+          maxRows={4}
           onChange={(e) => {
             setPublicUrl(e.target.value);
             if (publicError) setPublicError("");
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !publicBusy && publicUrl.trim()) {
+            if (e.key === "Enter" && !e.shiftKey && !publicUrl.includes("\n") && !publicBusy && publicUrl.trim()) {
               e.preventDefault();
               void connectPublicBoard();
             }
           }}
           error={Boolean(publicError)}
-          helperText={publicError || undefined}
+          helperText={
+            publicError ||
+            t("Вставьте одну или несколько ссылок (каждую с новой строки) — доски сразу появятся в «Идеях», а пины загрузятся в фоне.")
+          }
           size="small"
           fullWidth
         />
@@ -399,20 +492,18 @@ export function PinterestIntegrationPanel({
           <Stack spacing={0.5}>
             <LinearProgress sx={{ height: 6, borderRadius: 99 }} />
             <Typography variant="caption" color="text.secondary">
-              {syncProgressCount > 0
-                ? t("Загружено: {{count}}…", { count: pinCountLabel(syncProgressCount) })
-                : t("Проверяем доску и загружаем пины…")}
+              {t("Проверяем доски и ставим в очередь…")}
             </Typography>
           </Stack>
         )}
         <Stack direction="row" spacing={1} justifyContent="flex-end">
           <Button
             variant="contained"
-            disabled={publicBusy || Boolean(syncingLinkId) || !publicUrl.trim()}
+            disabled={publicBusy || !publicUrl.trim()}
             startIcon={publicBusy ? <CircularProgress size={16} color="inherit" /> : undefined}
             onClick={() => void connectPublicBoard()}
           >
-            {publicBusy ? t("Подключаем…") : t("Подключить доску")}
+            {publicBusy ? t("Подключаем…") : t("Подключить")}
           </Button>
         </Stack>
       </Stack>
@@ -421,11 +512,43 @@ export function PinterestIntegrationPanel({
       {visibleLinks.length > 0 && (
         <Stack spacing={1.25}>
           <Divider />
-          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            {t("Подключённые доски")}
-          </Typography>
-          {visibleLinks.map((lk) => {
-            const isSyncing = syncingLinkId === lk.id;
+          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              {`${t("Подключённые доски")} (${visibleLinks.length})`}
+            </Typography>
+            {visibleLinks.length >= 2 && (
+              <Button
+                size="small"
+                variant="text"
+                disabled={syncAllBusy || anySyncInProgress}
+                startIcon={syncAllBusy ? <CircularProgress size={14} color="inherit" /> : <SyncIcon fontSize="small" />}
+                onClick={() => void runSyncAll()}
+                sx={{ whiteSpace: "nowrap" }}
+              >
+                {t("Обновить все")}
+              </Button>
+            )}
+          </Stack>
+          {visibleLinks.length > 5 && (
+            <TextField
+              size="small"
+              placeholder={t("Поиск среди подключённых досок…")}
+              value={linkedQuery}
+              onChange={(e) => setLinkedQuery(e.target.value)}
+              fullWidth
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" color="action" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+            />
+          )}
+          {filteredVisibleLinks.map((lk) => {
+            const isSyncing = syncingLinkId === lk.id || Boolean(lk.sync_in_progress);
             const syncTime = formatSyncTime(lk.last_synced_at);
             const isPublicLink = lk.source === "public_url" || lk.board_id.startsWith("public:");
             return (
@@ -476,12 +599,14 @@ export function PinterestIntegrationPanel({
                   </Stack>
 
                   <Typography variant="caption" color="text.secondary">
-                    {lk.last_synced_at
-                      ? t("Обновлено {{date}}, добавлено: {{count}}", {
-                          date: syncTime,
-                          count: pinCountLabel(lk.last_sync_count),
-                        })
-                      : t("Ожидает первой синхронизации")}
+                    {lk.sync_in_progress
+                      ? t("Синхронизируется в фоне…")
+                      : lk.last_synced_at
+                        ? t("Обновлено {{date}}, добавлено: {{count}}", {
+                            date: syncTime,
+                            count: pinCountLabel(lk.last_sync_count),
+                          })
+                        : t("Ожидает первой синхронизации")}
                   </Typography>
 
                   {lk.last_error && (
@@ -494,9 +619,9 @@ export function PinterestIntegrationPanel({
                     <Stack spacing={0.5}>
                       <LinearProgress sx={{ height: 6, borderRadius: 99 }} />
                       <Typography variant="caption" color="text.secondary">
-                        {syncProgressCount > 0
+                        {syncProgressCount > 0 && syncingLinkId === lk.id
                           ? t("Загружено: {{count}}…", { count: pinCountLabel(syncProgressCount) })
-                          : t("Проверяем новые пины…")}
+                          : t("Синхронизируется в фоне…")}
                       </Typography>
                     </Stack>
                   )}
@@ -536,6 +661,11 @@ export function PinterestIntegrationPanel({
               </Box>
             );
           })}
+          {filteredVisibleLinks.length === 0 && linkedQuery.trim() && (
+            <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 1.5 }}>
+              {t("Ничего не найдено")}
+            </Typography>
+          )}
         </Stack>
       )}
 

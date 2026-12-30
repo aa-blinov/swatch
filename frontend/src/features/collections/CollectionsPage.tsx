@@ -24,6 +24,7 @@ import Card from "@mui/material/Card";
 import CardActionArea from "@mui/material/CardActionArea";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
 import FormControl from "@mui/material/FormControl";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
@@ -132,7 +133,12 @@ export function CollectionsPage() {
     queryKey: ["pinterest-status"],
     queryFn: () => get<PinterestStatusResponse>("/api/v1/pinterest/status"),
     staleTime: 60_000,
+    refetchInterval: (q) =>
+      q.state.data?.links?.some((lk) => lk.sync_in_progress) ? 3000 : false,
   });
+
+  const linkedBoardsCount = (pinStatusQ.data?.links || []).length;
+  const syncingBoardsCount = (pinStatusQ.data?.links || []).filter((lk) => lk.sync_in_progress).length;
 
   useEffect(() => {
     const st = pinStatusQ.data;
@@ -147,11 +153,14 @@ export function CollectionsPage() {
     );
     if (!hasStale) return;
     lastPinterestAutoSyncMs = nowMs;
-    void post<{ added?: number }>("/api/v1/pinterest/sync-all", { force: false })
+    void post<{ queued?: number; added?: number }>("/api/v1/pinterest/sync-all", {
+      force: false,
+      background: true,
+    })
       .then((res) => {
-        if (res?.added && res.added > 0) {
-          void qc.invalidateQueries({ queryKey: ["collections"] });
+        if ((res?.queued && res.queued > 0) || (res?.added && res.added > 0)) {
           void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
+          void qc.invalidateQueries({ queryKey: ["collections"] });
         }
       })
       .catch(() => {});
@@ -160,7 +169,24 @@ export function CollectionsPage() {
   const query = useQuery({
     queryKey: ["collections"],
     queryFn: () => get<AnyRec[]>("/api/v1/collections"),
+    refetchInterval: syncingBoardsCount > 0 ? 3000 : false,
   });
+
+  const syncAllBoards = async () => {
+    try {
+      await post<{ queued?: number }>("/api/v1/pinterest/sync-all", {
+        force: true,
+        background: true,
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
+        qc.invalidateQueries({ queryKey: ["collections"] }),
+      ]);
+      toast(t("Синхронизация досок запущена в фоне"));
+    } catch {
+      toast(t("Не удалось запустить синхронизацию"), "error");
+    }
+  };
 
   const visible = useMemo(() => {
     const list = [...(query.data || [])];
@@ -195,14 +221,30 @@ export function CollectionsPage() {
             {t("Доски вдохновения — ткани со склада здесь не откладываются")}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+        <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0 }}>
+          {linkedBoardsCount > 0 && (
+            <IconButton
+              aria-label={t("Синхронизировать все доски Pinterest")}
+              title={t("Синхронизировать все доски Pinterest")}
+              disabled={syncingBoardsCount > 0}
+              onClick={() => void syncAllBoards()}
+              sx={{ bgcolor: theme.md3.surfaceContainerLow }}
+            >
+              {syncingBoardsCount > 0 ? <CircularProgress size={18} /> : <SyncIcon fontSize="small" />}
+            </IconButton>
+          )}
           <Button
             variant="outlined"
             size={isDesktop ? "medium" : "small"}
+            startIcon={<AddIcon fontSize="small" />}
             onClick={() => setPinterestOpen(true)}
             sx={{ whiteSpace: "nowrap" }}
           >
-            {isDesktop ? t("Доски Pinterest") : t("Pinterest")}
+            {isDesktop
+              ? linkedBoardsCount > 0
+                ? t("Доски Pinterest ({{count}})", { count: linkedBoardsCount })
+                : t("Доска Pinterest")
+              : t("Pinterest")}
           </Button>
           {isDesktop && (
             <Button
@@ -249,6 +291,24 @@ export function CollectionsPage() {
         </FormControl>
       </Stack>
 
+      {syncingBoardsCount > 0 && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderRadius: "12px",
+            bgcolor: theme.md3.surfaceContainerLow,
+          }}
+        >
+          <Stack spacing={0.5}>
+            <Typography variant="caption" color="text.secondary">
+              {t("Синхронизация Pinterest в фоне…")}
+            </Typography>
+            <LinearProgress sx={{ height: 4, borderRadius: 99 }} />
+          </Stack>
+        </Box>
+      )}
+
       {query.isPending ? (
         <Grid container spacing={1.5}>
           {[0, 1, 2, 3].map((i) => (
@@ -288,9 +348,14 @@ export function CollectionsPage() {
                 {t("Сбросить")}
               </Button>
             ) : (
-              <Button variant="contained" onClick={() => setOpen(true)}>
-                {t("Добавить идею")}
-              </Button>
+              <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                <Button variant="outlined" onClick={() => setPinterestOpen(true)}>
+                  {t("Доска Pinterest")}
+                </Button>
+                <Button variant="contained" onClick={() => setOpen(true)}>
+                  {t("Добавить идею")}
+                </Button>
+              </Stack>
             )
           }
         />
@@ -403,6 +468,20 @@ export function CollectionsPage() {
                             }}
                           />
                         )}
+                        {c.pinterest_syncing && (
+                          <Chip
+                            size="small"
+                            icon={<CircularProgress size={10} color="inherit" />}
+                            label={t("Обновляется…")}
+                            sx={{
+                              height: 18,
+                              fontSize: "0.625rem",
+                              fontWeight: 600,
+                              bgcolor: theme.md3.primaryContainer,
+                              color: theme.md3.onPrimaryContainer,
+                            }}
+                          />
+                        )}
                       </Stack>
                     </CardContent>
                   </CardActionArea>
@@ -483,6 +562,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["collection", id],
     queryFn: () => get<AnyRec>(`/api/v1/collections/${id}`),
+    refetchInterval: (q) => (q.state.data?.pinterest_syncing ? 3000 : false),
   });
   const c = query.data;
 
@@ -622,6 +702,19 @@ export function CollectionDetailPage({ id }: { id: string }) {
     if (!c.pinterest_link_id || syncingPinterest) return;
     setSyncingPinterest(true);
     try {
+      const queuedRes = await post<{ queued?: boolean; added?: number }>(
+        `/api/v1/pinterest/links/${c.pinterest_link_id}/sync`,
+        { background: true },
+      );
+      if (queuedRes.queued) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["collection", id] }),
+          qc.invalidateQueries({ queryKey: ["collections"] }),
+          qc.invalidateQueries({ queryKey: ["pinterest-status"] }),
+        ]);
+        toast(t("Синхронизация запущена в фоне"));
+        return;
+      }
       const res = await syncPinterestLinkLoop(String(c.pinterest_link_id));
       invalidate();
       await qc.invalidateQueries({ queryKey: ["pinterest-status"] });
@@ -780,12 +873,12 @@ export function CollectionDetailPage({ id }: { id: string }) {
           {c.pinterest_link_id && (
             <Button
               variant="outlined"
-              disabled={syncingPinterest}
-              startIcon={<SyncIcon />}
+              disabled={syncingPinterest || Boolean(c.pinterest_syncing)}
+              startIcon={c.pinterest_syncing ? <CircularProgress size={16} color="inherit" /> : <SyncIcon />}
               onClick={() => void syncLinkedBoard()}
               sx={{ whiteSpace: "nowrap" }}
             >
-              {syncingPinterest ? t("Синхронизация…") : t("Синхронизировать")}
+              {syncingPinterest || c.pinterest_syncing ? t("Синхронизация…") : t("Синхронизировать")}
             </Button>
           )}
           {isDesktop && (
@@ -818,6 +911,24 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
         </Stack>
       </Stack>
+
+      {c.pinterest_syncing && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderRadius: "12px",
+            bgcolor: theme.md3.surfaceContainerLow,
+          }}
+        >
+          <Stack spacing={0.5}>
+            <Typography variant="caption" color="text.secondary">
+              {t("Загружаем пины из Pinterest в фоне…")}
+            </Typography>
+            <LinearProgress sx={{ height: 4, borderRadius: 99 }} />
+          </Stack>
+        </Box>
+      )}
 
       {visibleItems.length === 0 ? (
         <EmptyState

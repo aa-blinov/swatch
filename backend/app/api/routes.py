@@ -132,6 +132,13 @@ from app.services.pinterest import (
     sync_public_board_link,
 )
 from app.services.pinterest import is_configured as pinterest_is_configured
+from app.services.pinterest_worker import (
+    enqueue_board_sync,
+    enqueue_boards_sync,
+    get_link_lock,
+    is_link_syncing,
+    is_worker_running,
+)
 from app.services.projects import (
     change_status,
     complete_project,
@@ -2500,6 +2507,7 @@ def collections_extra_bulk(db: Session, user_id: uuid.UUID, collections: list[Co
             "pinterest_url": (link.board_url or None) if link else None,
             "pinterest_auto_sync": bool(link.auto_sync) if link else None,
             "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
+            "pinterest_syncing": bool(link and is_link_syncing(link.id)),
             "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
         }
     return out
@@ -2590,6 +2598,7 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
         "pinterest_url": (link.board_url or None) if link else None,
         "pinterest_auto_sync": bool(link.auto_sync) if link else None,
         "pinterest_last_synced_at": link.last_synced_at.isoformat() if (link and link.last_synced_at) else None,
+        "pinterest_syncing": bool(link and is_link_syncing(link.id)),
         "cover_url": primary_media_url(db, c.cover_media_id) or (thumb_urls[0] if thumb_urls else None),
     }
     return {**ser(c, col_extra), "items": out_items}
@@ -2685,6 +2694,7 @@ def _serialize_pinterest_link(db: Session, link: PinterestBoardLink) -> dict:
         "last_synced_at": link.last_synced_at.isoformat() if link.last_synced_at else None,
         "last_sync_count": int(link.last_sync_count or 0),
         "last_error": link.last_error or "",
+        "sync_in_progress": is_link_syncing(link.id),
         "source": "public_url" if is_public_board_link(link) else "oauth",
     }
 
@@ -2887,6 +2897,7 @@ def pinterest_create_link(
             col.archived = False
         existing.updated_at = datetime.now(UTC)
         db.commit()
+        enqueue_board_sync(existing.id)
         return _serialize_pinterest_link(db, existing)
 
     name = (body.collection_name or body.board_name or "Доска Pinterest").strip()[:200]
@@ -2904,6 +2915,7 @@ def pinterest_create_link(
     )
     db.add(link)
     db.commit()
+    enqueue_board_sync(link.id)
     return _serialize_pinterest_link(db, link)
 
 
@@ -2930,6 +2942,7 @@ def pinterest_create_public_link(
             col.archived = False
         existing.updated_at = datetime.now(UTC)
         db.commit()
+        enqueue_board_sync(existing.id)
         return _serialize_pinterest_link(db, existing)
 
     name = (body.collection_name or board_title or "Доска Pinterest").strip()[:200]
@@ -2947,6 +2960,7 @@ def pinterest_create_public_link(
     )
     db.add(link)
     db.commit()
+    enqueue_board_sync(link.id)
     return _serialize_pinterest_link(db, link)
 
 
@@ -2991,14 +3005,26 @@ def pinterest_sync_link(
     user: User = Depends(get_current_user),
 ):
     link = own(db, PinterestBoardLink, user.id, link_id, "Привязка доски")
+    if body and body.background and enqueue_board_sync(link.id):
+        return {
+            "link_id": str(link.id),
+            "collection_id": str(link.collection_id),
+            "queued": True,
+            "added": 0,
+            "skipped": 0,
+            "has_more": False,
+            "sync_in_progress": True,
+            "last_synced_at": link.last_synced_at.isoformat() if link.last_synced_at else None,
+        }
     limit = max(1, min(50, int(body.limit if body else 20)))
-    if is_public_board_link(link):
-        return sync_public_board_link(db, user.id, link, limit=limit)
-    settings = get_settings()
-    conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
-    if not conn:
-        raise err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400)
-    return sync_board_link(db, user.id, conn, link, settings, limit=limit)
+    with get_link_lock(link.id):
+        if is_public_board_link(link):
+            return sync_public_board_link(db, user.id, link, limit=limit)
+        settings = get_settings()
+        conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
+        if not conn:
+            raise err("pinterest_not_connected", "Сначала подключите аккаунт Pinterest", 400)
+        return sync_board_link(db, user.id, conn, link, settings, limit=limit)
 
 
 @router.post("/pinterest/sync-all")
@@ -3010,12 +3036,31 @@ def pinterest_sync_all(
     settings = get_settings()
     conn = db.execute(select(PinterestConnection).where(PinterestConnection.user_id == user.id)).scalar_one_or_none()
     force = bool(body.force) if body else False
+    background = bool(body.background) if body else False
     now = datetime.now(UTC)
     links = db.execute(
         select(PinterestBoardLink)
         .where(PinterestBoardLink.user_id == user.id, PinterestBoardLink.auto_sync)
         .order_by(PinterestBoardLink.last_synced_at.asc().nullsfirst())
     ).scalars().all()
+    if background and is_worker_running():
+        eligible = []
+        for lk in links:
+            col = db.get(Collection, lk.collection_id)
+            if not col or col.archived:
+                continue
+            if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=10):
+                continue
+            if is_public_board_link(lk) or (conn and pinterest_is_configured(settings)):
+                eligible.append(lk)
+        queued = enqueue_boards_sync([lk.id for lk in eligible])
+        return {
+            "queued": queued,
+            "synced": 0,
+            "added": 0,
+            "sync_in_progress": queued > 0 or any(is_link_syncing(lk.id) for lk in links),
+            "results": [],
+        }
     results = []
     total_added = 0
     for lk in links:
@@ -3025,12 +3070,13 @@ def pinterest_sync_all(
         if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=10):
             continue
         try:
-            if is_public_board_link(lk):
-                res = sync_public_board_link(db, user.id, lk, limit=15)
-            elif conn and pinterest_is_configured(settings):
-                res = sync_board_link(db, user.id, conn, lk, settings, limit=15)
-            else:
-                continue
+            with get_link_lock(lk.id):
+                if is_public_board_link(lk):
+                    res = sync_public_board_link(db, user.id, lk, limit=15)
+                elif conn and pinterest_is_configured(settings):
+                    res = sync_board_link(db, user.id, conn, lk, settings, limit=15)
+                else:
+                    continue
             results.append(res)
             total_added += int(res.get("added") or 0)
         except Exception as exc:
