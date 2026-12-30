@@ -63,9 +63,6 @@ export default defineConfig({
           if (id.includes("node_modules/@material/material-color-utilities")) {
             return "color-utils";
           }
-          if (id.includes("/src/features/")) {
-            return "app-pages";
-          }
           if (
             id.includes("node_modules/react/") ||
             id.includes("node_modules/react-dom/") ||

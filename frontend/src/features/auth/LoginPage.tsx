@@ -18,11 +18,10 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 
 import { Logo } from "../../components/Logo";
 import { get, post, type AnyRec } from "../../lib/api";
-import i18n, { changeLanguage } from "../../lib/i18n";
+import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 
 type AuthMode = "login" | "register" | "reset-request" | "reset-confirm";
 

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 from fastapi import Depends, Request
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import err
 from app.database.models import User, UserSession
@@ -16,15 +16,17 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not token:
         raise err("unauthorized", "Требуется вход", 401)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    session = db.execute(select(UserSession).where(
-        UserSession.token_hash == token_hash)).scalar_one_or_none()
-    if not session:
+    row = db.execute(
+        select(UserSession, User)
+        .join(User, User.id == UserSession.user_id)
+        .options(joinedload(User.settings))
+        .where(UserSession.token_hash == token_hash)
+    ).first()
+    if not row:
         raise err("unauthorized", "Сессия недействительна", 401)
+    session, user = row
     if aware(session.expires_at) < datetime.now(UTC):
         raise err("unauthorized", "Сессия истекла", 401)
-    user = db.get(User, session.user_id)
-    if not user:
-        raise err("unauthorized", "Пользователь не найден", 401)
     request.state.session = session
     return user
 

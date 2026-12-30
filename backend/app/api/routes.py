@@ -238,9 +238,9 @@ def _rate_limit_hit(key: str) -> None:
 @router.get("/auth/state")
 def auth_state(db: Session = Depends(get_db)):
     settings = get_settings()
-    count = db.execute(select(func.count(User.id))).scalar_one()
+    has_user = db.execute(select(User.id).limit(1)).scalar_one_or_none() is not None
     return {
-        "needs_setup": count == 0,
+        "needs_setup": not has_user,
         "allow_registration": settings.allow_registration,
         "password_reset_enabled": bool(settings.smtp_enabled and settings.smtp_host),
     }

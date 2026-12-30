@@ -1,13 +1,11 @@
-import { Capacitor } from "@capacitor/core";
-
 /**
- * Единая точка доступа к платформенным возможностям (веб PWA + Capacitor).
- * Нативные плагины (@capacitor/haptics, @capacitor/filesystem, @capacitor/share)
- * подключаются здесь без изменений в экранах приложения.
+ * Единая точка доступа к платформенным возможностям (веб PWA + нативный контейнер).
  */
 export function isNative(): boolean {
   try {
-    return Capacitor.isNativePlatform();
+    return Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.(),
+    );
   } catch {
     return false;
   }

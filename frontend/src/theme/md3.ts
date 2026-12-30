@@ -72,7 +72,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
     },
     shape: { borderRadius: 12 },
     typography: {
-      fontFamily: '"Roboto", "Noto Sans", system-ui, -apple-system, sans-serif',
+      fontFamily: '"Roboto", "Noto Currency", system-ui, -apple-system, sans-serif',
       h1: { fontSize: "1.75rem", fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em" },
       h2: { fontSize: "1.375rem", fontWeight: 600, lineHeight: 1.25, letterSpacing: "-0.01em" },
       h3: { fontSize: "1.125rem", fontWeight: 600, lineHeight: 1.3 },

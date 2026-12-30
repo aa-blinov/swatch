@@ -33,8 +33,8 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { useTranslation } from "../../lib/i18n";
 
 import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -44,7 +44,10 @@ import { parseDecimal } from "../../lib/decimal";
 import { PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
 import { toast, useMe, usePersistentState } from "../../lib/hooks";
 import { apiUrl } from "../../platform";
-import { OrdersSection } from "./OrdersSection";
+const loadOrdersSection = () => import("./OrdersSection");
+const OrdersSection = lazy(() =>
+  loadOrdersSection().then((m) => ({ default: m.OrdersSection })),
+);
 
 export function ProjectsPage() {
   const { t } = useTranslation();
@@ -172,7 +175,13 @@ export function ProjectsPage() {
             aria-label={t("Изделия")}
           >
             <ToggleButton value="projects">{t("Изделия")}</ToggleButton>
-            <ToggleButton value="orders">{t("orders.title")}</ToggleButton>
+            <ToggleButton
+              value="orders"
+              onMouseEnter={() => void loadOrdersSection()}
+              onTouchStart={() => void loadOrdersSection()}
+            >
+              {t("orders.title")}
+            </ToggleButton>
           </ToggleButtonGroup>
         )}
 
@@ -197,10 +206,12 @@ export function ProjectsPage() {
       </Stack>
 
       {tab === "orders" ? (
-        <OrdersSection
-          autoOpenAdd={openOrderAdd}
-          onAutoOpenHandled={() => setOpenOrderAdd(false)}
-        />
+        <Suspense fallback={null}>
+          <OrdersSection
+            autoOpenAdd={openOrderAdd}
+            onAutoOpenHandled={() => setOpenOrderAdd(false)}
+          />
+        </Suspense>
       ) : (
         <>
           <TextField

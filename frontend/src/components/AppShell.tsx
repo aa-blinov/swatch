@@ -38,7 +38,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../lib/i18n";
 
 import { prefetchRoute, scheduleIdlePrefetch } from "../app/router";
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
@@ -1017,8 +1017,9 @@ export function AppShell() {
       )}
 
       {/* Шит выбора изделия для центрального таймера */}
+      {timerSheetOpen && (
       <ResponsiveSheet
-        open={timerSheetOpen}
+        open
         onClose={() => setTimerSheetOpen(false)}
         title={t("timer.sheetTitle")}
         maxWidth="xs"
@@ -1082,9 +1083,11 @@ export function AppShell() {
           )}
         </Stack>
       </ResponsiveSheet>
+      )}
 
+      {queueSheetOpen && (
       <ResponsiveSheet
-        open={queueSheetOpen}
+        open
         onClose={() => setQueueSheetOpen(false)}
         title={t("queue.title")}
         maxWidth="sm"
@@ -1163,12 +1166,15 @@ export function AppShell() {
           )}
         </Stack>
       </ResponsiveSheet>
+      )}
 
+      {onboardingOpen && (
       <OnboardingDialog
-        open={onboardingOpen}
+        open
         onClose={() => setOnboardingOpen(false)}
         onOpenTimer={() => setTimerSheetOpen(true)}
       />
+      )}
 
       <UploadProgressHost bottomOffset={session ? 156 : 88} />
       <ToastHost bottomOffset={session ? 156 : 88} />

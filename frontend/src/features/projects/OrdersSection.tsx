@@ -31,7 +31,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../../lib/i18n";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
@@ -118,8 +118,9 @@ export function OrdersSection({
   });
 
   const projectsQuery = useQuery({
-    queryKey: ["orders-projects"],
+    queryKey: ["projects", "", "", false],
     queryFn: () => get<AnyRec>("/api/v1/projects?page_size=100"),
+    enabled: sheetOpen,
   });
   const projects: AnyRec[] = projectsQuery.data?.items || [];
   const projectTypes: string[] = me.data?.settings?.project_types?.length
@@ -874,8 +875,9 @@ export function OrdersSection({
       />
 
       {/* Создать изделие прямо из заказа */}
+      {!!createProjOrder && (
       <ResponsiveSheet
-        open={!!createProjOrder}
+        open
         onClose={() => setCreateProjOrder(null)}
         title={t("orders.createProjectTitle")}
         maxWidth="xs"
@@ -952,10 +954,12 @@ export function OrdersSection({
           </Stack>
         </Stack>
       </ResponsiveSheet>
+      )}
 
       {/* Создание / редактирование заказа */}
+      {sheetOpen && (
       <ResponsiveSheet
-        open={sheetOpen}
+        open
         onClose={() => setSheetOpen(false)}
         title={editing ? t("orders.editOrder") : t("orders.newOrder")}
         footer={
@@ -1149,6 +1153,7 @@ export function OrdersSection({
           />
         </Stack>
       </ResponsiveSheet>
+      )}
     </Stack>
   );
 }

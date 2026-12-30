@@ -44,9 +44,9 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../../lib/i18n";
 
 import { Lightbox } from "../../components/Lightbox";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -1653,4 +1653,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
       )}
     </Box>
   );
+}
+
+export function MaterialDetailRoute() {
+  const { id } = useParams({ strict: false }) as { id: string };
+  return <MaterialDetailPage id={id} />;
 }

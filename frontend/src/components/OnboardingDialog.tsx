@@ -11,7 +11,7 @@ import { useTheme } from "@mui/material/styles";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../lib/i18n";
 
 import { get, type AnyRec } from "../lib/api";
 import { ResponsiveSheet } from "./ResponsiveSheet";

@@ -51,7 +51,6 @@ import { useTheme } from "@mui/material/styles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
@@ -63,7 +62,7 @@ import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu } from 
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useUndoDelete } from "../../lib/useUndoDelete";
-import i18n, { changeLanguage } from "../../lib/i18n";
+import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 import { queryClient } from "../../lib/query-client";
 import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";

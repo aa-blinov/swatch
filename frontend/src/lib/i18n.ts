@@ -1,144 +1,4 @@
-import i18n from "i18next";
-import { initReactI18next } from "react-i18next";
-
-const enCommon = {
-  common: {
-    close: "Close",
-    cancel: "Cancel",
-    save: "Save",
-    delete: "Delete",
-    add: "Add",
-    create: "Create",
-    edit: "Edit",
-    loading: "Loading…",
-    none: "None",
-    notSpecified: "Not specified",
-    noOptions: "No options",
-    chooseValue: "Choose a value",
-    closeNotification: "Dismiss notification",
-    error: "Error",
-    retry: "Retry",
-    back: "Back",
-    more: "More actions",
-  },
-  brand: { name: "Anastasia Somova Workshop", shortName: "Workshop", subtitle: "Anastasia Somova" },
-  nav: {
-    materials: "Materials",
-    collections: "Ideas",
-    projects: "Projects",
-    profile: "Profile",
-    add: "Add",
-    timer: "Timer",
-    homeAria: "Anastasia Somova Workshop — go to home",
-    mainAria: "Main navigation",
-    mainMobileAria: "Main mobile navigation",
-  },
-  login: {
-    tagline: "Every cut counted",
-    createOwner: "Create your account",
-    welcomeBack: "Welcome back",
-    setupHint: "First launch: create a username and password (at least 8 characters).",
-    username: "Username",
-    password: "Password",
-    confirmPassword: "Confirm password",
-    passwordMin: "At least 8 characters",
-    passwordMismatch: "Passwords do not match",
-    signIn: "Sign in",
-    checking: "Checking…",
-    error: "Sign-in failed",
-    showPassword: "Show password",
-    hidePassword: "Hide password",
-    createAndSignIn: "Create and sign in",
-    tabLogin: "Sign in",
-    tabRegister: "Sign up",
-    registerTitle: "Create account",
-    registerSubmit: "Create account",
-    displayNameOptional: "Name (optional)",
-    emailOptional: "Email (optional)",
-    forgotPassword: "Forgot password?",
-    resetTitle: "Reset password",
-    resetConfirmTitle: "Set new password",
-    resetIdentifier: "Email or username",
-    resetIdentifierRequired: "Enter your email or username",
-    resetToken: "Reset code",
-    resetTokenRequired: "Enter the reset code from email",
-    resetSend: "Send code",
-    resetConfirmSubmit: "Save new password",
-    resetSent: "If an account with this email exists, a reset code has been sent.",
-    resetSmtpUnavailable: "Email reset is unavailable because SMTP is not configured.",
-    haveResetCode: "I have a code",
-    backToLogin: "Back to sign in",
-  },
-  queue: {
-    title: "Sync queue",
-    subtitle: "Offline changes are sent in order once connection returns.",
-    empty: "The queue is empty.",
-    pendingChip: "Queued: {{count}}",
-    conflictChip: "Conflict: {{count}}",
-    statusPending: "Pending",
-    statusConflict: "Conflict",
-    retryNow: "Retry now",
-    syncing: "Syncing…",
-    syncedToast: "Synced changes: {{count}}",
-    conflictsToast: "Sync conflicts: {{count}}",
-    savedOffline: "Saved offline in queue — will sync when online",
-    savedPhotoSkipped: "Saved offline in queue (attach photo once online)",
-    addMaterial: "Add material: {{name}}",
-    addBatch: "Add batch: {{name}}",
-    adjustStock: "Adjust stock: {{name}}",
-    updatePlan: "Update plan: {{name}}",
-    reserve: "Reserve: {{name}}",
-    consume: "Record usage: {{name}}",
-    orderPayment: "Order payment: {{name}}",
-    buyMaterial: "Purchase: {{name}}",
-    addShopping: "Shopping item: {{name}}",
-  },
-  timer: {
-    pauseTitle: "Pause",
-    resumeTitle: "Resume",
-    stopSession: "Finish session",
-    pauseTimer: "Pause timer",
-    resumeTimer: "Resume timer",
-    startTimer: "Start timer",
-    activeLabel: "Active work session",
-    project: "Project",
-    stageOptional: "Work stage (optional)",
-    stageNone: "No stage",
-    inWork: "in progress",
-    startWork: "Start work",
-    activeSessionFallback: "Work session",
-    menuMaterial: "Material",
-    menuOrder: "Order",
-    menuProject: "Project",
-    menuCollection: "Idea",
-    workNoStage: "Working on the project",
-    longRunning: "The timer has been running for {{hours}} h. Check that you did not forget to stop it.",
-    offlineSuffix: "saved offline",
-    sheetTitle: "Work timer",
-    sheetHint: "Pick a project and a stage. Tap Timer anytime to pause or resume.",
-    noActiveProjects: "No active projects yet — create one in Projects.",
-    started: "Timer started: {{name}}",
-    savedOffline: "Timer action saved offline and will sync automatically",
-    startFailed: "Could not start the timer",
-    sessionFinished: "Work session finished",
-    actionFailed: "Could not perform the timer action",
-  },
-  install: {
-    title: "Install My Workshop",
-    androidText: "Add to your home screen, works offline",
-    iosText: "Tap Share, then “Add to Home Screen”",
-    install: "Install",
-    dismiss: "Dismiss install hint",
-  },
-  lightbox: {
-    viewPhoto: "View photo",
-    closeView: "Close viewer",
-    previous: "Previous photo",
-    zoomIn: "Zoom in",
-    zoomOut: "Zoom out",
-    next: "Next photo",
-  },
-};
+import { useSyncExternalStore } from "react";
 
 const ruCommon = {
   common: {
@@ -279,122 +139,6 @@ const ruCommon = {
   },
 };
 
-const enExtra = {
-  units: { m: "m", cm: "cm", pcs: "pcs", g: "g", kg: "kg", spool: "spool", pack: "pack" },
-  statuses: {
-    idea: "Idea", planned: "Planned", waiting_materials: "Waiting for materials",
-    in_progress: "In progress", paused: "Paused", completed: "Completed",
-    archived: "Archived", cancelled: "Cancelled",
-  },
-  materialTypes: {
-    fabric: "Fabric", accessory: "Notions", thread: "Thread", lining: "Lining",
-    interfacing: "Interfacing", decorative: "Decorative", consumable: "Consumable", other: "Other",
-  },
-  format: {
-    priceUnknown: "price not specified",
-    hours: "{{h}} h",
-    hoursMin: "{{h}} h {{m}} min",
-    minutes: "{{m}} min",
-    seconds: "{{s}} s",
-  },
-  settings: {
-    language: "Interface language",
-    email: "Email",
-    securityTitle: "Security and password",
-    currentPassword: "Current password",
-    newPassword: "New password",
-    confirmNewPassword: "Confirm new password",
-    changePassword: "Change password",
-    passwordChanged: "Password updated",
-    autoBackupAt: "Server auto-backup: {{date}}",
-    autoBackupNone: "not created yet",
-    offlineQueueDesc: "browsing, timer, purchases, reserves and usage are queued offline.",
-    storageTechLive: "Engine: {{engine}}, media: {{media}}, server backups: {{count}}, latest auto-backup: {{last}}.",
-  },
-  orderStatuses: {
-    new: "New", confirmed: "Confirmed", waiting_materials: "Waiting for materials",
-    in_work: "In progress", ready: "Ready", issued: "Issued", cancelled: "Cancelled",
-  },
-  orders: {
-    title: "Orders",
-    subtitle: "Clients, deadlines, payments and profit",
-    newOrder: "New order",
-    editOrder: "Client order",
-    client: "Client",
-    contact: "Phone or messenger",
-    whatToSew: "What to sew",
-    projects: "Order items",
-    currentNow: "In work now",
-    makeCurrent: "Set current",
-    createAnotherProject: "Add item",
-    selectProjectsHint: "Tick every item in this order. Mark the one being sewn now.",
-    noProjectsAvailable: "No projects yet — create one from the order card after saving.",
-    currentChanged: "Current item switched",
-    inAnotherOrder: "in another order",
-    createProject: "Create project",
-    deadline: "Deadline",
-    status: "Status",
-    loadFailed: "Failed to load orders",
-    priceLabel: "Order price",
-    prepaymentLabel: "Paid",
-    notes: "Notes",
-    balanceDue: "Balance due",
-    profitPlanned: "Planned profit",
-    profitSnapshot: "Actual profit",
-    profitUnknown: "Add materials to calculate profit",
-    markPaid: "Mark paid: {{sum}}",
-    paidToast: "Payment recorded",
-    plannedCost: "Planned cost",
-    actualCost: "Actual cost",
-    unknownCosts: "Some items have no price",
-    save: "Save order",
-    create: "Create order",
-    archive: "Archive",
-    restore: "Restore",
-    archived: "Order archived",
-    restored: "Order restored",
-    saved: "Order saved",
-    emptyTitle: "No orders yet",
-    emptyText: "Add your first client, deadline, price and prepayment.",
-    search: "Search clients…",
-    archiveFilter: "Archive",
-    clientRequired: "Enter the client name",
-    badMoney: "Enter a number of 0 or more",
-    prepayTooBig: "Prepayment exceeds order price",
-    overdue: "Overdue",
-    dueSoon: "Due soon",
-    partialPay: "Add payment",
-    partialAmount: "Amount",
-    recordPay: "Save",
-    partialTooBig: "Amount exceeds remaining balance",
-    createProjectTitle: "New project for order",
-    createProjectForClient: "Client: {{name}}. The project will be linked and set as current.",
-    createAndOpen: "Create & open",
-    projectLinked: "Project created and linked",
-    edit: "Edit",
-    sortDeadline: "By deadline",
-  },
-  onboarding: {
-    title: "Quick start",
-    subtitle: "How batches, reserves and orders fit together.",
-    step1Title: "Add your first fabric",
-    step1Text: "Each purchase is saved as a batch with its own price and cuts. Oldest batches are spent first.",
-    step2Title: "Create a project",
-    step2Text: "Set aside meters for a garment so you don't double-spend them. Shortages go to Shopping automatically.",
-    step3Title: "Sew with the timer",
-    step3Text: "The timer keeps counting offline and syncs later. Client orders live in the Orders tab.",
-    ctaMaterial: "Add fabric",
-    ctaProject: "Create project",
-    ctaTimer: "Open timer",
-    skip: "Skip",
-    next: "Next",
-    stepOf: "{{current}} of {{total}}",
-    done: "Got it",
-    stepDone: "Done",
-    showAgain: "Show quick start guide",
-  },
-};
-
 const ruExtra = {
   units: { m: "м", cm: "см", pcs: "шт.", g: "г", kg: "кг", spool: "катушка", pack: "упаковка" },
   statuses: {
@@ -521,19 +265,26 @@ function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, stri
   return out;
 }
 
-const ru = { ...flatten(ruCommon), ...flatten(ruExtra) };
-let enLoaded = false;
+const ru: Record<string, string> = { ...flatten(ruCommon), ...flatten(ruExtra) };
+let enDict: Record<string, string> | null = null;
+let enPromise: Promise<void> | null = null;
+let version = 0;
+const listeners = new Set<() => void>();
 
-async function ensureEnglishLoaded(): Promise<void> {
-  if (enLoaded) return;
-  const mod = await import("./i18n-en.json");
-  const enBundle = {
-    ...(mod.default as Record<string, string>),
-    ...flatten(enCommon),
-    ...flatten(enExtra),
+function notify() {
+  version += 1;
+  for (const fn of listeners) fn();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
   };
-  i18n.addResourceBundle("en", "translation", enBundle, true, true);
-  enLoaded = true;
+}
+
+function getSnapshot() {
+  return version;
 }
 
 const stored = (() => {
@@ -544,35 +295,68 @@ const stored = (() => {
   }
 })();
 
-const initialLng = stored || ((navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en");
-document.documentElement.lang = initialLng;
+let currentLng: "ru" | "en" =
+  stored === "en" || stored === "ru"
+    ? stored
+    : (navigator.language || "").toLowerCase().startsWith("ru")
+      ? "ru"
+      : "en";
 
-void i18n.use(initReactI18next).init({
-  resources: { ru: { translation: ru } },
-  lng: initialLng,
-  fallbackLng: "ru",
-  keySeparator: false,
-  nsSeparator: false,
-  interpolation: { escapeValue: false },
-});
+document.documentElement.lang = currentLng;
 
-if (initialLng === "en") {
-  void ensureEnglishLoaded().then(() => i18n.changeLanguage("en"));
+function translate(key: string, params?: Record<string, unknown>): string {
+  const raw = currentLng === "en" && enDict ? enDict[key] ?? ru[key] ?? key : ru[key] ?? key;
+  if (!params) return raw;
+  return raw.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
+    params[k] != null ? String(params[k]) : "",
+  );
+}
+
+async function ensureEnglishLoaded(): Promise<void> {
+  if (enDict) return;
+  if (!enPromise) {
+    enPromise = import("./i18n-en.json").then((mod) => {
+      enDict = mod.default as Record<string, string>;
+    });
+  }
+  await enPromise;
+}
+
+const i18n = {
+  get language(): "ru" | "en" {
+    return currentLng;
+  },
+  t: translate,
+};
+
+export function useTranslation() {
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return { t: translate, i18n };
 }
 
 export function changeLanguage(lng: string) {
+  const next: "ru" | "en" = lng === "en" ? "en" : "ru";
   try {
-    localStorage.setItem("swatch-language", lng);
+    localStorage.setItem("swatch-language", next);
   } catch {
     /* noop */
   }
-  document.documentElement.lang = lng;
-  if (lng === "en") {
-    void ensureEnglishLoaded().then(() => i18n.changeLanguage("en"));
-  } else {
-    void i18n.changeLanguage(lng);
+  currentLng = next;
+  document.documentElement.lang = next;
+  if (next === "en" && !enDict) {
+    notify();
+    void ensureEnglishLoaded().then(() => {
+      if (currentLng === "en") notify();
+    });
+    return;
   }
+  notify();
 }
 
-export { initialLng };
+if (currentLng === "en") {
+  void ensureEnglishLoaded().then(() => {
+    if (currentLng === "en") notify();
+  });
+}
+
 export default i18n;

@@ -99,13 +99,14 @@ def test_list_and_detail_endpoints_avoid_n_plus_one(auth_client):
     event.listen(engine, "before_cursor_execute", _count)
     try:
         checks = [
-            ("/api/v1/orders?page_size=100&sort=deadline", 18),
-            ("/api/v1/shopping", 12),
-            ("/api/v1/analytics?period=month", 22),
-            ("/api/v1/collections", 10),
-            (f"/api/v1/collections/{col_ids[0]}", 10),
-            (f"/api/v1/projects/{proj_ids[0]}", 24),
-            (f"/api/v1/materials/{mat_ids[0]}", 12),
+            ("/api/v1/auth/me", 1),
+            ("/api/v1/orders?page_size=100&sort=deadline", 16),
+            ("/api/v1/shopping", 10),
+            ("/api/v1/analytics?period=month", 20),
+            ("/api/v1/collections", 6),
+            (f"/api/v1/collections/{col_ids[0]}", 6),
+            (f"/api/v1/projects/{proj_ids[0]}", 20),
+            (f"/api/v1/materials/{mat_ids[0]}", 10),
         ]
         results = {}
         for url, limit in checks:

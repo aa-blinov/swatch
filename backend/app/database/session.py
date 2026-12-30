@@ -5,8 +5,12 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 _is_sqlite = _settings.database_url.startswith("sqlite")
-_connect_args = {"check_same_thread": False} if _is_sqlite else {}
-engine = create_engine(_settings.database_url, connect_args=_connect_args, pool_pre_ping=True)
+_engine_kwargs: dict = {"pool_pre_ping": True}
+if _is_sqlite:
+    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    _engine_kwargs.update(pool_size=10, max_overflow=20, pool_recycle=1800)
+engine = create_engine(_settings.database_url, **_engine_kwargs)
 
 if _is_sqlite:
     @event.listens_for(engine, "connect")

@@ -37,8 +37,8 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "../../lib/i18n";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
@@ -49,7 +49,12 @@ import { currencySymbol } from "../../lib/currency";
 import { MATERIAL_TYPES, UNITS, money, num, unitFor } from "../../lib/format";
 import { useCategories, usePersistentState } from "../../lib/hooks";
 import { apiUrl } from "../../platform";
-import { CategorySelectPair, QuickMaterialDialog } from "./QuickMaterialDialog";
+import { CategorySelectPair } from "./CategorySelectPair";
+
+const loadQuickMaterialDialog = () => import("./QuickMaterialDialog");
+const QuickMaterialDialog = lazy(() =>
+  loadQuickMaterialDialog().then((m) => ({ default: m.QuickMaterialDialog })),
+);
 
 export function MaterialsPage() {
   const { t } = useTranslation();
@@ -169,6 +174,8 @@ export function MaterialsPage() {
           variant="contained"
           size={isDesktop ? "medium" : "small"}
           startIcon={<AddIcon />}
+          onMouseEnter={() => void loadQuickMaterialDialog()}
+          onTouchStart={() => void loadQuickMaterialDialog()}
           onClick={() => setAddOpen(true)}
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
         >
@@ -268,6 +275,8 @@ export function MaterialsPage() {
         className="no-scrollbar"
         sx={{
           display: "flex",
+          alignItems: "center",
+          minHeight: 34,
           gap: 1,
           overflowX: { xs: "auto", md: "visible" },
           flexWrap: { xs: "nowrap", md: "wrap" },
@@ -327,13 +336,7 @@ export function MaterialsPage() {
         <Grid container spacing={1.5}>
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
-              <Card>
-                <Skeleton variant="rectangular" sx={{ aspectRatio: "16 / 10", width: "100%", height: "auto" }} />
-                <CardContent sx={{ p: 1.5 }}>
-                  <Skeleton width="75%" />
-                  <Skeleton width="50%" />
-                </CardContent>
-              </Card>
+              <Skeleton variant="rounded" height={116} />
             </Grid>
           ))}
         </Grid>
@@ -762,8 +765,9 @@ export function MaterialsPage() {
       )}
 
       {/* Фильтры: доступны и на мобильном, и на десктопе (включая подкатегорию и архив) */}
+      {filterOpen && (
       <ResponsiveSheet
-        open={filterOpen}
+        open
         onClose={() => setFilterOpen(false)}
         title={t("Фильтры")}
         maxWidth="xs"
@@ -839,8 +843,13 @@ export function MaterialsPage() {
           </Stack>
         </Stack>
       </ResponsiveSheet>
+      )}
 
-      <QuickMaterialDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      {addOpen && (
+        <Suspense fallback={null}>
+          <QuickMaterialDialog open onClose={() => setAddOpen(false)} />
+        </Suspense>
+      )}
     </Stack>
   );
 }

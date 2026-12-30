@@ -2,53 +2,67 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
-  useParams,
 } from "@tanstack/react-router";
 
 import { AppShell } from "../components/AppShell";
 import { BrandLoader } from "../components/BrandLoader";
-import { LoginPage } from "../features/auth/LoginPage";
-import { CollectionDetailPage, CollectionsPage } from "../features/collections/CollectionsPage";
-import { MaterialDetailPage } from "../features/materials/MaterialDetailPage";
-import { MaterialsPage } from "../features/materials/MaterialsPage";
-import { ProfilePage } from "../features/profile/ProfilePage";
-import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
-import { ProjectsPage } from "../features/projects/ProjectsPage";
 import { ApiError, get } from "../lib/api";
 import { queryClient } from "../lib/query-client";
 
+const loaders = {
+  login: () => import("../features/auth/LoginPage"),
+  materials: () => import("../features/materials/MaterialsPage"),
+  materialDetail: () => import("../features/materials/MaterialDetailPage"),
+  collections: () => import("../features/collections/CollectionsPage"),
+  projects: () => import("../features/projects/ProjectsPage"),
+  orders: () => import("../features/projects/OrdersSection"),
+  projectDetail: () => import("../features/projects/ProjectDetailPage"),
+  profile: () => import("../features/profile/ProfilePage"),
+};
+
 export function prefetchRoute(target: string) {
   if (target === "/") {
+    void loaders.materials();
     void queryClient.prefetchInfiniteQuery({
       queryKey: ["materials", "page_size=48&sort=created_desc"],
       initialPageParam: 1,
-      queryFn: ({ pageParam }) => get<{ items?: unknown[]; total?: number; page?: number }>(`/api/v1/materials?page_size=48&sort=created_desc&page=${pageParam}`),
+      queryFn: ({ pageParam }) =>
+        get<{ items?: unknown[]; total?: number; page?: number }>(
+          `/api/v1/materials?page_size=48&sort=created_desc&page=${pageParam}`,
+        ),
       getNextPageParam: (lastPage, allPages) => {
         const loaded = allPages.reduce((sum, pg) => sum + (pg.items || []).length, 0);
         return loaded < Number(lastPage.total || 0) ? Number(lastPage.page || allPages.length) + 1 : undefined;
       },
       staleTime: 60_000,
     });
+  } else if (target === "/materials/$id") {
+    void loaders.materialDetail();
   } else if (target === "/collections") {
+    void loaders.collections();
     void queryClient.prefetchQuery({
       queryKey: ["collections"],
       queryFn: () => get("/api/v1/collections"),
       staleTime: 60_000,
     });
+  } else if (target === "/collections/$id") {
+    void loaders.collections();
   } else if (target === "/projects") {
+    void loaders.projects();
     void queryClient.prefetchQuery({
       queryKey: ["projects", "", "", false],
       queryFn: () => get("/api/v1/projects?page_size=100"),
       staleTime: 60_000,
     });
+  } else if (target === "/projects/$id") {
+    void loaders.projectDetail();
   } else if (target === "/orders") {
-    void queryClient.prefetchQuery({
-      queryKey: ["orders", "", "", "deadline"],
-      queryFn: () => get("/api/v1/orders?page_size=100&sort=deadline"),
-      staleTime: 60_000,
-    });
+    void loaders.projects();
+    void loaders.orders();
   } else if (target === "/profile") {
+    void loaders.profile();
     void queryClient.prefetchQuery({
       queryKey: ["analytics", "/api/v1/analytics?period=month"],
       queryFn: () => get("/api/v1/analytics?period=month"),
@@ -63,12 +77,18 @@ export function scheduleIdlePrefetch() {
     prefetchRoute("/collections");
     prefetchRoute("/projects");
     prefetchRoute("/profile");
+    void loaders.orders();
+    window.setTimeout(() => {
+      if (!navigator.onLine) return;
+      void loaders.materialDetail();
+      void loaders.projectDetail();
+    }, 600);
   };
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
   };
   if (typeof win.requestIdleCallback === "function") {
-    win.requestIdleCallback(run, { timeout: 1000 });
+    win.requestIdleCallback(run, { timeout: 1200 });
   } else {
     setTimeout(run, 150);
   }
@@ -112,65 +132,49 @@ const loginRoute = createRoute({
       /* offline fallback */
     }
   },
-  component: LoginPage,
+  component: lazyRouteComponent(loaders.login, "LoginPage"),
 });
-
-function useIdParam(): string {
-  return (useParams({ strict: false }) as { id: string }).id;
-}
-
-function MaterialDetailRoute() {
-  return <MaterialDetailPage id={useIdParam()} />;
-}
-
-function CollectionDetailRoute() {
-  return <CollectionDetailPage id={useIdParam()} />;
-}
-
-function ProjectDetailRoute() {
-  return <ProjectDetailPage id={useIdParam()} />;
-}
 
 const materialsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/",
-  component: MaterialsPage,
+  component: lazyRouteComponent(loaders.materials, "MaterialsPage"),
 });
 
 const materialRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/materials/$id",
-  component: MaterialDetailRoute,
+  component: lazyRouteComponent(loaders.materialDetail, "MaterialDetailRoute"),
 });
 
 const collectionsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/collections",
-  component: CollectionsPage,
+  component: lazyRouteComponent(loaders.collections, "CollectionsPage"),
 });
 
 const collectionRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/collections/$id",
-  component: CollectionDetailRoute,
+  component: lazyRouteComponent(loaders.collections, "CollectionDetailRoute"),
 });
 
 const projectsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/projects",
-  component: ProjectsPage,
+  component: lazyRouteComponent(loaders.projects, "ProjectsPage"),
 });
 
 const projectRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/projects/$id",
-  component: ProjectDetailRoute,
+  component: lazyRouteComponent(loaders.projectDetail, "ProjectDetailRoute"),
 });
 
 const profileRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: "/profile",
-  component: ProfilePage,
+  component: lazyRouteComponent(loaders.profile, "ProfilePage"),
 });
 
 const routeTree = rootRoute.addChildren([
@@ -191,7 +195,7 @@ export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
   defaultPendingComponent: BrandLoader,
-  defaultPendingMs: 120,
+  defaultPendingMs: 250,
 });
 
 window.addEventListener("swatch-unauthorized", () => {

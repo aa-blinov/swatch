@@ -1,6 +1,6 @@
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../../lib/i18n";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { PinterestIntegrationPanel } from "./PinterestIntegrationPanel";

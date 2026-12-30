@@ -1,23 +1,41 @@
-import "@fontsource/roboto/cyrillic-400.css";
-import "@fontsource/roboto/cyrillic-500.css";
-import "@fontsource/roboto/cyrillic-700.css";
-import "@fontsource/roboto/latin-400.css";
-import "@fontsource/roboto/latin-500.css";
-import "@fontsource/roboto/latin-700.css";
-import "@fontsource/noto-sans/latin-ext-400.css";
-import "@fontsource/noto-sans/latin-ext-500.css";
-import "@fontsource/noto-sans/latin-ext-700.css";
+import "./styles/fonts.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 
-import { router } from "./app/router";
+import { prefetchRoute, router } from "./app/router";
+import { get } from "./lib/api";
 import i18n from "./lib/i18n";
 import { queryClient } from "./lib/query-client";
 import "./styles/base.css";
 import { AppThemeProvider } from "./theme/ThemeProvider";
+
+// Параллельный старт запросов ещё до первого рендера React (убирает auth -> data waterfall).
+const hasSessionHint = /(?:^|;\s*)swatch_csrf=/.test(document.cookie);
+const initialPath = window.location.pathname;
+if (hasSessionHint && initialPath !== "/login") {
+  void queryClient.prefetchQuery({
+    queryKey: ["me"],
+    queryFn: () => get("/api/v1/auth/me"),
+    staleTime: 5 * 60_000,
+  });
+  if (initialPath === "/") {
+    prefetchRoute("/");
+    void queryClient.prefetchQuery({
+      queryKey: ["categories"],
+      queryFn: () => get("/api/v1/categories"),
+      staleTime: 60_000,
+    });
+  }
+} else if (!hasSessionHint) {
+  void queryClient.prefetchQuery({
+    queryKey: ["auth-state"],
+    queryFn: () => get("/api/v1/auth/state"),
+    staleTime: 60_000,
+  });
+}
 
 // Непойманые ошибки мутаций показываем пользователю, но игнорируем технические AbortError.
 window.addEventListener("unhandledrejection", (event) => {

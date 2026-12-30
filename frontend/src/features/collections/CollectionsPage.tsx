@@ -42,9 +42,9 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "../../lib/i18n";
 
 import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -440,11 +440,13 @@ export function CollectionsPage() {
         </Stack>
       </ResponsiveSheet>
 
-      <PinterestBoardsSheet
-        open={pinterestOpen}
-        onClose={() => setPinterestOpen(false)}
-        onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
-      />
+      {pinterestOpen && (
+        <PinterestBoardsSheet
+          open
+          onClose={() => setPinterestOpen(false)}
+          onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+        />
+      )}
     </Stack>
   );
 }
@@ -1271,11 +1273,18 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Stack>
       </ResponsiveSheet>
 
-      <PinterestBoardsSheet
-        open={pinterestOpen}
-        onClose={() => setPinterestOpen(false)}
-        onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
-      />
+      {pinterestOpen && (
+        <PinterestBoardsSheet
+          open
+          onClose={() => setPinterestOpen(false)}
+          onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+        />
+      )}
     </Stack>
   );
+}
+
+export function CollectionDetailRoute() {
+  const { id } = useParams({ strict: false }) as { id: string };
+  return <CollectionDetailPage id={id} />;
 }
