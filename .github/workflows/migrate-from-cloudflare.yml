@@ -30,6 +30,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MIGRATION_TOKEN: ${{ secrets.MIGRATION_TOKEN }}
         run: |
+          npm ci || npm install --no-audit --no-fund
           printf '%s' "$MIGRATION_TOKEN" | npx --yes wrangler@4.173.1 secret put MIGRATION_TOKEN
           npx --yes wrangler@4.173.1 deploy
       - name: Stream all R2 media files to studio.blinov.monster
