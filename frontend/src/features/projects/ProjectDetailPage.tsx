@@ -60,6 +60,7 @@ import { useTranslation } from "../../lib/i18n";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
 import { PatternFormSheet } from "../patterns/PatternFormSheet";
 
+import { DetailsToggle } from "../../components/DetailsToggle";
 import { Lightbox } from "../../components/Lightbox";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -566,6 +567,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     },
   );
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [costOpen, setCostOpen] = useState(false);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const { isPending: isUndoPending, flushAll: flushPendingDeletes, scheduleDelete } = useUndoDelete();
 
@@ -1996,7 +1998,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 </Alert>
               )}
 
-              {/* Фактические затраты сразу на первом экране */}
+              <DetailsToggle label={t("Из чего складывается")} open={costOpen} onToggle={() => setCostOpen((v) => !v)}>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mb: 0.75 }}>
                 {t("Фактические затраты")}
               </Typography>
@@ -2102,6 +2104,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Stack>
                 </>
               )}
+              </DetailsToggle>
             </CardContent>
           </Card>
 
@@ -2260,54 +2263,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         >
                           <SwatchImage src={`/api/v1/media/${x.id}/content?variant=thumb`} alt={t("Фото изделия")} aspectRatio="1 / 1" borderRadius="12px" />
                         </Box>
-                        {p.primary_media_id === x.id && (
-                          <Box
-                            sx={{
-                              position: "absolute",
-                              top: 6,
-                              left: 6,
-                              width: 24,
-                              height: 24,
-                              borderRadius: "50%",
-                              bgcolor: "rgba(0,0,0,0.6)",
-                              color: "#fff",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <StarIcon sx={{ fontSize: 14 }} />
-                          </Box>
-                        )}
-                        <IconButton
-                          size="small"
-                          aria-label={t("Удалить фотографию")}
-                          onClick={() =>
-                            scheduleDelete({
-                              key: `gal:${x.id}`,
-                              message: t("Фотография в корзине"),
-                              commit: async () => {
-                                await del(`/api/v1/media/${x.id}`);
-                                void qc.invalidateQueries({ queryKey: ["trash"] });
-                                qc.invalidateQueries({ queryKey: ["project-media", id] });
-                                invalidate();
-                              },
-                            })
-                          }
-                          sx={{
-                            position: "absolute",
-                            top: 4,
-                            right: 4,
-                            width: 26,
-                            height: 26,
-                            minWidth: 26,
-                            minHeight: 26,
-                            bgcolor: "rgba(0,0,0,0.6)",
-                            color: "#fff",
-                          }}
-                        >
-                          <DeleteOutlineIcon sx={{ fontSize: 15 }} />
-                        </IconButton>
                       </Box>
                     </Grid>
                   ))}
@@ -3335,9 +3290,32 @@ export function ProjectDetailPage({ id }: { id: string }) {
           onClose={() => setGalleryIndex(null)}
           onIndex={setGalleryIndex}
         >
-          {visibleGallery[galleryIndex] && p.primary_media_id !== visibleGallery[galleryIndex].id && (
+          {visibleGallery[galleryIndex] && (<Stack direction="row" spacing={1} justifyContent="center">
             <Button
               variant="contained"
+              startIcon={<DeleteOutlineIcon />}
+              sx={{ bgcolor: "rgba(255,255,255,0.16)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.24)" } }}
+              onClick={() => {
+                const mediaId = visibleGallery[galleryIndex].id;
+                setGalleryIndex(null);
+                scheduleDelete({
+                  key: `gal:${mediaId}`,
+                  message: t("Фотография в корзине"),
+                  commit: async () => {
+                    await del(`/api/v1/media/${mediaId}`);
+                    void qc.invalidateQueries({ queryKey: ["trash"] });
+                    qc.invalidateQueries({ queryKey: ["project-media", id] });
+                    invalidate();
+                  },
+                });
+              }}
+            >
+              {t("Удалить")}
+            </Button>
+            <Button
+              variant="contained"
+              disabled={p.primary_media_id === visibleGallery[galleryIndex].id}
+              sx={{ "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.16)", color: "#fff" } }}
               onClick={async () => {
                 await patch(`/api/v1/projects/${id}`, { primary_media_id: visibleGallery[galleryIndex].id });
                 qc.invalidateQueries({ queryKey: ["project-media", id] });
@@ -3345,9 +3323,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 toast(t("Главное фото изделия обновлено"));
               }}
             >
-              {t("Сделать главным фото")}
+              {p.primary_media_id === visibleGallery[galleryIndex].id ? t("Главное фото") : t("Сделать главным фото")}
             </Button>
-          )}
+          </Stack>)}
         </Lightbox>
       )}
 

@@ -1,4 +1,6 @@
 import AddIcon from "@mui/icons-material/Add";
+import CloseIcon from "@mui/icons-material/Close";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
@@ -156,6 +158,7 @@ export function CollectionsPage() {
   const qc = useQueryClient();
 
   const [open, setOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [pinterestOpen, setPinterestOpen] = useState(false);
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
@@ -372,6 +375,8 @@ export function CollectionsPage() {
     setName(d.name ?? "");
     setDesc(d.desc ?? "");
   });
+  const showSearch = isDesktop || searchOpen || !!q;
+
   const closeAdd = () => {
     draft.discard();
     setOpen(false);
@@ -409,19 +414,17 @@ export function CollectionsPage() {
                 {syncingBoardsCount > 0 ? <CircularProgress size={18} /> : <SyncIcon fontSize="small" />}
               </IconButton>
             )}
-            <Button
+            {isDesktop && (<Button
               variant="outlined"
-              size={isDesktop ? "medium" : "small"}
+              size="medium"
               startIcon={<AddIcon fontSize="small" />}
               onClick={() => setPinterestOpen(true)}
               sx={{ whiteSpace: "nowrap", px: { xs: 1.25, md: 2 } }}
             >
-              {isDesktop
-                ? linkedBoardsCount > 0
-                  ? t("Доски Pinterest ({{count}})", { count: linkedBoardsCount })
-                  : t("Доска Pinterest")
-                : t("Pinterest")}
-            </Button>
+              {linkedBoardsCount > 0
+                ? t("Доски Pinterest ({{count}})", { count: linkedBoardsCount })
+                : t("Доска Pinterest")}
+            </Button>)}
             <Button
               variant="contained"
               size={isDesktop ? "medium" : "small"}
@@ -433,9 +436,6 @@ export function CollectionsPage() {
             </Button>
           </Stack>
         </Stack>
-        <Typography variant="body2" color="text.secondary">
-          {t("Доски и фото для вдохновения")}
-        </Typography>
       </Stack>
 
       <Stack spacing={1}>
@@ -479,6 +479,19 @@ export function CollectionsPage() {
               {t("Выбрать")}
             </Button>
           )}
+          {!isDesktop && (
+            <IconButton
+              aria-label={t("Поиск…")}
+              aria-expanded={showSearch}
+              onClick={() => {
+                setQ("");
+                setSearchOpen(!showSearch);
+              }}
+              sx={{ ml: viewMode === "boards" || feedItems.length < 2 || selection.picked ? "auto !important" : undefined }}
+            >
+              {showSearch ? <CloseIcon fontSize="small" /> : <SearchIcon fontSize="small" />}
+            </IconButton>
+          )}
         </Stack>
 
         {viewMode === "feed" && (query.data || []).length > 0 && (
@@ -511,9 +524,10 @@ export function CollectionsPage() {
         )}
       </Stack>
 
-      <Stack direction="row" spacing={1.25} alignItems="center">
+      {showSearch && <Stack direction="row" spacing={1.25} alignItems="center">
         <TextField
           placeholder={t("Поиск…")}
+          autoFocus={searchOpen}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           size="small"
@@ -543,7 +557,7 @@ export function CollectionsPage() {
             </Select>
           </FormControl>
         )}
-      </Stack>
+      </Stack>}
 
       {syncingBoardsCount > 0 && (
         <Box
@@ -977,6 +991,18 @@ export function CollectionsPage() {
             onChange={(e) => setDesc(e.target.value)}
             fullWidth
           />
+          {!isDesktop && !name && !desc && (
+            <Button
+              startIcon={<PushPinOutlinedIcon />}
+              onClick={() => {
+                closeAdd();
+                setPinterestOpen(true);
+              }}
+              sx={{ alignSelf: "flex-start" }}
+            >
+              {t("Взять с доски Pinterest")}
+            </Button>
+          )}
         </Stack>
       </ResponsiveSheet>
 

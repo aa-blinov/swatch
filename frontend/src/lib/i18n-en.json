@@ -1287,5 +1287,11 @@
   "Сохранено, но файлы не загрузились: {{count}}": "Saved, but files failed to upload: {{count}}",
   "Файлы загружены": "Files uploaded",
   "Изделие создано, но материал не добавился. Добавьте его в изделии": "Project created, but the material was not added. Add it in the project",
-  "Изделие создано, но не привязалось к заказу. Выберите его в заказе": "Project created, but not linked to the order. Select it in the order"
+  "Изделие создано, но не привязалось к заказу. Выберите его в заказе": "Project created, but not linked to the order. Select it in the order",
+  "Главное": "Overview",
+  "Свои покупки": "My purchases",
+  "Взять с доски Pinterest": "Import from a Pinterest board",
+  "Из чего складывается": "Breakdown",
+  "Ещё: контакт, предоплата, изделия": "More: contact, prepayment, projects",
+  "Деньги по заказу": "Order payments"
 }

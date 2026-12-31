@@ -29,7 +29,6 @@ import CardActionArea from "@mui/material/CardActionArea";
 import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
-import Collapse from "@mui/material/Collapse";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Grid from "@mui/material/Grid";
@@ -67,6 +66,7 @@ import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { DetailsToggle } from "../../components/DetailsToggle";
 import { clearDrafts } from "../../lib/draftStore";
 import { clearKeys } from "../../lib/idempotency";
 import { clearMediaCaches } from "../../lib/imagePreload";
@@ -155,27 +155,6 @@ function KpiItem({
           </Typography>
         )
       )}
-    </Box>
-  );
-}
-
-function DetailsToggle({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children: ReactNode }) {
-  return (
-    <Box sx={{ mt: 1 }}>
-      <Button
-        size="small"
-        variant="text"
-        color="inherit"
-        aria-expanded={open}
-        endIcon={<ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 150ms ease" }} />}
-        onClick={onToggle}
-        sx={{ minHeight: 40, ml: -1, color: "text.secondary" }}
-      >
-        {label}
-      </Button>
-      <Collapse in={open} unmountOnExit>
-        <Box sx={{ pt: 0.5 }}>{children}</Box>
-      </Collapse>
     </Box>
   );
 }
@@ -317,6 +296,9 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
     seconds: Number(seconds),
     hours: Math.round((Number(seconds) / 3600) * 100) / 100,
   }));
+  const hasOrders = Number(a.orders?.total || 0) > 0;
+  // Без заказов главного блока нет, поэтому остальное сразу раскрыто
+  const showRest = showDetails || !hasOrders;
   const maxStageSec = Math.max(1, ...stages.map((s) => s.seconds));
 
   return (
@@ -362,7 +344,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
 
       {/* Когда есть заказы — «Заказы клиентов» идут первыми, чтобы прибыль за месяц была видна без прокрутки */}
       <Grid container spacing={2}>
-        {a.orders && a.orders.total > 0 && (() => {
+        {hasOrders && (() => {
           const hasFact = a.orders.profit_fact != null;
           const hasPlan = a.orders.profit_planned != null;
           const profitLabel = hasFact ? t("Прибыль по факту") : hasPlan ? (a.orders.planned_profit_missing_hours ? t("orders.profitPlannedNoHours") : t("orders.profitPlanned")) : t("Прибыль по факту");
@@ -385,7 +367,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <CardContent sx={{ p: 2.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                      {t("Заказы клиентов")}
+                      {t("Главное")}
                     </Typography>
                     <Button
                       size="small"
@@ -412,16 +394,13 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
-                      <KpiItem
-                        label={t("Заказы за период")}
-                        value={money(a.orders.revenue, a.currency)}
-                      />
-                    </Grid>
-                    <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem label={t("Ожидают оплаты")} value={money(a.orders.balance_due, a.currency)} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem label={profitLabel} value={profitValue} />
+                    </Grid>
+                    <Grid size={{ xs: 6, md: 3 }}>
+                      <KpiItem label={t("Рабочее время")} value={durationRu(a.total_work_seconds || 0)} />
                     </Grid>
                   </Grid>
                   {overdueRows.length > 0 && (
@@ -473,12 +452,13 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       ))}
                     </Stack>
                   )}
-                  <DetailsToggle label={t("Как считается")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
+                  <DetailsToggle label={t("Подробнее")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
                     <Stack spacing={1}>
                       <Typography variant="caption" color="text.secondary">
                         {t("Прибыль по факту - только по завершённым заказам, за вычетом материалов и работы")}
                       </Typography>
                       {[
+                        [t("Заказы за период"), money(a.orders.revenue, a.currency)],
                         [t("Сумма активных заказов"), money(a.orders.active_revenue, a.currency)],
                         [t("Оплачено за период"), money(a.orders.paid, a.currency)],
                         ...(hasFact && hasPlan ? [[t("Прибыль по плану активных"), money(a.orders.profit_planned, a.currency)]] : []),
@@ -607,6 +587,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           );
         })()}
 
+        {showRest && (<>
         <Grid size={{ xs: 12, md: 6 }}>
           <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
             <CardContent sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
@@ -731,9 +712,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                     }
                   />
                 </Grid>
-                <Grid size={{ xs: 6 }}>
-                  <KpiItem label={t("Рабочее время")} value={durationRu(a.total_work_seconds || 0)} />
-                </Grid>
+                {!hasOrders && (
+                  <Grid size={{ xs: 6 }}>
+                    <KpiItem label={t("Рабочее время")} value={durationRu(a.total_work_seconds || 0)} />
+                  </Grid>
+                )}
                 <Grid size={{ xs: 6 }}>
                   <KpiItem label={t("Списано материалов")} value={money(a.consumed_material_value, a.currency)} />
                 </Grid>
@@ -841,9 +824,10 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             </CardContent>
           </Card>
         </Grid>
+        </>)}
       </Grid>
 
-      {(a.stale_materials || []).length > 0 && (
+      {showRest && (a.stale_materials || []).length > 0 && (
         <Box>
           <Typography variant="h3" sx={{ mb: 1.5 }}>
             {t("Давно без использования")}
@@ -909,6 +893,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const [unit, setUnit] = useState("m");
   const [cost, setCost] = useState("");
   const [nameErr, setNameErr] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
   const [buyState, setBuyState] = useState<Record<string, DeficitState>>({});
   const [expandedDeficits, setExpandedDeficits] = useState<Record<string, boolean>>({});
   const [priceAsk, setPriceAsk] = useState<{ name: string; unit: string; buy: (cost: number) => Promise<void> } | null>(null);
@@ -1231,14 +1216,20 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
       {/* Компактная 2-строчная форма ручной покупки */}
       <Card>
         <CardContent sx={{ p: 2 }}>
-          <Typography variant="h3" sx={{ mb: 1.5 }}>
-            {t("Вручную")}
-          </Typography>
-          <Grid container spacing={1} sx={{ mb: manualItems.length ? 2 : 0 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: manualOpen || manualItems.length ? 1.5 : 0 }}>
+            <Typography variant="h3">{t("Свои покупки")}</Typography>
+            {!manualOpen && (
+              <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={() => setManualOpen(true)}>
+                {t("Добавить")}
+              </Button>
+            )}
+          </Stack>
+          {manualOpen && <Grid container spacing={1} sx={{ mb: manualItems.length ? 2 : 0 }}>
             <Grid size={{ xs: 12, sm: 5 }}>
               <TextField
                 size="small"
                 label={t("Название")}
+                autoFocus
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
@@ -1305,7 +1296,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                 {t("В список")}
               </Button>
             </Grid>
-          </Grid>
+          </Grid>}
 
           {manualItems.length > 0 && (
             <Stack spacing={0.75}>
@@ -1679,7 +1670,7 @@ function HistoryTab() {
   );
 }
 
-function SettingsTab() {
+function SettingsTab({ onLogout }: { onLogout: () => void }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const navigate = useNavigate();
@@ -2418,13 +2409,16 @@ function SettingsTab() {
           </Stack>
         </AccordionDetails>
       </Accordion>
+
+      <Button variant="outlined" startIcon={<LogoutOutlinedIcon />} onClick={onLogout} sx={{ alignSelf: "center" }}>
+        {t("Выйти")}
+      </Button>
     </Stack>
   );
 }
 
 export function ProfilePage() {
   const { t } = useTranslation();
-  const theme = useTheme();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { tab?: string; fromProject?: string };
   const me = useMe();
@@ -2480,15 +2474,6 @@ export function ProfilePage() {
             {me.data?.settings?.hourly_rate ? `, ${t("ставка")} ${money(me.data.settings.hourly_rate)}${t("/ч")}` : ""}
           </Typography>
         </Box>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<LogoutOutlinedIcon />}
-          onClick={() => logout.mutate()}
-          sx={{ flexShrink: 0, bgcolor: theme.palette.background.paper, "&:hover": { bgcolor: theme.md3.surfaceContainer } }}
-        >
-          {t("Выйти")}
-        </Button>
       </Stack>
 
       <Tabs
@@ -2513,7 +2498,7 @@ export function ProfilePage() {
       {activeKey === "shopping" && <ShoppingTab fromProject={search.fromProject} />}
       {activeKey === "patterns" && <PatternsTab />}
       {activeKey === "history" && <HistoryTab />}
-      {activeKey === "settings" && <SettingsTab />}
+      {activeKey === "settings" && <SettingsTab onLogout={() => logout.mutate()} />}
     </Box>
   );
 }

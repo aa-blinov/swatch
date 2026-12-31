@@ -5,6 +5,8 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import PaymentsOutlinedIcon from "@mui/icons-material/PaymentsOutlined";
+import SwapVertIcon from "@mui/icons-material/SwapVert";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
 import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
@@ -44,6 +46,7 @@ import { useTranslation } from "../../lib/i18n";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
+import { DetailsToggle } from "../../components/DetailsToggle";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { get, patch, post, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
@@ -115,6 +118,8 @@ export function OrdersSection({
   } | null>(null);
   const [editing, setEditing] = useState<AnyRec | null>(null);
   const [confirmPayOrder, setConfirmPayOrder] = useState<AnyRec | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
   const [moneyOrder, setMoneyOrder] = useState<AnyRec | null>(null);
   const [partialAmount, setPartialAmount] = useState("");
   const [partialError, setPartialError] = useState("");
@@ -247,6 +252,7 @@ export function OrdersSection({
         setCurrentProjectId(d.currentProjectId ?? "");
       }
       setOrderStatus(d.orderStatus ?? "new");
+      if (d.contact || d.prepayment || d.notes || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
       setDeadline(d.deadline ?? "");
       setPrice(d.price ?? "");
       setPrepayment(d.prepayment ?? "");
@@ -254,8 +260,15 @@ export function OrdersSection({
     },
   );
 
+  const openMoney = (o: AnyRec) => {
+    setMoneyOrder(o);
+    setPartialAmount("");
+    setPartialError("");
+  };
+
   const openCreate = () => {
     setEditing(null);
+    setMoreOpen(false);
     resetForm();
     setSheetOpen(true);
   };
@@ -272,6 +285,7 @@ export function OrdersSection({
     if (autoOpenAdd) {
       openCreate();
       if (preselectProjectId) {
+        setMoreOpen(true);
         setSelectedProjectIds([preselectProjectId]);
         setCurrentProjectId(preselectProjectId);
       }
@@ -301,6 +315,7 @@ export function OrdersSection({
 
   const openEdit = (o: AnyRec) => {
     setEditing(o);
+    setMoreOpen(true);
     setClientId(o.client_id || null);
     setClient(o.client_name || "");
     setContact(o.contact || "");
@@ -376,6 +391,7 @@ export function OrdersSection({
     if (prepayment.trim() && (prepay === null || prepay < 0)) next.prepay = t("orders.badMoney");
     else if (total !== null && prepay !== null && prepay > total) next.prepay = t("orders.prepayTooBig");
     setErrors(next);
+    if (next.prepay) setMoreOpen(true);
     if (Object.keys(next).length) return;
     save.mutate({
       client_id: clientId || null,
@@ -439,7 +455,28 @@ export function OrdersSection({
             },
           }}
         />
-        <FormControl size="small" sx={{ minWidth: 176, flexShrink: 0 }}>
+        {!isSmUp && (
+          <>
+            <IconButton aria-label={t("Сортировка")} onClick={(e) => setSortAnchor(e.currentTarget)} sx={{ flexShrink: 0 }}>
+              <SwapVertIcon />
+            </IconButton>
+            <Menu anchorEl={sortAnchor} open={!!sortAnchor} onClose={() => setSortAnchor(null)}>
+              {([["deadline", t("orders.sortDeadline")], ["created_desc", t("Сначала новые")]] as const).map(([k, label]) => (
+                <MenuItem
+                  key={k}
+                  selected={sort === k}
+                  onClick={() => {
+                    setSort(k);
+                    setSortAnchor(null);
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </Menu>
+          </>
+        )}
+        {isSmUp && <FormControl size="small" sx={{ minWidth: 176, flexShrink: 0 }}>
           <InputLabel id="orders-sort-label">{t("Сортировка")}</InputLabel>
           <Select
             labelId="orders-sort-label"
@@ -450,7 +487,7 @@ export function OrdersSection({
             <MenuItem value="created_desc">{t("Сначала новые")}</MenuItem>
             <MenuItem value="deadline">{t("orders.sortDeadline")}</MenuItem>
           </Select>
-        </FormControl>
+        </FormControl>}
       </Stack>
 
       <Box
@@ -790,18 +827,16 @@ export function OrdersSection({
                           </Box>
                         )}
                       </Typography>
-                      <Button
-                        variant={hasBalance ? "outlined" : "text"}
-                        size="small"
-                        onClick={() => {
-                          setMoneyOrder(o);
-                          setPartialAmount("");
-                          setPartialError("");
-                        }}
-                        sx={{ minHeight: 40, flexShrink: 0, whiteSpace: "nowrap" }}
-                      >
-                        {hasBalance ? t("Оплата") : t("Подробнее")}
-                      </Button>
+                      {hasBalance && (
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={() => openMoney(o)}
+                          sx={{ minHeight: 40, flexShrink: 0, whiteSpace: "nowrap" }}
+                        >
+                          {t("Оплата")}
+                        </Button>
+                      )}
                     </Stack>
                   )}
 
@@ -1268,19 +1303,44 @@ export function OrdersSection({
             )}
           </Box>
           <TextField
-            label={t("orders.contact")}
-            placeholder="+7 701 555-12-34 / @username"
-            value={contact}
-            onChange={(e) => setContact(e.target.value)}
-            slotProps={{ htmlInput: { inputMode: "text" } }}
-            fullWidth
-          />
-          <TextField
             label={t("orders.whatToSew")}
             multiline
             rows={2}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            fullWidth
+          />
+          <Stack direction="row" spacing={1.5}>
+            <TextField
+              label={t("orders.deadline")}
+              type="date"
+              value={deadline}
+              onChange={(e) => setDeadline(e.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+              fullWidth
+            />
+            <TextField
+              label={t("Цена заказа, {{currency}}", { currency: curSym })}
+              value={price}
+              onChange={(e) => {
+                setPrice(e.target.value);
+                setErrors((x) => ({ ...x, price: undefined }));
+              }}
+              error={!!errors.price}
+              helperText={errors.price}
+              slotProps={{ htmlInput: { inputMode: "decimal" } }}
+              fullWidth
+            />
+          </Stack>
+
+          <DetailsToggle label={t("Ещё: контакт, предоплата, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+          <Stack spacing={2}>
+          <TextField
+            label={t("orders.contact")}
+            placeholder="+7 701 555-12-34 / @username"
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+            slotProps={{ htmlInput: { inputMode: "text" } }}
             fullWidth
           />
           <Stack direction="row" spacing={1.5}>
@@ -1299,29 +1359,6 @@ export function OrdersSection({
                 ))}
               </Select>
             </FormControl>
-            <TextField
-              label={t("orders.deadline")}
-              type="date"
-              value={deadline}
-              onChange={(e) => setDeadline(e.target.value)}
-              slotProps={{ inputLabel: { shrink: true } }}
-              fullWidth
-            />
-          </Stack>
-
-          <Stack direction="row" spacing={1.5}>
-            <TextField
-              label={t("Цена заказа, {{currency}}", { currency: curSym })}
-              value={price}
-              onChange={(e) => {
-                setPrice(e.target.value);
-                setErrors((x) => ({ ...x, price: undefined }));
-              }}
-              error={!!errors.price}
-              helperText={errors.price}
-              slotProps={{ htmlInput: { inputMode: "decimal" } }}
-              fullWidth
-            />
             <TextField
               label={t("Предоплата, {{currency}}", { currency: curSym })}
               value={prepayment}
@@ -1420,6 +1457,8 @@ export function OrdersSection({
             onChange={(e) => setNotes(e.target.value)}
             fullWidth
           />
+          </Stack>
+          </DetailsToggle>
         </Stack>
       </ResponsiveSheet>
       )}
@@ -1430,6 +1469,20 @@ export function OrdersSection({
         open={Boolean(orderMenu)}
         onClose={() => setOrderMenu(null)}
       >
+        {orderMenu && orderMenu.order.total_price != null && (
+          <MenuItem
+            onClick={() => {
+              const target = orderMenu.order;
+              setOrderMenu(null);
+              openMoney(target);
+            }}
+          >
+            <ListItemIcon>
+              <PaymentsOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Деньги по заказу")}</ListItemText>
+          </MenuItem>
+        )}
         {orderMenu && (
           <MenuItem
             onClick={() => {
