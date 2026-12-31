@@ -21,7 +21,7 @@ export function guardReload(isDirty: () => boolean) {
  * Жест и кнопка «назад» при несохранённом остаются на странице и вызывают onBack.
  * Поиск и фильтры не черновик: их помечаем data-draft="off".
  */
-export function useDraftGuard(open: boolean, onBack: () => void) {
+export function useDraftGuard(open: boolean, onBack: () => void, restored = false) {
   const before = useRef(new Map<Field, string | null>());
   const isDirty = () => [...before.current].some(([el, was]) => was === null || read(el) !== was);
 
@@ -42,7 +42,7 @@ export function useDraftGuard(open: boolean, onBack: () => void) {
     enableBeforeUnload: false,
     shouldBlockFn: ({ action }) => {
       // Переходы из кода (сохранили и открыли карточку) не держим
-      if (action === "PUSH" || action === "REPLACE" || !isDirty()) return false;
+      if (action === "PUSH" || action === "REPLACE" || !(restored || isDirty())) return false;
       onBack();
       return true;
     },

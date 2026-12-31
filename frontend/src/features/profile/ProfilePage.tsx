@@ -66,6 +66,7 @@ import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { clearDrafts } from "../../lib/draftStore";
 import { clearMediaCaches } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
@@ -2455,6 +2456,7 @@ export function ProfilePage() {
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
     onSuccess: () => {
       void clearMediaCaches();
+      clearDrafts().catch(() => {});
       queryClient.clear();
       void navigate({ to: "/login" });
     },

@@ -58,6 +58,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { pluralItems } from "../../lib/format";
 import { toast, useCategories, usePersistentState } from "../../lib/hooks";
+import { useDraft } from "../../lib/useDraft";
 import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
@@ -367,14 +368,23 @@ export function CollectionsPage() {
       : filtered;
   }, [query.data, q, sort]);
 
+  const draft = useDraft(open ? "idea" : null, { name, desc }, !name.trim() && !desc.trim(), (d) => {
+    setName(d.name ?? "");
+    setDesc(d.desc ?? "");
+  });
+  const closeAdd = () => {
+    draft.discard();
+    setOpen(false);
+    setName("");
+    setDesc("");
+    setNameError("");
+  };
+
   const create = useMutation({
     mutationFn: () => post<AnyRec>("/api/v1/collections", { name: name.trim(), description: desc.trim() }),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ["collections"] });
-      setOpen(false);
-      setName("");
-      setDesc("");
-      setNameError("");
+      closeAdd();
       toast(t("Идея сохранена"));
       if (created?.id) void navigate({ to: "/collections/$id", params: { id: created.id } });
     },
@@ -924,7 +934,8 @@ export function CollectionsPage() {
 
       <ResponsiveSheet
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeAdd}
+        restored={draft.restored}
         title={t("Новая идея")}
         maxWidth="xs"
         footer={

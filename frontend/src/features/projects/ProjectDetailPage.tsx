@@ -82,6 +82,7 @@ import {
 } from "../../lib/format";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
+import { useDraft } from "../../lib/useDraft";
 import { preloadImage } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
@@ -554,6 +555,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [pendingGallery, setPendingGallery] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
   const [journalPhotos, setJournalPhotos] = useState<{ file: File; url: string; mediaId?: string }[]>([]);
   const [savingJournal, setSavingJournal] = useState(false);
+  const journalDraft = useDraft(
+    `journal:${id}`,
+    { text: journalText, photos: journalPhotos },
+    !journalText.trim() && !journalPhotos.length,
+    (d) => {
+      setJournalText(d.text ?? "");
+      // Ссылки на превью живут до перезагрузки, делаем новые
+      setJournalPhotos((d.photos ?? []).map((ph) => ({ ...ph, url: URL.createObjectURL(ph.file) })));
+    },
+  );
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const { isPending: isUndoPending, flushAll: flushPendingDeletes, scheduleDelete } = useUndoDelete();
@@ -717,6 +728,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         kind: mediaIds.length ? "photo" : "note",
         media_ids: mediaIds,
       });
+      journalDraft.discard();
       journalPhotos.forEach((ph) => URL.revokeObjectURL(ph.url));
       setJournalText("");
       setJournalPhotos([]);
@@ -2316,6 +2328,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   rows={2}
                   label={t("Текст записи дневника")}
                   disabled={savingJournal}
+                  helperText={journalDraft.restored ? t("Восстановили несохранённое") : undefined}
                   placeholder={t("Запись: примерка, проблема, изменение выкройки…")}
                   value={journalText}
                   onChange={(e) => setJournalText(e.target.value)}
@@ -3121,6 +3134,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <LeaveGuard
         dirty={!!journalText.trim() || journalPhotos.length > 0}
         onLeave={() => {
+          journalDraft.discard();
           journalPhotos.forEach((ph) => URL.revokeObjectURL(ph.url));
           setJournalText("");
           setJournalPhotos([]);

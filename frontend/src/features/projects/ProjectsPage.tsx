@@ -44,6 +44,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { parseDecimal } from "../../lib/decimal";
 import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
+import { useDraft } from "../../lib/useDraft";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { mutateOfflineSafe } from "../../lib/offline";
@@ -147,8 +148,24 @@ export function ProjectsPage() {
     ? me.data.settings.project_types
     : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
 
+  const draft = useDraft(
+    addOpen ? "project" : null,
+    { name, type, size, file },
+    !name.trim() && !size.trim() && !file,
+    (d) => {
+      setName(d.name ?? "");
+      if (d.type) setType(d.type);
+      setSize(d.size ?? "");
+      setFile(d.file ?? null);
+    },
+  );
+
   const closeAddSheet = () => {
+    draft.discard();
     setAddOpen(false);
+    setName("");
+    setSize("");
+    setFile(null);
     setPreselectMaterialId(null);
     setPreselectQty("");
     setNameError("");
@@ -176,9 +193,6 @@ export function ProjectsPage() {
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["shopping"] });
-      setName("");
-      setSize("");
-      setFile(null);
       closeAddSheet();
       toast(t("Изделие создано"));
       void navigate({ to: "/projects/$id", params: { id: p.id } });
@@ -625,6 +639,7 @@ export function ProjectsPage() {
       <ResponsiveSheet
         open={addOpen}
         onClose={closeAddSheet}
+        restored={draft.restored}
         title={t("Новое изделие")}
         maxWidth="xs"
         footer={

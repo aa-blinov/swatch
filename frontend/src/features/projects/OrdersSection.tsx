@@ -49,6 +49,7 @@ import { get, patch, post, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
 import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, money } from "../../lib/format";
+import { useDraft } from "../../lib/useDraft";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import {
@@ -228,6 +229,31 @@ export function OrdersSection({
     setErrors({});
   };
 
+  const draft = useDraft(
+    sheetOpen && !editing ? "order" : null,
+    {
+      clientId, client, contact, description, selectedProjectIds, currentProjectId,
+      orderStatus, deadline, price, prepayment, notes,
+    },
+    // Одни галочки изделий не черновик: их ставит и переход «создать заказ» из изделия
+    ![client, contact, description, deadline, price, prepayment, notes].some((v) => v.trim()),
+    (d) => {
+      setClientId(d.clientId ?? null);
+      setClient(d.client ?? "");
+      setContact(d.contact ?? "");
+      setDescription(d.description ?? "");
+      if (!selectedProjectIds.length) {
+        setSelectedProjectIds(d.selectedProjectIds ?? []);
+        setCurrentProjectId(d.currentProjectId ?? "");
+      }
+      setOrderStatus(d.orderStatus ?? "new");
+      setDeadline(d.deadline ?? "");
+      setPrice(d.price ?? "");
+      setPrepayment(d.prepayment ?? "");
+      setNotes(d.notes ?? "");
+    },
+  );
+
   const openCreate = () => {
     setEditing(null);
     resetForm();
@@ -302,6 +328,7 @@ export function OrdersSection({
       editing ? patch<AnyRec>(`/api/v1/orders/${editing.id}`, payload) : post<AnyRec>("/api/v1/orders", payload),
     onSuccess: () => {
       invalidate();
+      draft.discard();
       setSheetOpen(false);
       toast(t("orders.saved"));
     },
@@ -1174,7 +1201,11 @@ export function OrdersSection({
       {sheetOpen && (
       <ResponsiveSheet
         open
-        onClose={() => setSheetOpen(false)}
+        onClose={() => {
+          draft.discard();
+          setSheetOpen(false);
+        }}
+        restored={draft.restored}
         title={editing ? t("orders.editOrder") : t("orders.newOrder")}
         footer={
           <Stack spacing={1}>

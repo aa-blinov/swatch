@@ -29,6 +29,7 @@ import { uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { cmToMm, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS } from "../../lib/format";
+import { useDraft } from "../../lib/useDraft";
 import { toast, toastError, useCategories } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 
@@ -118,7 +119,34 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
     setBulkRows([emptyBulkRow()]);
   };
 
+  const draft = useDraft(
+    open ? "material" : null,
+    { mode, type, categoryId, unit, name, qty, widthCm, priceMode, price, file, bulkRows },
+    ![name, qty, price].some((v) => v.trim()) &&
+      !file &&
+      !bulkRows.some((r) => r.name.trim() || r.qty.trim() || r.price.trim() || r.file),
+    (d) => {
+      unitTouched.current = true;
+      setMode(d.mode ?? "single");
+      setType(d.type ?? "fabric");
+      setCategoryId(d.categoryId ?? "");
+      setUnit(d.unit ?? "m");
+      setName(d.name ?? "");
+      setQty(d.qty ?? "");
+      setWidthCm(d.widthCm ?? "150");
+      setPriceMode(d.priceMode ?? "unit");
+      setPrice(d.price ?? "");
+      setFile(d.file ?? null);
+      setPreview(d.file ? URL.createObjectURL(d.file) : "");
+      // Ссылки на превью живут до перезагрузки, делаем новые
+      setBulkRows(
+        d.bulkRows?.map((r) => ({ ...r, preview: r.file ? URL.createObjectURL(r.file) : "" })) ?? [emptyBulkRow()],
+      );
+    },
+  );
+
   const handleClose = () => {
+    draft.discard();
     onClose();
   };
 
@@ -199,6 +227,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
       } else {
         toast(t("Материал добавлен"));
       }
+      draft.discard();
       resetAll();
       onClose();
     },
@@ -235,6 +264,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
     <ResponsiveSheet
       open={open}
       onClose={handleClose}
+      restored={draft.restored}
       title={t("Новый материал")}
       footer={
         <Button

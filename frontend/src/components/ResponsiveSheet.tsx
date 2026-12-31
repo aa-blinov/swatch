@@ -1,4 +1,5 @@
 import CloseIcon from "@mui/icons-material/Close";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Dialog from "@mui/material/Dialog";
 import Drawer from "@mui/material/Drawer";
@@ -28,6 +29,7 @@ export function ResponsiveSheet({
   children,
   footer,
   maxWidth = "sm",
+  restored = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -35,17 +37,19 @@ export function ResponsiveSheet({
   children: ReactNode;
   footer?: ReactNode;
   maxWidth?: "xs" | "sm" | "md";
+  /** Поля заполнены из черновика: говорим об этом и не закрываем молча */
+  restored?: boolean;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("sm"));
   const titleId = useId();
   const [asking, setAsking] = useState(false);
-  const draft = useDraftGuard(open, () => setAsking(true));
+  const draft = useDraftGuard(open, () => setAsking(true), restored);
   useEffect(() => {
     if (!open) setAsking(false);
   }, [open]);
-  const requestClose = () => (draft.isDirty() ? setAsking(true) : onClose());
+  const requestClose = () => (restored || draft.isDirty() ? setAsking(true) : onClose());
 
   const confirm = (
     <ConfirmDialog
@@ -60,6 +64,12 @@ export function ResponsiveSheet({
         onClose();
       }}
     />
+  );
+
+  const note = restored && (
+    <Alert severity="info" sx={{ mb: 2 }}>
+      {t("Восстановили несохранённое")}
+    </Alert>
   );
 
   const header = (
@@ -102,7 +112,7 @@ export function ResponsiveSheet({
         sx={{ bottom: "var(--kb, 0px) !important" }}
       >
         {header}
-        <Box {...draft.handlers} sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
+        <Box {...draft.handlers} sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{note}{children}</Box>
         {footer && (
           <Box
             onMouseDown={keepFieldFocus}
@@ -165,6 +175,7 @@ export function ResponsiveSheet({
           flex: 1,
         }}
       >
+        {note}
         {children}
       </Box>
       {footer && (

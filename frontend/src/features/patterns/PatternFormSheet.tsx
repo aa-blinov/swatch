@@ -21,6 +21,7 @@ import { patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
 import { toast } from "../../lib/hooks";
+import { useDraft } from "../../lib/useDraft";
 import { useTranslation } from "../../lib/i18n";
 import { apiUrl, openExternal } from "../../platform";
 
@@ -124,6 +125,21 @@ export function PatternFormSheet({
     };
   }, [coverFile]);
 
+  const draft = useDraft(
+    open && !editing ? "pattern" : null,
+    { form, coverFile, pdfFile },
+    !Object.values(form).some((v) => v.trim()) && !coverFile && !pdfFile,
+    (d) => {
+      if (d.form) {
+        setForm(d.form);
+        const { name: _name, sizes: _sizes, recommended_usage: _usage, url: _url, ...extra } = d.form;
+        setExtraOpen(Object.values(extra).some(Boolean));
+      }
+      setCoverFile(d.coverFile ?? null);
+      setPdfFile(d.pdfFile ?? null);
+    },
+  );
+
   const existingCoverUrl = !removeCover && editing?.primary_media_url && editing?.primary_media_kind !== "pdf"
     ? apiUrl(editing.primary_media_url)
     : null;
@@ -169,6 +185,7 @@ export function PatternFormSheet({
       }
       qc.invalidateQueries({ queryKey: ["patterns"] });
       toast(editing ? t("Выкройка обновлена") : t("Выкройка сохранена"));
+      draft.discard();
       onSaved?.(saved);
       onClose();
     } finally {
@@ -179,7 +196,11 @@ export function PatternFormSheet({
   return (
     <ResponsiveSheet
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        draft.discard();
+        onClose();
+      }}
+      restored={draft.restored}
       title={editing ? t("Редактировать выкройку") : t("Новая выкройка")}
       footer={
         <Button variant="contained" fullWidth disabled={saving || !form.name.trim()} onClick={() => void savePattern()}>

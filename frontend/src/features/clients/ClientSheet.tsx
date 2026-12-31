@@ -20,6 +20,7 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { get, patch, post, type AnyRec } from "../../lib/api";
 import { ORDER_STATUSES, dateRu, money } from "../../lib/format";
 import { toast } from "../../lib/hooks";
+import { useDraft } from "../../lib/useDraft";
 import { useTranslation } from "../../lib/i18n";
 import { buildTelegramUrl, buildWhatsAppUrl, normalizePhoneDigits } from "../../lib/share";
 import { openExternal } from "../../platform";
@@ -91,6 +92,20 @@ export function ClientSheet({
     };
   }, [open, clientId, fallbackName, fallbackContact]);
 
+  const draft = useDraft(
+    open && client ? `client:${client.id}` : null,
+    { contact, meas, notes },
+    !client ||
+      (contact === (client.contact || "") &&
+        notes === (client.notes || "") &&
+        MEASUREMENT_FIELDS.every(([k]) => (meas[k] || "") === String(client.measurements?.[k] ?? ""))),
+    (d) => {
+      setContact(d.contact ?? "");
+      setMeas(d.meas ?? {});
+      setNotes(d.notes ?? "");
+    },
+  );
+
   const save = async () => {
     if (!client || saving) return;
     setSaving(true);
@@ -105,6 +120,7 @@ export function ClientSheet({
         measurements: cleaned,
         notes,
       });
+      draft.discard();
       setClient(updated);
       qc.invalidateQueries({ queryKey: ["clients"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -122,7 +138,11 @@ export function ClientSheet({
   return (
     <ResponsiveSheet
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        draft.discard();
+        onClose();
+      }}
+      restored={draft.restored}
       title={client?.name || fallbackName || t("Клиент")}
       footer={
         client ? (
