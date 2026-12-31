@@ -44,7 +44,6 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { QueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
@@ -61,18 +60,10 @@ import { MATERIAL_TYPES, UNITS, dateRu, money, num, unitFor } from "../../lib/fo
 import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { preloadImage } from "../../lib/imagePreload";
+import { fromList } from "../../lib/fromList";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { CategorySelectPair } from "./QuickMaterialDialog";
-
-function fromList(qc: QueryClient, id: string): AnyRec | undefined {
-  for (const [, data] of qc.getQueriesData<AnyRec>({ queryKey: ["materials"] })) {
-    const pages: AnyRec[] = data?.pages ?? (data ? [data] : []);
-    const found = pages.flatMap((pg) => (Array.isArray(pg.items) ? pg.items : [])).find((x: AnyRec) => x.id === id);
-    if (found) return found;
-  }
-  return undefined;
-}
 
 export function MaterialDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -89,7 +80,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
     queryKey: ["material", id],
     queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`),
     // Фото, название и остаток уже есть в списке: показываем сразу, партии и историю догружаем
-    placeholderData: () => fromList(qc, id),
+    placeholderData: () => fromList(qc, "materials", id),
   });
   const m = query.data;
   const preview = query.isPlaceholderData;

@@ -85,6 +85,7 @@ import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useDraft } from "../../lib/useDraft";
 import { preloadImage } from "../../lib/imagePreload";
+import { fromList } from "../../lib/fromList";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
@@ -472,6 +473,16 @@ function AddMaterialDialog({
   );
 }
 
+function consumedMap(p?: AnyRec): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const c of p?.consumptions || []) {
+    if (c.project_material_id) {
+      map[c.project_material_id] = (map[c.project_material_id] || 0) + Number(c.actual_qty);
+    }
+  }
+  return map;
+}
+
 export function ProjectDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -485,6 +496,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["project", id],
     queryFn: () => get<AnyRec>(`/api/v1/projects/${id}`),
+    // Шапка уже есть в списке: показываем сразу, содержимое вкладок догружаем
+    placeholderData: () => fromList(qc, "projects", id),
   });
   const mediaQuery = useQuery({
     queryKey: ["project-media", id],
@@ -496,6 +509,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   });
 
   const p = query.data;
+  const preview = query.isPlaceholderData;
+  const loadFull = async () => (preview ? (await query.refetch({ cancelRefetch: false })).data : p);
   const gallery: AnyRec[] = mediaQuery.data || [];
   const { session: activeSession, act: actTimer } = useActiveSession();
   const mine = activeSession && activeSession.project_id === id ? activeSession : null;
@@ -600,15 +615,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     qc.invalidateQueries({ queryKey: ["active-session"] });
   };
 
-  const consumedByPm = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const c of p?.consumptions || []) {
-      if (c.project_material_id) {
-        map[c.project_material_id] = (map[c.project_material_id] || 0) + Number(c.actual_qty);
-      }
-    }
-    return map;
-  }, [p]);
+  const consumedByPm = useMemo(() => consumedMap(p), [p]);
 
   const journalImages = useMemo(
     () =>
@@ -642,8 +649,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
     ? me.data.settings.project_types
     : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
 
-  const openComplete = () => {
+  const openComplete = async () => {
+    // В списке нет материалов: без полного ответа изделие завершилось бы без списания
+    const p = await loadFull();
     if (!p) return;
+    const consumedByPm = consumedMap(p);
     flushPendingDeletes();
     const init: Record<string, string> = {};
     const cutsInit: Record<string, string> = {};
@@ -666,8 +676,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
     return (
       <Stack spacing={2}>
         <Skeleton width={160} height={32} />
-        <Skeleton variant="rectangular" height={180} sx={{ borderRadius: 4 }} />
-        <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />
+        <Skeleton variant="rectangular" height={180} sx={{ borderRadius: "16px" }} />
+        <Skeleton variant="rectangular" height={240} sx={{ borderRadius: "16px" }} />
       </Stack>
     );
   }
@@ -676,7 +686,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
     return <Alert severity="error">{t("Изделие не найдено")}</Alert>;
   }
 
-  const cost = p.cost;
+  const cost = p.cost || {};
+  const order: AnyRec | null =
+    p.order ?? (preview && p.order_client_name ? { client_name: p.order_client_name, deadline: p.order_deadline } : null);
   const finished = p.status === "completed";
   const readOnly = p.status === "archived" || p.status === "cancelled" || isUndoPending("archive");
   const canEdit = !readOnly;
@@ -962,7 +974,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </ListItemIcon>
             <ListItemText>{t("Повторить изделие")}</ListItemText>
           </MenuItem>
-          {!p.order && canEdit && p.status !== "cancelled" && p.status !== "archived" && (
+          {!order && canEdit && p.status !== "cancelled" && p.status !== "archived" && (
             <MenuItem
               onClick={() => {
                 setMenuAnchor(null);
@@ -1261,12 +1273,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </Stack>
 
           {/* Баннер заказа — мягкая тональная строка без обводки */}
-          {p.order && (
+          {order && (
             <Box
               component="button"
               type="button"
-              aria-label={`${t("Заказ")}: ${p.order.client_name}`}
-              onClick={() => void navigate({ to: "/projects", search: { tab: "orders", orderId: p.order.id } as never })}
+              aria-label={`${t("Заказ")}: ${order.client_name}`}
+              onClick={async () => {
+                const orderId = (await loadFull())?.order?.id;
+                if (orderId) void navigate({ to: "/projects", search: { tab: "orders", orderId } as never });
+              }}
               sx={{
                 mt: { xs: 1, md: 1.5 },
                 width: "100%",
@@ -1287,21 +1302,21 @@ export function ProjectDetailPage({ id }: { id: string }) {
               {isDesktop ? (
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                    {t("Заказ")}: {p.order.client_name}
+                    {t("Заказ")}: {order.client_name}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    {ORDER_STATUSES[p.order.status] || p.order.status}
-                    {p.order.deadline ? `, ${t("срок")} ${dateRu(p.order.deadline)}` : ""}
+                    {ORDER_STATUSES[order.status] || order.status}
+                    {order.deadline ? `, ${t("срок")} ${dateRu(order.deadline)}` : ""}
                   </Typography>
                 </Box>
               ) : (
                 <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{ flex: 1, minWidth: 0 }}>
                   <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 500 }}>
-                    {p.order.client_name}
+                    {order.client_name}
                   </Typography>
-                  {p.order.deadline && (
+                  {order.deadline && (
                     <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>
-                      {t("срок")} {dateRu(p.order.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
+                      {t("срок")} {dateRu(order.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
                     </Typography>
                   )}
                 </Stack>
@@ -1334,8 +1349,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
         <Tab label={t("Дневник")} />
       </Tabs>
 
+      {preview && <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />}
+
       {/* TAB 0: Материалы */}
-      {tab === 0 && (
+      {!preview && tab === 0 && (
         <Stack spacing={1.75}>
           {canEdit && (
             <Stack spacing={0.5}>
@@ -1671,7 +1688,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       )}
 
       {/* TAB 1: Время */}
-      {tab === 1 && (
+      {!preview && tab === 1 && (
         <Stack spacing={2}>
           <Card>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
@@ -1867,7 +1884,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       )}
 
       {/* TAB 2: Себестоимость — мобильно-читаемые строки, Итого строго в самом низу! */}
-      {tab === 2 && (
+      {!preview && tab === 2 && (
         <Stack spacing={2}>
           <Card>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
@@ -2160,7 +2177,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       )}
 
       {/* TAB 3: Дневник и фото */}
-      {tab === 3 && (
+      {!preview && tab === 3 && (
         <Stack spacing={2}>
           <Card>
             <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
@@ -2445,7 +2462,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 }
                 if (key === "completed") {
                   setStatusOpen(false);
-                  openComplete();
+                  void openComplete();
                   return;
                 }
                 await patch(`/api/v1/projects/${id}`, { status: key });
