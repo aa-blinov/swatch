@@ -98,20 +98,31 @@ void Promise.all([fonts, router.load().catch(() => {})]).then(() => {
 });
 
 if ("serviceWorker" in navigator) {
-  const updateSW = registerSW({
+  let offered = false;
+  const offer = () => {
+    if (offered) return;
+    offered = true;
+    offerUpdate(() => {
+      navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), { once: true });
+      void navigator.serviceWorker.getRegistration().then((reg) => reg?.waiting?.postMessage({ type: "SKIP_WAITING" }));
+    });
+  };
+  // На запуске ждём 3 с: раньше плашку ещё некому показать
+  const offerWhenShown = () => window.setTimeout(offer, Math.max(0, 3000 - performance.now()));
+  // Берём регистрацию сами: если новая версия скачана до запуска, register() в WebKit не отвечает
+  const check = async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg?.waiting) offerWhenShown();
+    await reg?.update().catch(() => {});
+  };
+  window.setTimeout(check, 3000);
+  window.setInterval(check, 60 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void check();
+  });
+  registerSW({
     immediate: true,
-    onRegisteredSW(_url, reg) {
-      const check = () => {
-        reg?.update().catch(() => {});
-      };
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") check();
-      });
-      window.setInterval(check, 60 * 60 * 1000);
-    },
-    onNeedRefresh() {
-      offerUpdate(() => void updateSW(true));
-    },
+    onNeedRefresh: offerWhenShown,
     onOfflineReady() {
       window.dispatchEvent(
         new CustomEvent("swatch-toast", {
