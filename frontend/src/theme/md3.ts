@@ -80,6 +80,13 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       button: { textTransform: "none", fontWeight: 500, letterSpacing: 0 },
     },
     components: {
+      MuiAlert: {
+        styleOverrides: {
+          // По умолчанию MUI прижимает значок и крестик к верху, и они не на одной линии с текстом
+          root: { alignItems: "center" },
+          action: { alignItems: "center", paddingTop: 0 },
+        },
+      },
       MuiCssBaseline: {
         styleOverrides: {
           html: {
