@@ -14,10 +14,10 @@
       .sw-s{--i:#3E5F46;--g:#B5924C;--k:#3E5F46;position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F3F6EF;color:#191D19;font:600 18px/1.25 system-ui,-apple-system,Roboto,sans-serif;text-align:center;padding:24px}
       .sw-mark{display:block;width:136px;height:136px;flex-shrink:0}
       .sw-br,.sw-bl{transform-origin:0 0}
-      .sw-br{transform:rotate(25deg);animation:swSnipR 1.35s cubic-bezier(.4,0,.2,1) infinite}
-      .sw-bl{transform:rotate(-25deg);animation:swSnipL 1.35s cubic-bezier(.4,0,.2,1) infinite}
-      @keyframes swSnipR{0%,100%{transform:rotate(25deg)}18%{transform:rotate(29deg)}44%,54%{transform:rotate(10deg)}86%{transform:rotate(25deg)}}
-      @keyframes swSnipL{0%,100%{transform:rotate(-25deg)}18%{transform:rotate(-29deg)}44%,54%{transform:rotate(-10deg)}86%{transform:rotate(-25deg)}}
+      .sw-br{transform:rotate(25deg);animation:swSnipR 1.5s cubic-bezier(.45,0,.3,1) infinite}
+      .sw-bl{transform:rotate(-25deg);animation:swSnipL 1.5s cubic-bezier(.45,0,.3,1) infinite}
+      @keyframes swSnipR{0%,29%,64%,100%{transform:rotate(25deg)}7%{transform:rotate(29deg)}17%,39%{transform:rotate(8deg)}54%{transform:rotate(27deg)}}
+      @keyframes swSnipL{0%,29%,64%,100%{transform:rotate(-25deg)}7%{transform:rotate(-29deg)}17%,39%{transform:rotate(-8deg)}54%{transform:rotate(-27deg)}}
       @media(prefers-reduced-motion:reduce){.sw-br,.sw-bl{animation:none}.sw-br{transform:rotate(25deg)}.sw-bl{transform:rotate(-25deg)}}
       @media(prefers-color-scheme:dark){.sw-s{--i:#C5DCC8;--g:#D6B46A;--k:#233327;background:#111411;color:#E2E3DE}}
     </style>

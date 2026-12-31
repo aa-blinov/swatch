@@ -54,32 +54,32 @@ a,
 }
 
 @keyframes swSnipLoadR {
-  0%, 100% {
+  0%, 29%, 64%, 100% {
     transform: rotate(25deg);
   }
-  18% {
+  7% {
     transform: rotate(29deg);
   }
-  44%, 54% {
-    transform: rotate(10deg);
+  17%, 39% {
+    transform: rotate(8deg);
   }
-  86% {
-    transform: rotate(25deg);
+  54% {
+    transform: rotate(27deg);
   }
 }
 
 @keyframes swSnipLoadL {
-  0%, 100% {
+  0%, 29%, 64%, 100% {
     transform: rotate(-25deg);
   }
-  18% {
+  7% {
     transform: rotate(-29deg);
   }
-  44%, 54% {
-    transform: rotate(-10deg);
+  17%, 39% {
+    transform: rotate(-8deg);
   }
-  86% {
-    transform: rotate(-25deg);
+  54% {
+    transform: rotate(-27deg);
   }
 }
 
@@ -121,11 +121,11 @@ a,
 }
 
 .sw-blade-r.sw-snip-load {
-  animation: swSnipLoadR 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: swSnipLoadR 1.5s cubic-bezier(0.45, 0, 0.3, 1) infinite;
 }
 
 .sw-blade-l.sw-snip-load {
-  animation: swSnipLoadL 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: swSnipLoadL 1.5s cubic-bezier(0.45, 0, 0.3, 1) infinite;
 }
 
 .sw-blade-r.sw-snip-idle {
