@@ -491,7 +491,7 @@ export function MaterialsPage() {
                         decoding="async"
                         sx={{
                           width: 96,
-                          height: "100%",
+                          contain: "size", // высота не зависит от того, загрузилось ли фото
                           minHeight: 108,
                           objectFit: "cover",
                           flexShrink: 0,

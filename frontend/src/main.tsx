@@ -81,15 +81,21 @@ window.addEventListener("vite:preloadError", (event) => {
 initKeyboard();
 initExternalLinks();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <AppThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    </AppThemeProvider>
-  </StrictMode>,
-);
+// Ждём шрифт под заставкой, иначе первый кадр рисуется запасным и текст перескакивает. Без сети не дольше 400 мс
+const fontsReady = Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} 16px Roboto`, "Аa")));
+const fonts = Promise.race([fontsReady.catch(() => {}), new Promise((done) => setTimeout(done, 400))]);
+// Экран готовим до первой отрисовки: иначе между заставкой и им мелькает пустой кадр
+void Promise.all([fonts, router.load().catch(() => {})]).then(() => {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <AppThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AppThemeProvider>
+    </StrictMode>,
+  );
+});
 
 if ("serviceWorker" in navigator) {
   const updateSW = registerSW({

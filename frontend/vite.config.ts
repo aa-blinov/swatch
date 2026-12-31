@@ -4,6 +4,21 @@ import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   plugins: [
+    {
+      // Шрифты качаются вместе с кодом, а не после него
+      name: "preload-fonts",
+      transformIndexHtml: {
+        order: "post",
+        handler: (_html, ctx) =>
+          Object.keys(ctx.bundle ?? {})
+            .filter((f) => /roboto-.*\.woff2$/.test(f))
+            .map((f) => ({
+              tag: "link",
+              attrs: { rel: "preload", as: "font", type: "font/woff2", href: `/${f}`, crossorigin: "" },
+              injectTo: "head" as const,
+            })),
+      },
+    },
     react(),
     VitePWA({
       registerType: "prompt",

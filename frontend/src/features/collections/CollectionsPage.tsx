@@ -841,7 +841,7 @@ export function CollectionsPage() {
                         loading={idx < 4 ? "eager" : "lazy"}
                         fetchPriority={idx < 2 ? "high" : "auto"}
                         decoding="async"
-                        sx={{ width: 96, height: "100%", minHeight: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
+                        sx={{ width: 96, contain: "size", minHeight: 88, objectFit: "cover", flexShrink: 0, display: "block" }}
                       />
                     ) : hasThumbs ? (
                       <Box

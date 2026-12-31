@@ -516,8 +516,8 @@ export function ProjectsPage() {
                             decoding="async"
                             sx={{
                               width: 88,
-                              height: "100%",
-                              minHeight: 88,
+                              contain: "size", // высота не зависит от того, загрузилось ли фото
+                              minHeight: 110,
                               objectFit: "cover",
                               display: "block",
                             }}
