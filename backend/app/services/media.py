@@ -1,5 +1,6 @@
 """Файлы: проверка MIME, защита от decompression bomb, WebP без EXIF/GPS."""
 import io
+import os
 import uuid
 from pathlib import Path
 
@@ -12,7 +13,8 @@ from app.database.models import MediaAsset
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_FULL_EDGE = 1920
 FULL_QUALITY = 82
-THUMB_EDGE = 480
+# Карточка на айфоне занимает около 520 физических пикселей в ширину, 480 там уже мылит ткань
+THUMB_EDGE = 720
 THUMB_QUALITY = 74
 
 
@@ -20,6 +22,19 @@ def _media_root(user_id: uuid.UUID) -> Path:
     root = get_settings().media_dir / str(user_id)
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def thumb_name_for(filename: str) -> str:
+    return f"{Path(filename).stem}_thumb{THUMB_EDGE}.webp"
+
+
+def _write_thumb(image: Image.Image, path: Path) -> None:
+    thumb = image.copy()
+    thumb.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
+    # Через временный файл: соседний запрос не должен прочитать половину картинки
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    thumb.save(tmp, format="WEBP", quality=THUMB_QUALITY, method=4)
+    os.replace(tmp, path)
 
 
 def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
@@ -53,12 +68,8 @@ def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
     image.save(buf, format="WEBP", quality=FULL_QUALITY, method=4)  # EXIF/GPS не сохраняются
     payload = buf.getvalue()
     (_media_root(user_id) / stored).write_bytes(payload)
-    thumb_name = f"{stem}_thumb.webp"
-    thumb = image.copy()
-    thumb.thumbnail((THUMB_EDGE, THUMB_EDGE), Image.Resampling.LANCZOS)
-    tbuf = io.BytesIO()
-    thumb.save(tbuf, format="WEBP", quality=THUMB_QUALITY, method=4)
-    (_media_root(user_id) / thumb_name).write_bytes(tbuf.getvalue())
+    thumb_name = thumb_name_for(stored)
+    _write_thumb(image, _media_root(user_id) / thumb_name)
     return MediaAsset(user_id=user_id, filename=stored, thumb_filename=thumb_name,
                       original_name=original_name, mime="image/webp", kind="image",
                       width=width, height=height, size_bytes=len(payload),
@@ -67,8 +78,17 @@ def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
 
 def media_path(user_id: uuid.UUID, asset: MediaAsset, variant: str = "full") -> Path:
     root = get_settings().media_dir / str(user_id)
-    if variant == "thumb" and asset.thumb_filename:
-        thumb = root / asset.thumb_filename
+    if variant == "thumb" and asset.kind == "image":
+        thumb = root / thumb_name_for(asset.filename)
         if thumb.exists():
             return thumb
+        # Фото загружено до нынешнего размера миниатюр: делаем её один раз из большого файла
+        try:
+            with Image.open(root / asset.filename) as image:
+                image = ImageOps.exif_transpose(image)
+                _write_thumb(image if image.mode in ("RGB", "RGBA") else image.convert("RGB"), thumb)
+            return thumb
+        except OSError:
+            if asset.thumb_filename and (root / asset.thumb_filename).exists():
+                return root / asset.thumb_filename
     return root / asset.filename

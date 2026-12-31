@@ -33,7 +33,7 @@ def test_upload_downscales_oversized_image_and_preserves_cache_headers(auth_clie
     assert thumb.status_code == 200
     assert thumb.headers["cache-control"] == "private, max-age=31536000, immutable"
     with Image.open(io.BytesIO(thumb.content)) as thumb_img:
-        assert thumb_img.size == (480, 360)
+        assert thumb_img.size == (720, 540)
 
 
 def test_upload_does_not_upscale_small_image(auth_client):
@@ -191,3 +191,19 @@ def test_backup_status_includes_schedule_and_order_flags_missing_planned_hours(a
     assert analytics_empty.status_code == 200, analytics_empty.text
     assert analytics_empty.json()["orders"]["planned_profit_missing_hours"] is False
     assert analytics_empty.json()["orders"]["planned_profit_missing_hours_project_id"] is None
+
+
+def test_old_photo_gets_a_sharp_thumbnail_on_first_request(auth_client):
+    from app.core.config import get_settings
+
+    raw = _make_image_bytes((3200, 2400))
+    asset = auth_client.post("/api/v1/media/upload", files={"file": ("big.jpg", raw, "image/jpeg")}).json()
+    thumb = next(get_settings().media_dir.glob(f"*/{asset['filename'].removesuffix('.webp')}_thumb*"))
+    thumb.unlink()
+
+    res = auth_client.get(f"/api/v1/media/{asset['id']}/content?v=2&variant=thumb")
+    assert res.status_code == 200
+    with Image.open(io.BytesIO(res.content)) as img:
+        assert img.size == (720, 540)
+    assert thumb.exists()
+    assert not list(thumb.parent.glob("*.tmp"))

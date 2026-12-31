@@ -117,7 +117,7 @@ from app.database.session import get_db
 from app.services import inventory as inv
 from app.services.costing import money, project_cost, projects_cost_bulk
 from app.services.emailer import send_email
-from app.services.media import media_path, process_upload
+from app.services.media import media_path, process_upload, thumb_name_for
 from app.services.pinterest import (
     append_query,
     build_authorize_url,
@@ -213,7 +213,7 @@ def primary_media_url(db: Session, media_id) -> str | None:
     asset = db.get(MediaAsset, media_id)
     if not asset or asset.archived:
         return None
-    return f"/api/v1/media/{media_id}/content?variant=thumb"
+    return f"/api/v1/media/{media_id}/content?v=2&variant=thumb"
 
 
 # ---------------------------------------------------------------- auth / settings
@@ -749,7 +749,7 @@ def materials_extra_bulk(db: Session, user_id: uuid.UUID, materials: list[Materi
             "min_unit_cost": min(priced) if priced else None,
             "max_unit_cost": max(priced) if priced else None,
             **media_dims,
-            "primary_media_url": f"/api/v1/media/{media.id}/content?variant=thumb" if media else None,
+            "primary_media_url": f"/api/v1/media/{media.id}/content?v=2&variant=thumb" if media else None,
             "cuts": mat_cuts,
             "last_used_at": last_used.isoformat() if last_used else None,
             "batches_count": len(batches),
@@ -1004,7 +1004,7 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
         "min_unit_cost": min(priced) if priced else None,
         "max_unit_cost": max(priced) if priced else None,
         **media_dims,
-        "primary_media_url": f"/api/v1/media/{primary_media.id}/content?variant=thumb" if primary_media else None,
+        "primary_media_url": f"/api/v1/media/{primary_media.id}/content?v=2&variant=thumb" if primary_media else None,
         "cuts": active_cuts,
         "last_used_at": last_used.isoformat() if last_used else None,
         "batches_count": len(batches),
@@ -1027,7 +1027,7 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
             for b in batches
         ],
         "all_cuts": [ser(c) for c in cuts],
-        "media": [ser(x, {"url": f"/api/v1/media/{x.id}/content?variant=thumb"}) for x in media],
+        "media": [ser(x, {"url": f"/api/v1/media/{x.id}/content?v=2&variant=thumb"}) for x in media],
         "usage": [ser(u) for u in usage],
     }
 
@@ -1252,7 +1252,7 @@ def projects_extra_bulk(db: Session, user_id: uuid.UUID, projects: list[Project]
         ord_obj = order_by_proj.get(p.id)
         out[p.id] = {
             "primary_media_url": (
-                f"/api/v1/media/{p.primary_media_id}/content?variant=thumb"
+                f"/api/v1/media/{p.primary_media_id}/content?v=2&variant=thumb"
                 if p.primary_media_id and p.primary_media_id in existing_media
                 else None
             ),
@@ -1382,7 +1382,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                 "purchase_cost": float(pt.purchase_cost) if (pt and pt.purchase_cost is not None) else None,
                 "url": pt.url if pt else "",
                 "notes": pt.notes if pt else "",
-                "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None,
+                "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?v=2&variant=thumb" if cover_asset else None,
                 "pdf_media_url": f"/api/v1/media/{pdf_asset.id}/content" if pdf_asset else None,
                 "pdf_original_name": pdf_asset.original_name if pdf_asset else None,
             }))
@@ -2471,7 +2471,7 @@ def _collection_item_media_url(
                 if pat.primary_media_id:
                     asset = db.get(MediaAsset, pat.primary_media_id)
                     if asset and asset.kind == "image":
-                        return f"/api/v1/media/{asset.id}/content?variant=thumb", pat.name
+                        return f"/api/v1/media/{asset.id}/content?v=2&variant=thumb", pat.name
                 return None, pat.name
     return None, it.title
 
@@ -2644,7 +2644,7 @@ def collections_feed(
                 "collection_name": col_name or "",
                 "board_url": board_url_by_col.get(ci.collection_id) or None,
                 "media_id": str(ci.media_id),
-                "thumb_url": f"/api/v1/media/{ci.media_id}/content?variant=thumb",
+                "thumb_url": f"/api/v1/media/{ci.media_id}/content?v=2&variant=thumb",
                 "full_url": f"/api/v1/media/{ci.media_id}/content",
                 "width": width,
                 "height": height,
@@ -2696,7 +2696,7 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
             if legacy_pdf:
                 cover_asset = None
             pdf_asset = (media_map.get(pat.pdf_media_id) if pat.pdf_media_id else None) or legacy_pdf
-            thumb_url = f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None
+            thumb_url = f"/api/v1/media/{cover_asset.id}/content?v=2&variant=thumb" if cover_asset else None
             ref_name = pat.name
             extra_item = {
                 "thumb_url": thumb_url,
@@ -3462,7 +3462,7 @@ def _serialize_patterns_bulk(db: Session, user_id: uuid.UUID, rows: list[Pattern
         pdf_asset = (media_map.get(p.pdf_media_id) if p.pdf_media_id else None) or legacy_pdf
         parsed = _parse_usage_meters(p.recommended_usage or "")
         out.append(ser(p, {
-            "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?variant=thumb" if cover_asset else None,
+            "primary_media_url": f"/api/v1/media/{cover_asset.id}/content?v=2&variant=thumb" if cover_asset else None,
             "primary_media_kind": cover_asset.kind if cover_asset else (pdf_asset.kind if pdf_asset else None),
             "primary_media_content_url": (
                 f"/api/v1/media/{pdf_asset.id}/content"
@@ -3521,7 +3521,7 @@ def get_pattern_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
             "created_at": proj.created_at.isoformat() if proj.created_at else None,
             "cost_share": float(lk.cost_share) if lk.cost_share is not None else None,
             "primary_media_url": (
-                f"/api/v1/media/{proj.primary_media_id}/content?variant=thumb"
+                f"/api/v1/media/{proj.primary_media_id}/content?v=2&variant=thumb"
                 if (proj.primary_media_id and proj.primary_media_id in proj_media_set)
                 else None
             ),
@@ -3676,7 +3676,7 @@ async def upload_media(file: UploadFile = File(...), owner_type: str | None = No
             ):
                 obj.primary_media_id = asset.id
     db.commit()
-    return ser(asset, {"url": f"/api/v1/media/{asset.id}/content?variant=thumb"})
+    return ser(asset, {"url": f"/api/v1/media/{asset.id}/content?v=2&variant=thumb"})
 
 
 @router.get("/media")
@@ -3689,7 +3689,7 @@ def list_media(request: Request, db: Session = Depends(get_db), user: User = Dep
     if request.query_params.get("owner_id"):
         stmt = stmt.where(MediaAsset.owner_id == uq(request.query_params["owner_id"]))
     rows = db.execute(stmt.order_by(MediaAsset.created_at.desc())).scalars().all()
-    return [ser(r, {"url": f"/api/v1/media/{r.id}/content?variant=thumb"}) for r in rows]
+    return [ser(r, {"url": f"/api/v1/media/{r.id}/content?v=2&variant=thumb"}) for r in rows]
 
 
 @router.get("/media/{item_id}/content")
@@ -3826,7 +3826,7 @@ def _purge_media_files_and_refs(db: Session, user_id: uuid.UUID, asset: MediaAss
     for ci in db.execute(select(CollectionItem).where(CollectionItem.user_id == user_id, CollectionItem.media_id == asset.id)).scalars().all():
         ci.media_id = None
     db.flush()
-    for name in (asset.filename, asset.thumb_filename):
+    for name in (asset.filename, asset.thumb_filename, thumb_name_for(asset.filename)):
         if name:
             p = get_settings().media_dir / str(user_id) / name
             if p.exists():
@@ -3917,13 +3917,13 @@ def list_trash(request: Request, db: Session = Depends(get_db), user: User = Dep
                 cname = _col_name(r.collection_id)
                 subtitle = f"{label} - {cname}" if cname else label
                 if r.media_id:
-                    thumb_url = f"/api/v1/media/{r.media_id}/content?variant=thumb"
+                    thumb_url = f"/api/v1/media/{r.media_id}/content?v=2&variant=thumb"
             elif kind == "media":
                 title = r.original_name or ("PDF" if r.kind == "pdf" else "Фото")
                 owner_lbl = _trash_owner_label(db, user.id, r.owner_type, r.owner_id)
                 subtitle = f"{label} - {owner_lbl}" if owner_lbl else label
                 if r.kind == "image":
-                    thumb_url = f"/api/v1/media/{r.id}/content?variant=thumb"
+                    thumb_url = f"/api/v1/media/{r.id}/content?v=2&variant=thumb"
             elif kind == "expense":
                 title = r.name
                 pname = _proj_name(r.project_id)
@@ -4460,7 +4460,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         ref = inv.aware(last_move_by_mat.get(m.id)) or inv.aware(m.created_at)
         if actual_mat > 0 and ref and (now - ref).days > stale_days:
             media_url = (
-                f"/api/v1/media/{m.primary_media_id}/content?variant=thumb"
+                f"/api/v1/media/{m.primary_media_id}/content?v=2&variant=thumb"
                 if m.primary_media_id and m.primary_media_id in existing_media
                 else None
             )

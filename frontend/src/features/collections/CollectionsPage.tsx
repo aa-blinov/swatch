@@ -1212,7 +1212,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             it.full_url ||
             (it.media_id
               ? `/api/v1/media/${it.media_id}/content`
-              : String(it.thumb_url).replace("?variant=thumb", "")),
+              : String(it.thumb_url).split("?")[0]),
           thumbSrc: it.thumb_url,
           width: it.width ?? null,
           height: it.height ?? null,
@@ -1827,7 +1827,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                       it.full_url ||
                       (it.media_id
                         ? `/api/v1/media/${it.media_id}/content`
-                        : String(it.thumb_url).replace("?variant=thumb", ""));
+                        : String(it.thumb_url).split("?")[0]);
                     return (
                       <Card
                         key={it.id}

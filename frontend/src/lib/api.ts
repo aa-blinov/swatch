@@ -1,6 +1,7 @@
 import { apiUrl, downloadBlob } from "../platform";
 import i18n from "./i18n";
 import { holdKey, needsKey, releaseKey, signature } from "./idempotency";
+import { shrinkImage } from "./shrinkImage";
 import { beginUpload, finishUpload, updateUpload } from "./uploadProgress";
 
 export class ApiError extends Error {
@@ -135,19 +136,19 @@ export type UploadProgressInfo = {
 // Повтор загрузки того же файла после обрыва не должен прикрепить его дважды
 const uploadKeys = new WeakMap<File, { path: string; key: string }>();
 
-export function uploadMedia(
+export async function uploadMedia(
   file: File,
   ownerType?: string,
   ownerId?: string,
   onProgress?: (info: UploadProgressInfo) => void,
 ): Promise<AnyRec> {
-  const form = new FormData();
-  form.append("file", file);
   const qs = new URLSearchParams();
   if (ownerType) qs.set("owner_type", ownerType);
   if (ownerId) qs.set("owner_id", ownerId);
   const path = `/api/v1/media/upload${qs.toString() ? `?${qs}` : ""}`;
   const uploadId = beginUpload(file);
+  const form = new FormData();
+  form.append("file", await shrinkImage(file));
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

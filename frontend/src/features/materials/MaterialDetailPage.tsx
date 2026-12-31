@@ -44,6 +44,7 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
@@ -64,6 +65,15 @@ import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { CategorySelectPair } from "./QuickMaterialDialog";
 
+function fromList(qc: QueryClient, id: string): AnyRec | undefined {
+  for (const [, data] of qc.getQueriesData<AnyRec>({ queryKey: ["materials"] })) {
+    const pages: AnyRec[] = data?.pages ?? (data ? [data] : []);
+    const found = pages.flatMap((pg) => (Array.isArray(pg.items) ? pg.items : [])).find((x: AnyRec) => x.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function MaterialDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -78,8 +88,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const query = useQuery({
     queryKey: ["material", id],
     queryFn: () => get<AnyRec>(`/api/v1/materials/${id}`),
+    // Фото, название и остаток уже есть в списке: показываем сразу, партии и историю догружаем
+    placeholderData: () => fromList(qc, id),
   });
   const m = query.data;
+  const preview = query.isPlaceholderData;
 
   const [tab, setTab] = useState(0);
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
@@ -140,7 +153,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
   // Всегда инициализируем форму редактирования из актуального серверного `m`,
   // чтобы загруженное фото никогда не затиралось старым null!
-  const openEdit = () => {
+  const openEdit = async () => {
+    const m = preview ? (await query.refetch({ cancelRefetch: false })).data : query.data;
     if (!m) return;
     setEditForm({
       ...m,
@@ -230,7 +244,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
     () =>
       (m?.media || []).map((x: AnyRec) => ({
         src: `/api/v1/media/${x.id}/content`,
-        thumbSrc: `/api/v1/media/${x.id}/content?variant=thumb`,
+        thumbSrc: `/api/v1/media/${x.id}/content?v=2&variant=thumb`,
         width: x.width ?? null,
         height: x.height ?? null,
         alt: m?.name || "",
@@ -492,6 +506,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       onMouseEnter={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
                       onClick={() => setLightbox(idx)}
                       sx={{
+                        display: "block",
                         width: 40,
                         height: 40,
                         borderRadius: "10px",
@@ -674,6 +689,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         onMouseEnter={() => void preloadImage(`/api/v1/media/${x.id}/content`, { priority: "high" })}
                         onClick={() => setLightbox(idx)}
                         sx={{
+                          display: "block",
                           width: 44,
                           height: 44,
                           borderRadius: "10px",
@@ -875,7 +891,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
         <Tab label={t("История")} />
       </Tabs>
 
-      {(() => {
+      {preview && (isDesktop || tab !== 0) ? (
+        <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />
+      ) : (() => {
         const allCuts: AnyRec[] = m.all_cuts || [];
         const batchIds = new Set((m.batches || []).map((b: AnyRec) => b.id));
         const orphanCuts = allCuts.filter((c: AnyRec) => !c.batch_id || !batchIds.has(c.batch_id));
@@ -1154,7 +1172,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         return null;
       })()}
 
-      {tab === 2 && (
+      {tab === 2 && !preview && (
         <Card>
           <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>

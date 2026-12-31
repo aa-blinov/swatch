@@ -71,9 +71,9 @@ describe("imagePreload", () => {
 
   it("derives thumb URLs only for raw media content paths", () => {
     expect(deriveThumbUrl("/api/v1/media/abc-123/content")).toBe(
-      "/api/v1/media/abc-123/content?variant=thumb",
+      "/api/v1/media/abc-123/content?v=2&variant=thumb",
     );
-    expect(deriveThumbUrl("/api/v1/media/abc-123/content?variant=thumb")).toBeUndefined();
+    expect(deriveThumbUrl("/api/v1/media/abc-123/content?v=2&variant=thumb")).toBeUndefined();
     expect(deriveThumbUrl("https://example.com/photo.jpg")).toBeUndefined();
     expect(deriveThumbUrl("/assets/logo.svg")).toBeUndefined();
     expect(deriveThumbUrl(null)).toBeUndefined();

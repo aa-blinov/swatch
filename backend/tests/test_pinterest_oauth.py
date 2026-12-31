@@ -462,7 +462,7 @@ def test_pinterest_public_board_link_sync_tombstone_and_sync_all(auth_client, un
     assert len(col["items"]) == 2
     assert col["pinterest_link_id"] == link_id
     assert col["items"][0]["full_url"].endswith("/content")
-    assert "?variant=thumb" not in col["items"][0]["full_url"]
+    assert "variant=thumb" not in col["items"][0]["full_url"]
     assert col["items"][0]["url"] == "https://www.pinterest.com/pin/665969863695650224/"
 
     # Tombstone: удаление элемента в Swatch не возвращает его при новом синке
@@ -998,7 +998,7 @@ def test_collections_inspiration_feed_pagination_filter_and_dimensions(auth_clie
     assert len(d1["items"]) == 2
     assert d1["has_more"] is True
     for it in d1["items"]:
-        assert it["thumb_url"].endswith("?variant=thumb")
+        assert it["thumb_url"].endswith("?v=2&variant=thumb")
         assert it["full_url"].endswith("/content")
         assert it["width"] == 64 and it["height"] == 80
         assert it["collection_name"] != "Архивная доска"

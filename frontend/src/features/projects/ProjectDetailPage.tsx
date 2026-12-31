@@ -616,7 +616,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         (j.media_ids || []).map((mid: string) => ({
           mid,
           src: `/api/v1/media/${mid}/content`,
-          thumbSrc: `/api/v1/media/${mid}/content?variant=thumb`,
+          thumbSrc: `/api/v1/media/${mid}/content?v=2&variant=thumb`,
           alt: t("Этап пошива"),
         })),
       ),
@@ -630,7 +630,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         .map((x: AnyRec) => ({
           id: x.id,
           src: `/api/v1/media/${x.id}/content`,
-          thumbSrc: `/api/v1/media/${x.id}/content?variant=thumb`,
+          thumbSrc: `/api/v1/media/${x.id}/content?v=2&variant=thumb`,
           width: x.width ?? null,
           height: x.height ?? null,
           alt: p?.name || "",
@@ -2261,7 +2261,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           onClick={() => setGalleryIndex(i)}
                           sx={{ cursor: "pointer" }}
                         >
-                          <SwatchImage src={`/api/v1/media/${x.id}/content?variant=thumb`} alt={t("Фото изделия")} aspectRatio="1 / 1" borderRadius="12px" />
+                          <SwatchImage src={`/api/v1/media/${x.id}/content?v=2&variant=thumb`} alt={t("Фото изделия")} aspectRatio="1 / 1" borderRadius="12px" />
                         </Box>
                       </Box>
                     </Grid>
@@ -2409,7 +2409,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 sx={{ border: 0, p: 0, bgcolor: "transparent", cursor: "pointer", width: 120 }}
                               >
                                 <SwatchImage
-                                  src={`/api/v1/media/${mid}/content?variant=thumb`}
+                                  src={`/api/v1/media/${mid}/content?v=2&variant=thumb`}
                                   alt={t("Этап пошива")}
                                   aspectRatio="1 / 1"
                                   borderRadius="12px"

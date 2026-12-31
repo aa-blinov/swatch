@@ -55,7 +55,7 @@ describe("Lightbox", () => {
         images={[
           {
             src: "/api/v1/media/x/content",
-            thumbSrc: "/api/v1/media/x/content?variant=thumb",
+            thumbSrc: "/api/v1/media/x/content?v=2&variant=thumb",
             alt: "X",
           },
         ]}

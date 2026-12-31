@@ -11,7 +11,7 @@ const MEDIA_CONTENT_RE = /^\/api\/v1\/media\/[^/?#]+\/content$/;
 export function deriveThumbUrl(src?: string | null): string | undefined {
   if (!src) return undefined;
   if (!MEDIA_CONTENT_RE.test(src)) return undefined;
-  return `${src}?variant=thumb`;
+  return `${src}?v=2&variant=thumb`;
 }
 
 function resolveUrl(url: string): string {
