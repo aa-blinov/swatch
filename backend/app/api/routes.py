@@ -136,6 +136,7 @@ from app.services.pinterest import (
 )
 from app.services.pinterest import is_configured as pinterest_is_configured
 from app.services.pinterest_worker import (
+    auto_sync_allowed,
     enqueue_board_sync,
     enqueue_boards_sync,
     get_link_lock,
@@ -3252,7 +3253,9 @@ def pinterest_sync_all(
             col = db.get(Collection, lk.collection_id)
             if not col or col.archived:
                 continue
-            if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=10):
+            if not force and lk.last_synced_at and inv.aware(lk.last_synced_at) > now - timedelta(minutes=2):
+                continue
+            if not force and not auto_sync_allowed(lk.id, now):
                 continue
             if is_public_board_link(lk) or (conn and pinterest_is_configured(settings)):
                 eligible.append(lk)

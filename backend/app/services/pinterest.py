@@ -138,6 +138,9 @@ def _basic_auth_header(settings: Settings) -> str:
     return f"Basic {base64.b64encode(raw).decode('ascii')}"
 
 
+RATE_LIMIT_MESSAGE = "Pinterest просит подождать, попробуем позже"
+
+
 def _api_request(
     method: str,
     url: str,
@@ -440,6 +443,10 @@ def sync_board_link(
             link.last_error = conn.last_error
             db.commit()
             raise err("pinterest_reauth_required", conn.last_error, 401)
+        if status == 429:
+            link.last_error = RATE_LIMIT_MESSAGE
+            db.commit()
+            raise err("pinterest_rate_limited", RATE_LIMIT_MESSAGE, 429)
         if status < 200 or status >= 300:
             msg = str(data.get("message") or "Не удалось получить пины доски")[:240]
             link.last_error = msg
@@ -921,6 +928,7 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
     title = ""
     desc = ""
     items: list[dict[str, Any]] = []
+    rate_limited = False
     segs = [s for s in urllib.parse.urlsplit(canonical_url).path.split("/") if s]
     if len(segs) >= 2:
         pidgets_url = f"https://api.pinterest.com/v3/pidgets/boards/{segs[0]}/{segs[1]}/pins/"
@@ -935,6 +943,7 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
                 exc,
             )
             items = []
+            rate_limited |= getattr(exc, "code", None) == 429
     if not items:
         try:
             body, _, _ = _fetch_public_bytes(rss_url)
@@ -942,6 +951,7 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
         except Exception as exc:
             logger.warning("Public Pinterest RSS fetch failed for %s: %s (%s)", rss_url, type(exc).__name__, exc)
             items = []
+            rate_limited |= getattr(exc, "code", None) == 429
     if not items:
         try:
             body, _, _ = _fetch_public_bytes(canonical_url)
@@ -949,6 +959,9 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
         except Exception as exc:
             logger.warning("Public Pinterest HTML fetch failed for %s: %s (%s)", canonical_url, type(exc).__name__, exc)
             items = []
+            rate_limited |= getattr(exc, "code", None) == 429
+    if not items and rate_limited:
+        raise err("pinterest_rate_limited", RATE_LIMIT_MESSAGE, 429)
     if not items:
         raise err(
             "pinterest_empty_or_private",

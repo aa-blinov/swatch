@@ -69,9 +69,8 @@ import { apiUrl, openExternal } from "../../platform";
 import { PickMark, SelectionBar, useItemSelection } from "./itemSelection";
 import { MoveIdeaItemSheet, type MoveItem } from "./MoveIdeaItemSheet";
 import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
-import { syncPinterestLinkLoop, type PinterestStatusResponse } from "./PinterestIntegrationPanel";
-
-let lastPinterestAutoSyncMs = 0;
+import { syncPinterestLinkLoop } from "./PinterestIntegrationPanel";
+import { usePinterestAutoSync } from "./usePinterestAutoSync";
 
 const KIND_LABELS: Record<string, string> = {
   material: "Материал",
@@ -202,56 +201,7 @@ export function CollectionsPage() {
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
   }, [qc, t]);
 
-  const pinStatusQ = useQuery({
-    queryKey: ["pinterest-status"],
-    queryFn: () => get<PinterestStatusResponse>("/api/v1/pinterest/status"),
-    staleTime: 60_000,
-    refetchInterval: (q) =>
-      q.state.data?.links?.some((lk) => lk.sync_in_progress) ? 3000 : false,
-  });
-
-  const linkedBoardsCount = (pinStatusQ.data?.links || []).length;
-  const syncingBoardsCount = (pinStatusQ.data?.links || []).filter((lk) => lk.sync_in_progress).length;
-  const prevSyncingRef = useRef(0);
-
-  useEffect(() => {
-    if (prevSyncingRef.current > 0 && syncingBoardsCount === 0) {
-      void Promise.all([
-        qc.invalidateQueries({ queryKey: ["collections"] }),
-        qc.invalidateQueries({ queryKey: ["collections-feed"] }),
-      ]);
-    }
-    prevSyncingRef.current = syncingBoardsCount;
-  }, [syncingBoardsCount, qc]);
-
-  useEffect(() => {
-    const st = pinStatusQ.data;
-    if (!st?.links?.length) return;
-    const nowMs = Date.now();
-    if (nowMs - lastPinterestAutoSyncMs < 10 * 60_000) return;
-    const hasStale = (st.links || []).some(
-      (lk) =>
-        lk.auto_sync &&
-        !lk.collection_archived &&
-        (!lk.last_synced_at || nowMs - Date.parse(lk.last_synced_at) > 10 * 60_000),
-    );
-    if (!hasStale) return;
-    lastPinterestAutoSyncMs = nowMs;
-    void post<{ queued?: number; added?: number }>("/api/v1/pinterest/sync-all", {
-      force: false,
-      background: true,
-    })
-      .then((res) => {
-        if ((res?.queued && res.queued > 0) || (res?.added && res.added > 0)) {
-          void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
-          if (res?.added && res.added > 0) {
-            void qc.invalidateQueries({ queryKey: ["collections"] });
-            void qc.invalidateQueries({ queryKey: ["collections-feed"] });
-          }
-        }
-      })
-      .catch(() => {});
-  }, [pinStatusQ.data, qc]);
+  const { linkedBoardsCount, syncingBoardsCount, firstImport } = usePinterestAutoSync();
 
   const query = useQuery({
     queryKey: ["collections"],
@@ -570,7 +520,7 @@ export function CollectionsPage() {
         )}
       </Stack>}
 
-      {syncingBoardsCount > 0 && (
+      {firstImport && (
         <Box
           sx={{
             px: 1.5,
@@ -933,7 +883,7 @@ export function CollectionsPage() {
                             }}
                           />
                         )}
-                        {c.pinterest_syncing && (
+                        {c.pinterest_syncing && !c.pinterest_last_synced_at && (
                           <Chip
                             size="small"
                             icon={<CircularProgress size={10} color="inherit" />}
@@ -1157,6 +1107,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
     refetchInterval: (q) => (q.state.data?.pinterest_syncing ? 3000 : false),
     placeholderData: () => fromList(qc, "collections", id),
   });
+  usePinterestAutoSync();
   const c = query.data;
 
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
@@ -1564,7 +1515,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Stack>
       </Stack>
 
-      {c.pinterest_syncing && (
+      {c.pinterest_syncing && !c.pinterest_last_synced_at && (
         <Box
           sx={{
             px: 1.5,
