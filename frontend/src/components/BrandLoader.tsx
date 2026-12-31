@@ -1,6 +1,4 @@
 import Box from "@mui/material/Box";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import { useTranslation } from "../lib/i18n";
 
@@ -14,6 +12,7 @@ export function BrandLoader() {
     <Box
       role="status"
       aria-live="polite"
+      aria-label={t("brand.name")}
       sx={{
         minHeight: "70dvh",
         width: "100%",
@@ -24,12 +23,7 @@ export function BrandLoader() {
         p: 3,
       }}
     >
-      <Stack spacing={2.5} alignItems="center" sx={{ textAlign: "center" }}>
-        <Logo size={136} animated="loading" />
-        <Typography variant="h4" sx={{ fontWeight: 600, color: theme.md3.onSurface }}>
-          {t("brand.name")}
-        </Typography>
-      </Stack>
+      <Logo size={136} animated="loading" />
     </Box>
   );
 }
