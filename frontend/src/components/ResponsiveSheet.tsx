@@ -19,7 +19,7 @@ const keepFieldFocus = (e: MouseEvent) => {
 /**
  * Адаптивный MD3-контейнер: bottom sheet (Drawer) на телефоне и Dialog на планшете/десктопе.
  * Использует нативную обработку focus trap, Escape для вложенных Select и backdrop из MUI.
- * Если в поля что-то ввели, крестик, фон и Escape сначала спрашивают; onClose из кода страницы закрывает сразу.
+ * Если в поля что-то ввели, крестик, фон, Escape и «назад» сначала спрашивают; onClose из кода страницы закрывает сразу.
  */
 export function ResponsiveSheet({
   open,
@@ -40,8 +40,8 @@ export function ResponsiveSheet({
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("sm"));
   const titleId = useId();
-  const draft = useDraftGuard(open);
   const [asking, setAsking] = useState(false);
+  const draft = useDraftGuard(open, () => setAsking(true));
   useEffect(() => {
     if (!open) setAsking(false);
   }, [open]);

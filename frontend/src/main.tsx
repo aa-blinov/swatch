@@ -8,6 +8,7 @@ import { registerSW } from "virtual:pwa-register";
 import { prefetchRoute, router } from "./app/router";
 import { get } from "./lib/api";
 import i18n from "./lib/i18n";
+import { hasDraft } from "./lib/draftGuard";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
 import "./styles/base.css";
@@ -101,16 +102,16 @@ if ("serviceWorker" in navigator) {
     onNeedRefresh() {
       pending = true;
       const applyWhenHidden = () => {
-        if (pending && document.hidden) {
+        if (pending && document.hidden && !hasDraft()) {
           pending = false;
           document.removeEventListener("visibilitychange", applyWhenHidden);
           void updateSW(true);
         }
       };
+      document.addEventListener("visibilitychange", applyWhenHidden);
       if (document.hidden) {
         applyWhenHidden();
       } else {
-        document.addEventListener("visibilitychange", applyWhenHidden);
         window.dispatchEvent(
           new CustomEvent("swatch-toast", {
             detail: { message: i18n.t("Доступно обновление. Применится, когда закончите ввод"), kind: "info" },
