@@ -3963,7 +3963,7 @@ def restore_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
     obj = own(db, model, user.id, item_id, label)
     obj.archived = False
     obj.archived_at = None
-    if hasattr(obj, "version") and isinstance(getattr(obj, "version"), int):
+    if hasattr(obj, "version") and isinstance(obj.version, int):
         obj.version += 1
     if kind == "project" and obj.status == "archived":
         obj.status = "idea"

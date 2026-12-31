@@ -1,4 +1,5 @@
 import io
+
 from PIL import Image
 
 from app.core.config import get_settings
