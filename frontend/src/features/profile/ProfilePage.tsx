@@ -60,7 +60,8 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { TrashSheet } from "../../components/TrashSheet";
-import { api, del, downloadWithAuth, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { api, del, downloadWithAuth, get, patch, post, type AnyRec } from "../../lib/api";
+import { attachFiles } from "../../lib/attach";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
@@ -954,10 +955,13 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
       if (res.queued) {
         toast(st.file ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"), "info");
       } else {
-        if (st.file && res.data?.material?.id) {
-          await uploadMedia(st.file, "material", res.data.material.id);
-        }
-        toast(t("Материал добавлен на склад"));
+        const complete =
+          !st.file ||
+          !res.data?.material?.id ||
+          (await attachFiles([{ file: st.file, ownerType: "material", ownerId: res.data.material.id }], () =>
+            invalidate(d.project_id),
+          ));
+        if (complete) toast(t("Материал добавлен на склад"));
       }
       invalidate(d.project_id);
     } catch (e) {

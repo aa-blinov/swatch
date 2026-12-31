@@ -17,7 +17,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
-import { patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { patch, post, type AnyRec } from "../../lib/api";
+import { attachFiles } from "../../lib/attach";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
 import { toast } from "../../lib/hooks";
@@ -174,17 +175,17 @@ export function PatternFormSheet({
       let saved = editing
         ? await patch<AnyRec>(`/api/v1/patterns/${editing.id}`, payload)
         : await post<AnyRec>("/api/v1/patterns", payload);
-      if (coverFile) {
-        await uploadMedia(coverFile, "pattern", saved.id);
-      }
-      if (pdfFile) {
-        await uploadMedia(pdfFile, "pattern", saved.id);
-      }
-      if (coverFile || pdfFile) {
+      const refresh = () => {
         qc.invalidateQueries({ queryKey: ["pattern", saved.id] });
-      }
-      qc.invalidateQueries({ queryKey: ["patterns"] });
-      toast(editing ? t("Выкройка обновлена") : t("Выкройка сохранена"));
+        qc.invalidateQueries({ queryKey: ["patterns"] });
+      };
+      const files = [coverFile, pdfFile].filter((f) => f !== null);
+      const complete = await attachFiles(
+        files.map((file) => ({ file, ownerType: "pattern", ownerId: saved.id })),
+        refresh,
+      );
+      refresh();
+      if (complete) toast(editing ? t("Выкройка обновлена") : t("Выкройка сохранена"));
       draft.discard();
       onSaved?.(saved);
       onClose();

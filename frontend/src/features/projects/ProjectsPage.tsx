@@ -41,7 +41,8 @@ import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
-import { get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
+import { get, patch, post, type AnyRec } from "../../lib/api";
+import { attachFiles } from "../../lib/attach";
 import { parseDecimal } from "../../lib/decimal";
 import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
 import { useDraft } from "../../lib/useDraft";
@@ -178,7 +179,8 @@ export function ProjectsPage() {
         project_type: type,
         size: size.trim(),
       });
-      if (file) await uploadMedia(file, "project", p.id);
+      // Изделие уже создано: дальше ошибки не должны оставлять форму открытой, иначе повтор создаст второе
+      let complete = true;
       if (preselectMaterial) {
         const pq = parseDecimal(preselectQty);
         await post(`/api/v1/projects/${p.id}/materials`, {
@@ -186,15 +188,25 @@ export function ProjectsPage() {
           planned_qty: pq !== null && pq > 0 ? String(pq) : "0",
           unit: preselectMaterial.base_unit,
           planned_unit_cost: preselectMaterial.unit_cost || null,
+        }).catch(() => {
+          complete = false;
+          toast(t("Изделие создано, но материал не добавился. Добавьте его в изделии"), "error");
         });
       }
-      return p;
+      if (file) {
+        const attached = await attachFiles([{ file, ownerType: "project", ownerId: p.id }], () => {
+          qc.invalidateQueries({ queryKey: ["projects"] });
+          qc.invalidateQueries({ queryKey: ["project", p.id] });
+        });
+        complete = complete && attached;
+      }
+      return { p, complete };
     },
-    onSuccess: (p) => {
+    onSuccess: ({ p, complete }) => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["shopping"] });
       closeAddSheet();
-      toast(t("Изделие создано"));
+      if (complete) toast(t("Изделие создано"));
       void navigate({ to: "/projects/$id", params: { id: p.id } });
     },
   });

@@ -1081,15 +1081,17 @@ export function OrdersSection({
                   project_type: newProjType || projectTypes[0] || "Прочее",
                   size: newProjSize.trim(),
                 });
-                await patch(`/api/v1/orders/${o.id}`, {
+                // Изделие уже создано: закрываем форму сразу, иначе повтор создаст второе
+                setCreateProjOrder(null);
+                const linked = await patch(`/api/v1/orders/${o.id}`, {
                   project_ids: [...existingIds, p.id],
                   current_project_id: p.id,
-                });
+                }).then(() => true, () => false);
                 invalidate();
                 qc.invalidateQueries({ queryKey: ["projects"] });
                 qc.invalidateQueries({ queryKey: ["orders-projects"] });
-                setCreateProjOrder(null);
-                toast(t("orders.projectLinked"));
+                if (linked) toast(t("orders.projectLinked"));
+                else toast(t("Изделие создано, но не привязалось к заказу. Выберите его в заказе"), "error");
                 void navigate({ to: "/projects/$id", params: { id: p.id } });
               }}
             >

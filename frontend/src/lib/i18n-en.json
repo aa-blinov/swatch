@@ -1283,5 +1283,9 @@
   "Вернуться": "Go back",
   "Добавлено {{added}} из {{total}} фото": "Added {{added}} of {{total}} photos",
   "Уйти без сохранения?": "Leave without saving?",
-  "Запись дневника не сохранена.": "The journal entry has not been saved."
+  "Запись дневника не сохранена.": "The journal entry has not been saved.",
+  "Сохранено, но файлы не загрузились: {{count}}": "Saved, but files failed to upload: {{count}}",
+  "Файлы загружены": "Files uploaded",
+  "Изделие создано, но материал не добавился. Добавьте его в изделии": "Project created, but the material was not added. Add it in the project",
+  "Изделие создано, но не привязалось к заказу. Выберите его в заказе": "Project created, but not linked to the order. Select it in the order"
 }

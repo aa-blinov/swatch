@@ -1543,9 +1543,15 @@ export function MaterialDetailPage({ id }: { id: string }) {
               e.preventDefault();
               if (!newIdeaName.trim()) return;
               const col = await post<AnyRec>("/api/v1/collections", { name: newIdeaName.trim() });
-              await post(`/api/v1/collections/${col.id}/items`, { kind: "material", ref_id: id });
-              qc.invalidateQueries({ queryKey: ["collections"] });
+              // Идея уже создана: очищаем поле сразу, иначе повтор создаст вторую
               setNewIdeaName("");
+              const added = await post(`/api/v1/collections/${col.id}/items`, { kind: "material", ref_id: id }).then(
+                () => true,
+                () => false,
+              );
+              qc.invalidateQueries({ queryKey: ["collections"] });
+              // При ошибке форма остаётся: новая идея появится в списке ниже, её можно выбрать
+              if (!added) return;
               setIdeaOpen(false);
               toast(t("Материал добавлен в идею"));
             }}

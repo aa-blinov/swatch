@@ -25,7 +25,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
-import { uploadMedia, type AnyRec } from "../../lib/api";
+import type { AnyRec } from "../../lib/api";
+import { attachFiles, type Attachment } from "../../lib/attach";
 import { currencySymbol } from "../../lib/currency";
 import { cmToMm, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS } from "../../lib/format";
@@ -154,6 +155,12 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
   const hasPositiveQty = parsedQty !== null && parsedQty > 0;
   const isFabricMeters = type === "fabric" && unit === "m";
 
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["material"] });
+    qc.invalidateQueries({ queryKey: ["shopping"] });
+  };
+
   const submit = useMutation({
     mutationFn: async () => {
       if (mode === "bulk") {
@@ -161,6 +168,8 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
         let savedCount = 0;
         let queuedCount = 0;
         let skippedPhotos = 0;
+        const photos: Attachment[] = [];
+        const done = new Set<BulkRow>();
         for (const row of filled) {
           const rowQty = parseDecimal(row.qty);
           const rowPrice = parseDecimal(row.price);
@@ -178,16 +187,26 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
               width_mm: rowWidth,
             },
             t("queue.addMaterial", { name: row.name.trim() }),
-          );
+          ).catch(async (e) => {
+            // Сохранённые строки убираем из формы, чтобы повтор отправил только оставшиеся
+            setBulkRows((rows) => rows.filter((r) => !done.has(r)));
+            refresh();
+            await attachFiles(photos, refresh);
+            throw e;
+          });
+          done.add(row);
           if (res.queued) {
             queuedCount++;
             if (row.file) skippedPhotos++;
           } else {
-            if (row.file && res.data?.id) await uploadMedia(row.file, "material", res.data.id);
+            if (row.file && res.data?.id) {
+              photos.push({ file: row.file, ownerType: "material", ownerId: res.data.id });
+            }
             savedCount++;
           }
         }
-        return { count: savedCount, queuedCount, skippedPhotos };
+        const complete = await attachFiles(photos, refresh);
+        return { count: savedCount, queuedCount, skippedPhotos, complete };
       }
       const parsedPrice = parseDecimal(price);
       const body: AnyRec = {
@@ -209,15 +228,17 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
         t("queue.addMaterial", { name: name.trim() }),
       );
       if (res.queued) {
-        return { queuedCount: 1, skippedPhotos: file ? 1 : 0 };
+        return { queuedCount: 1, skippedPhotos: file ? 1 : 0, complete: true };
       }
-      if (file && res.data?.id) await uploadMedia(file, "material", res.data.id);
-      return { count: 1, queuedCount: 0, skippedPhotos: 0 };
+      const complete =
+        !file || !res.data?.id || (await attachFiles([{ file, ownerType: "material", ownerId: res.data.id }], refresh));
+      return { count: 1, queuedCount: 0, skippedPhotos: 0, complete };
     },
     onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ["materials"] });
-      qc.invalidateQueries({ queryKey: ["shopping"] });
-      if (res.queuedCount > 0) {
+      refresh();
+      if (!res.complete) {
+        // Сообщение с повтором загрузки уже показано
+      } else if (res.queuedCount > 0) {
         toast(
           res.skippedPhotos > 0 ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"),
           "info",
