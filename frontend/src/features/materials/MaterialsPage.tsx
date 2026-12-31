@@ -37,8 +37,9 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { lazyNow } from "../../lib/lazyNow";
 import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
@@ -52,10 +53,16 @@ import { useCategories, usePersistentState } from "../../lib/hooks";
 import { apiUrl } from "../../platform";
 import { CategorySelectPair } from "./CategorySelectPair";
 
-const loadQuickMaterialDialog = () => import("./QuickMaterialDialog");
-const QuickMaterialDialog = lazy(() =>
-  loadQuickMaterialDialog().then((m) => ({ default: m.QuickMaterialDialog })),
-);
+const QuickMaterialDialog = lazyNow(() => import("./QuickMaterialDialog").then((m) => m.QuickMaterialDialog));
+
+/** Окно живёт отдельно от страницы: иначе его открытие перерисовывает весь список под ним. */
+function AddMaterial({ openRef }: { openRef: RefObject<() => void> }) {
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    openRef.current = () => setOpen(true);
+  }, [openRef]);
+  return open ? <QuickMaterialDialog open onClose={() => setOpen(false)} /> : null;
+}
 
 export function MaterialsPage() {
   const { t } = useTranslation();
@@ -76,7 +83,10 @@ export function MaterialsPage() {
   const [archived, setArchived] = usePersistentState("swatch.materials.archived", false);
   const [view, setView] = usePersistentState<"grid" | "list">("swatch.materials.view", "grid");
 
-  const [addOpen, setAddOpen] = useState(false);
+  const openAdd = useRef(() => {});
+  useEffect(() => {
+    void QuickMaterialDialog.preload().catch(() => {});
+  }, []);
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftCat, setDraftCat] = useState("");
   const [draftSort, setDraftSort] = useState("created_desc");
@@ -90,7 +100,7 @@ export function MaterialsPage() {
 
   useEffect(() => {
     if (search.add === "material") {
-      setAddOpen(true);
+      openAdd.current();
       void navigate({ to: "/", search: {} as never, replace: true });
     }
   }, [search.add, navigate]);
@@ -182,9 +192,9 @@ export function MaterialsPage() {
           variant="contained"
           size={isDesktop ? "medium" : "small"}
           startIcon={<AddIcon fontSize="small" />}
-          onMouseEnter={() => void loadQuickMaterialDialog()}
-          onTouchStart={() => void loadQuickMaterialDialog()}
-          onClick={() => setAddOpen(true)}
+          onMouseEnter={() => void QuickMaterialDialog.preload().catch(() => {})}
+          onTouchStart={() => void QuickMaterialDialog.preload().catch(() => {})}
+          onClick={() => openAdd.current()}
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
         >
           {isDesktop ? t("Добавить") : t("Ткань")}
@@ -431,7 +441,7 @@ export function MaterialsPage() {
                 >
                   {t("Принять заказ")}
                 </Button>
-                <Button variant="contained" onClick={() => setAddOpen(true)} sx={{ whiteSpace: "nowrap" }}>
+                <Button variant="contained" onClick={() => openAdd.current()} sx={{ whiteSpace: "nowrap" }}>
                   {t("Добавить первую ткань")}
                 </Button>
               </Stack>
@@ -904,11 +914,7 @@ export function MaterialsPage() {
       </ResponsiveSheet>
       )}
 
-      {addOpen && (
-        <Suspense fallback={null}>
-          <QuickMaterialDialog open onClose={() => setAddOpen(false)} />
-        </Suspense>
-      )}
+      <AddMaterial openRef={openAdd} />
     </Stack>
   );
 }

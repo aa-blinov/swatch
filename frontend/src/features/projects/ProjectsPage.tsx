@@ -34,8 +34,9 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { lazyNow } from "../../lib/lazyNow";
 import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
@@ -51,10 +52,10 @@ import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { apiUrl } from "../../platform";
-const loadOrdersSection = () => import("./OrdersSection");
-const OrdersSection = lazy(() =>
-  loadOrdersSection().then((m) => ({ default: m.OrdersSection })),
-);
+
+const OrdersSection = lazyNow(() => import("./OrdersSection").then((m) => m.OrdersSection));
+// Сразу вместе со страницей: вкладка «Заказы» должна открываться без паузы
+void OrdersSection.preload().catch(() => {});
 
 export function ProjectsPage() {
   const { t } = useTranslation();
@@ -103,10 +104,6 @@ export function ProjectsPage() {
     enabled: !!preselectMaterialId && addOpen,
   });
   const preselectMaterial = preselectMaterialId ? preselectMaterialQuery.data : null;
-
-  useEffect(() => {
-    void loadOrdersSection();
-  }, []);
 
   useEffect(() => {
     if (search.tab === "orders" || search.add === "order" || search.orderId || search.filter) {
@@ -239,19 +236,17 @@ export function ProjectsPage() {
       </Stack>
 
       {tab === "orders" ? (
-        <Suspense fallback={null}>
-          <OrdersSection
-            autoOpenAdd={openOrderAdd}
-            preselectProjectId={preselectProjectId}
-            onAutoOpenHandled={() => {
-              setOpenOrderAdd(false);
-              setPreselectProjectId(undefined);
-            }}
-            focusOrderId={focusOrderId}
-            onFocusOrderHandled={() => setFocusOrderId(undefined)}
-            initialFilter={orderFilter}
-          />
-        </Suspense>
+        <OrdersSection
+          autoOpenAdd={openOrderAdd}
+          preselectProjectId={preselectProjectId}
+          onAutoOpenHandled={() => {
+            setOpenOrderAdd(false);
+            setPreselectProjectId(undefined);
+          }}
+          focusOrderId={focusOrderId}
+          onFocusOrderHandled={() => setFocusOrderId(undefined)}
+          initialFilter={orderFilter}
+        />
       ) : (
         <>
           <TextField
