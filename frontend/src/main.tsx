@@ -12,6 +12,7 @@ import i18n from "./lib/i18n";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
 import "./styles/base.css";
+import { initExternalLinks } from "./platform";
 import { AppThemeProvider } from "./theme/ThemeProvider";
 
 // Параллельный старт запросов ещё до первого рендера React (убирает auth -> data waterfall).
@@ -75,6 +76,7 @@ window.addEventListener("vite:preloadError", (event) => {
 });
 
 initKeyboard();
+initExternalLinks();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

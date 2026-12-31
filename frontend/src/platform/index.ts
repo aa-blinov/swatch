@@ -48,6 +48,25 @@ export function downloadBlob(blob: Blob, filename: string) {
 
 export function openExternal(url: string) {
   const trimmed = url.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return;
-  window.open(trimmed, "_blank", "noopener,noreferrer");
+  // Свои файлы (PDF выкройки) приходят относительным путём
+  if (!/^(https?:\/\/|\/(?!\/))/i.test(trimmed)) return;
+  const target = new URL(trimmed, window.location.href);
+  // Приложение с домашнего экрана айфона: новое окно остаётся пустым, если ссылку забрала
+  // программа (Pinterest, WhatsApp), см. bugs.webkit.org 199029 и 236253. Чужую ссылку ведём без окна.
+  const iosApp = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (iosApp && target.origin !== window.location.origin) {
+    window.location.assign(target.href);
+    return;
+  }
+  window.open(target.href, "_blank", "noopener,noreferrer");
+}
+
+/** Обычные ссылки target="_blank" открываем по тем же правилам, что и кнопки. */
+export function initExternalLinks() {
+  document.addEventListener("click", (e) => {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[target="_blank"]') : null;
+    if (!link || e.defaultPrevented || !/^https?:$/.test(link.protocol)) return;
+    e.preventDefault();
+    openExternal(link.href);
+  });
 }
