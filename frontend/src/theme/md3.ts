@@ -5,9 +5,10 @@ import { PRESET_PALETTES } from "./presetPalettes";
 
 export type { Md3Palette, Md3Tokens };
 
-export const DEFAULT_SEED = "#4F6A52";
+export const DEFAULT_SEED = "#B87D36";
 
 export const SEED_PRESETS: { name: string; hex: string }[] = [
+  { name: "Бенгал", hex: "#B87D36" },
   { name: "Розовая пудра", hex: "#B83B66" },
   { name: "Сирень", hex: "#8E4FA3" },
   { name: "Терракота", hex: "#B85C3A" },

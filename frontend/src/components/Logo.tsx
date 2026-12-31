@@ -9,13 +9,15 @@ export function Logo({
   size?: number;
   animated?: "idle" | "loading" | false;
 }) {
+  const height = animated === "loading" ? Math.round(size * 0.98) : Math.round(size * 0.84);
+
   return (
     <Box
       className={animated === "idle" ? "sw-logo-anim" : undefined}
       sx={{
         position: "relative",
         width: size,
-        height: size,
+        height,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",

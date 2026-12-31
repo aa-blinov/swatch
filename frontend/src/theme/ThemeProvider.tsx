@@ -2,7 +2,7 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider as MuiThemeProvider } from "@mui/material/styles";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { buildMd3Theme, getPresetPalette, getSeedColor, setSeedColor, type Md3Palette } from "./md3";
+import { buildMd3Theme, DEFAULT_SEED, getPresetPalette, getSeedColor, setSeedColor, type Md3Palette } from "./md3";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -29,7 +29,7 @@ interface ThemeContextValue {
 const ThemeCtx = createContext<ThemeContextValue>({
   mode: "system",
   setMode: () => {},
-  seed: "#B83B66",
+  seed: DEFAULT_SEED,
   setSeed: () => {},
   isDark: false,
 });
@@ -99,8 +99,9 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme.palette.background.default);
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute("content", theme.palette.background.default);
+    });
   }, [isDark, theme]);
 
   const value = useMemo(

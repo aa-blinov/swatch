@@ -1,4 +1,4 @@
-// Автогенерировано из @material/material-color-utilities для 6 встроенных пресетов.
+// Автогенерировано из @material/material-color-utilities для 7 встроенных пресетов.
 // Убирает синхронный импорт color-utilities (~195 kB raw) из стартового бандла.
 import type { Md3Palette } from "./dynamicPalette";
 
@@ -466,6 +466,84 @@ export const PRESET_PALETTES: Record<string, { light: Md3Palette; dark: Md3Palet
         "onSuccessContainer": "#a4f5b0",
         "warningContainer": "#5e3b00",
         "onWarningContainer": "#ffddb6",
+        "errorContainer": "#8a0008",
+        "onErrorContainer": "#ffe2de"
+      }
+    }
+  },
+  "#B87D36": {
+    "light": {
+      "primaryMain": "#86530c",
+      "onPrimary": "#ffffff",
+      "primaryLight": "#c0843c",
+      "primaryDark": "#673d00",
+      "secondaryMain": "#735a3f",
+      "onSecondary": "#ffffff",
+      "errorMain": "#ba1a1a",
+      "onError": "#ffffff",
+      "canvasBg": "#fef1e8",
+      "paperBg": "#ffffff",
+      "md3": {
+        "primaryContainer": "#ffddbb",
+        "onPrimaryContainer": "#311a00",
+        "secondaryContainer": "#ffddbb",
+        "onSecondaryContainer": "#332009",
+        "tertiary": "#5b6235",
+        "tertiaryContainer": "#e0e7af",
+        "onTertiaryContainer": "#232903",
+        "surfaceContainerLowest": "#ffffff",
+        "surfaceContainerLow": "#fff5ed",
+        "surfaceContainer": "#f8ece2",
+        "surfaceContainerHigh": "#efe3da",
+        "surfaceContainerHighest": "#e7dbd1",
+        "outline": "#887a6d",
+        "outlineVariant": "#e6d4c5",
+        "onSurface": "#221d17",
+        "onSurfaceVariant": "#55493e",
+        "success": "#05602b",
+        "onSuccess": "#ffffff",
+        "successContainer": "#a4f5b0",
+        "onSuccessContainer": "#002b0f",
+        "warningContainer": "#ffe17a",
+        "onWarningContainer": "#362b00",
+        "errorContainer": "#ffdad6",
+        "onErrorContainer": "#580003"
+      }
+    },
+    "dark": {
+      "primaryMain": "#fdb96c",
+      "onPrimary": "#482900",
+      "primaryLight": "#c0843c",
+      "primaryDark": "#673d00",
+      "secondaryMain": "#e2c1a0",
+      "onSecondary": "#412c15",
+      "errorMain": "#ffb4ab",
+      "onError": "#690005",
+      "canvasBg": "#18120d",
+      "paperBg": "#241f19",
+      "md3": {
+        "primaryContainer": "#673d00",
+        "onPrimaryContainer": "#ffddbb",
+        "secondaryContainer": "#543e25",
+        "onSecondaryContainer": "#ffddbb",
+        "tertiary": "#c4cb94",
+        "tertiaryContainer": "#3f461c",
+        "onTertiaryContainer": "#e0e7af",
+        "surfaceContainerLowest": "#120d08",
+        "surfaceContainerLow": "#201b15",
+        "surfaceContainer": "#29231d",
+        "surfaceContainerHigh": "#312b25",
+        "surfaceContainerHighest": "#3a342d",
+        "outline": "#98897c",
+        "outlineVariant": "#473c31",
+        "onSurface": "#f2e6dc",
+        "onSurfaceVariant": "#cfbeb0",
+        "success": "#83d391",
+        "onSuccess": "#002f11",
+        "successContainer": "#00431b",
+        "onSuccessContainer": "#a4f5b0",
+        "warningContainer": "#504100",
+        "onWarningContainer": "#ffe17a",
         "errorContainer": "#8a0008",
         "onErrorContainer": "#ffe2de"
       }

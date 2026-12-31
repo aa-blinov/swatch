@@ -4,7 +4,7 @@ import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import { useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { useTranslation } from "../../lib/i18n";
@@ -53,7 +53,7 @@ export function PickMark({ picked, id }: { picked: string[] | null; id: string }
         borderRadius: "inherit",
         cursor: "pointer",
         border: `3px solid ${on ? theme.palette.primary.main : "transparent"}`,
-        bgcolor: on ? "rgba(62, 95, 70, 0.18)" : "transparent",
+        bgcolor: on ? alpha(theme.palette.primary.main, 0.18) : "transparent",
       }}
     >
       <Icon
@@ -63,7 +63,7 @@ export function PickMark({ picked, id }: { picked: string[] | null; id: string }
           right: 5,
           fontSize: 32, // ровно закрывает кнопку «⋮» под собой
           borderRadius: "50%",
-          color: on ? theme.palette.primary.main : "#6b736b",
+          color: on ? theme.palette.primary.main : theme.md3.outline,
           bgcolor: "#fff",
         }}
       />

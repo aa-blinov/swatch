@@ -217,7 +217,7 @@ export function LoginPage() {
         }}
       >
         <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 3, sm: 3.5 }, textAlign: "center" }}>
-          <Logo size={isSmUp ? 136 : 116} animated="idle" />
+          <Logo size={isSmUp ? 196 : 180} animated="idle" />
           <Typography
             variant="h1"
             sx={{

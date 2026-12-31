@@ -21,7 +21,7 @@ export function BrandLoader() {
         pointerEvents: "none",
       }}
     >
-      <Logo size={136} animated="loading" />
+      <Logo size={204} animated="loading" />
     </Box>
   );
 }

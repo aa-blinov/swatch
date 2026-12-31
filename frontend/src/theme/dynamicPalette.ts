@@ -52,7 +52,10 @@ export function computeDynamicPalette(seedHex: string, dark: boolean): Md3Palett
   const neutralVar = TonalPalette.fromHueAndChroma(hct.hue, 8);
   const error = TonalPalette.fromHueAndChroma(25, 84);
   const success = TonalPalette.fromHueAndChroma(152, 46);
-  const warning = TonalPalette.fromHueAndChroma(72, 62);
+  // Если базовый цвет сам янтарный (рядом с 72°), уводим warning в чистый жёлтый (95°),
+  // иначе плашки предупреждений сливаются с primaryContainer.
+  const warnDiff = Math.abs(((hct.hue - 72 + 540) % 360) - 180);
+  const warning = warnDiff < 24 ? TonalPalette.fromHueAndChroma(95, 72) : TonalPalette.fromHueAndChroma(72, 62);
   const light = !dark;
 
   return {

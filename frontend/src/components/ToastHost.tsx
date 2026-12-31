@@ -86,8 +86,9 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
     setQueue((prev) => prev.slice(1));
   };
 
-  const inverseBg = theme.palette.mode === "light" ? "#2E312E" : "#E2E3DE";
-  const inverseFg = theme.palette.mode === "light" ? "#F0F2EC" : "#1B1E1B";
+  const inverseBg = theme.md3.onSurface;
+  const inverseFg =
+    theme.palette.mode === "light" ? theme.md3.surfaceContainerLow : theme.md3.surfaceContainerLowest;
   const actionColor = theme.palette.mode === "light" ? theme.md3.primaryContainer : theme.palette.primary.dark;
 
   const calm = current?.kind === "info";

@@ -684,7 +684,7 @@ export function AppShell() {
                 flexWrap: "wrap",
               }}
             >
-              <Logo size={48} animated="idle" />
+              <Logo size={64} animated="idle" />
               <Box sx={{ flex: 1, minWidth: 180 }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                   {t("install.title")}
