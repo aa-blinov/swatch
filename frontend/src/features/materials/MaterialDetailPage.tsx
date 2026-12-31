@@ -253,7 +253,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
     );
   }
 
-  if (query.isError || !m) {
+  if (!m) {
     return (
       <Alert
         severity="error"

@@ -275,7 +275,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   });
 
   if (q.isPending) return <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />;
-  if (q.isError || !q.data) {
+  if (!q.data) {
     return (
       <Alert
         severity="error"
@@ -980,7 +980,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   };
 
   if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
-  if (q.isError || !q.data) {
+  if (!q.data) {
     return (
       <Alert
         severity="error"

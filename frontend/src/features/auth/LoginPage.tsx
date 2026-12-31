@@ -115,6 +115,7 @@ export function LoginPage() {
         return;
       }
       await clearMediaCaches();
+      qc.removeQueries({ type: "inactive" }); // списки прошлого входа могли быть чужими
       await qc.invalidateQueries();
       void navigate({ to: "/" });
     },

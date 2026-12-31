@@ -682,7 +682,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     );
   }
 
-  if (query.isError || !p) {
+  if (!p) {
     return <Alert severity="error">{t("Изделие не найдено")}</Alert>;
   }
 

@@ -394,7 +394,7 @@ export function ProjectsPage() {
                 </Grid>
               ))}
             </Grid>
-          ) : query.isError ? (
+          ) : query.isLoadingError ? (
             <Alert
               severity="error"
               action={

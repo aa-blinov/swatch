@@ -140,6 +140,8 @@ export function scheduleIdlePrefetch() {
 const AUTH_TTL = 5 * 60 * 1000;
 
 async function requireAuth() {
+  // Вход уже был: не ждём сеть. Если сессия кончилась, первый же запрос данных вернёт на вход
+  if (queryClient.getQueryData(["me"])) return;
   try {
     await queryClient.fetchQuery({
       queryKey: ["me"],
@@ -265,6 +267,7 @@ export const router = createRouter({
   defaultPreload: "intent",
   defaultPendingComponent: BrandLoader,
   defaultPendingMs: 250,
+  defaultPendingMinMs: 0, // по умолчанию заставка висит не меньше 500 мс, даже если всё готово
   defaultErrorComponent: RouteErrorFallback,
 });
 

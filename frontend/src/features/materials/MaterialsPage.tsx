@@ -358,7 +358,7 @@ export function MaterialsPage() {
             </Grid>
           ))}
         </Grid>
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <Alert
           severity="error"
           action={

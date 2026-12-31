@@ -49,6 +49,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fromList } from "../../lib/fromList";
 import { useTranslation } from "../../lib/i18n";
 import { useStaged } from "../../lib/useStaged";
 
@@ -614,7 +615,7 @@ export function CollectionsPage() {
               </Stack>
             ))}
           </Box>
-        ) : feedQuery.isError ? (
+        ) : feedQuery.isLoadingError ? (
           <Alert
             severity="error"
             action={
@@ -767,7 +768,7 @@ export function CollectionsPage() {
             </Grid>
           ))}
         </Grid>
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <Alert
           severity="error"
           action={
@@ -1154,6 +1155,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
     queryKey: ["collection", id],
     queryFn: () => get<AnyRec>(`/api/v1/collections/${id}`),
     refetchInterval: (q) => (q.state.data?.pinterest_syncing ? 3000 : false),
+    placeholderData: () => fromList(qc, "collections", id),
   });
   const c = query.data;
 
@@ -1277,7 +1279,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         <Grid container spacing={1.5}>
           {[0, 1, 2, 3].map((i) => (
             <Grid key={i} size={{ xs: 6, sm: 4, md: 3 }}>
-              <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 5", borderRadius: 4, height: "auto" }} />
+              <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 5", borderRadius: "16px", height: "auto" }} />
             </Grid>
           ))}
         </Grid>
@@ -1285,7 +1287,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
     );
   }
 
-  if (query.isError || !c) {
+  if (!c) {
     return (
       <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void query.refetch()}>{t("common.retry")}</Button>}>
         {t("Идея не найдена")}
@@ -1580,7 +1582,15 @@ export function CollectionDetailPage({ id }: { id: string }) {
         </Box>
       )}
 
-      {visibleItems.length === 0 ? (
+      {query.isPlaceholderData ? (
+        <Grid container spacing={1.5}>
+          {[0, 1, 2, 3].map((i) => (
+            <Grid key={i} size={{ xs: 6, sm: 4, md: 3 }}>
+              <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 5", borderRadius: "16px", height: "auto" }} />
+            </Grid>
+          ))}
+        </Grid>
+      ) : visibleItems.length === 0 ? (
         <EmptyState
           title={t("Пока пусто")}
           text={t("Добавьте ткани из каталога, ссылку на референс или собственное фото.")}

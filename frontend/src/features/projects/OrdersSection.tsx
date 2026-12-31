@@ -596,7 +596,7 @@ export function OrdersSection({
             <Skeleton key={i} variant="rectangular" height={160} sx={{ borderRadius: 4 }} />
           ))}
         </Stack>
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <Alert
           severity="error"
           action={

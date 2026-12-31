@@ -11,6 +11,7 @@ import { offerUpdate } from "./lib/appUpdate";
 import i18n from "./lib/i18n";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
+import { keepQueryCache, restoreQueryCache } from "./lib/queryCache";
 import "./styles/base.css";
 import { initExternalLinks } from "./platform";
 import { AppThemeProvider } from "./theme/ThemeProvider";
@@ -18,6 +19,8 @@ import { AppThemeProvider } from "./theme/ThemeProvider";
 // Параллельный старт запросов ещё до первого рендера React (убирает auth -> data waterfall).
 const hasSessionHint = /(?:^|;\s*)swatch_csrf=/.test(document.cookie);
 const initialPath = window.location.pathname;
+if (hasSessionHint) restoreQueryCache(queryClient);
+keepQueryCache(queryClient);
 if (hasSessionHint && initialPath !== "/login") {
   void queryClient.prefetchQuery({
     queryKey: ["me"],
