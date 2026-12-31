@@ -805,7 +805,7 @@ export function MaterialsPage() {
           </Stack>
         }
       >
-        <Stack spacing={2.25}>
+        <Stack spacing={2.25} data-draft="off">
           <CategorySelectPair
             value={draftCat}
             onChange={setDraftCat}

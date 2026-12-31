@@ -1003,7 +1003,7 @@ export function AppShell() {
           ) : undefined
         }
       >
-        <Stack spacing={2}>
+        <Stack spacing={2} data-draft="off">
           <Typography variant="body2" color="text.secondary">
             {t("timer.sheetHint")}
           </Typography>

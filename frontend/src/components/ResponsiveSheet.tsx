@@ -6,8 +6,10 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { useId, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useDraftGuard } from "../lib/draftGuard";
 import { useTranslation } from "../lib/i18n";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 // Кнопка внизу окна не забирает фокус у поля: иначе клавиатура уезжает прямо под пальцем и нажатие теряется
 const keepFieldFocus = (e: MouseEvent) => {
@@ -17,6 +19,7 @@ const keepFieldFocus = (e: MouseEvent) => {
 /**
  * Адаптивный MD3-контейнер: bottom sheet (Drawer) на телефоне и Dialog на планшете/десктопе.
  * Использует нативную обработку focus trap, Escape для вложенных Select и backdrop из MUI.
+ * Если в поля что-то ввели, крестик, фон и Escape сначала спрашивают; onClose из кода страницы закрывает сразу.
  */
 export function ResponsiveSheet({
   open,
@@ -37,6 +40,27 @@ export function ResponsiveSheet({
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("sm"));
   const titleId = useId();
+  const draft = useDraftGuard(open);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!open) setAsking(false);
+  }, [open]);
+  const requestClose = () => (draft.isDirty() ? setAsking(true) : onClose());
+
+  const confirm = (
+    <ConfirmDialog
+      open={open && asking}
+      title={t("Закрыть без сохранения?")}
+      text={t("Введённые данные не сохранены.")}
+      cancelLabel={t("Вернуться")}
+      confirmLabel={t("common.close")}
+      onCancel={() => setAsking(false)}
+      onConfirm={() => {
+        setAsking(false);
+        onClose();
+      }}
+    />
+  );
 
   const header = (
     <Box
@@ -53,7 +77,7 @@ export function ResponsiveSheet({
       <Typography variant="h3" component="h2" id={titleId} sx={{ pr: 1 }}>
         {title}
       </Typography>
-      <IconButton onClick={onClose} aria-label={t("common.close")} size="small">
+      <IconButton onClick={requestClose} aria-label={t("common.close")} size="small">
         <CloseIcon />
       </IconButton>
     </Box>
@@ -61,9 +85,10 @@ export function ResponsiveSheet({
 
   if (isDesktop) {
     return (
+      <>
       <Dialog
         open={open}
-        onClose={onClose}
+        onClose={requestClose}
         fullWidth
         maxWidth={false}
         PaperProps={{
@@ -77,7 +102,7 @@ export function ResponsiveSheet({
         sx={{ bottom: "var(--kb, 0px) !important" }}
       >
         {header}
-        <Box sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
+        <Box {...draft.handlers} sx={{ px: 2.5, pt: 0.75, pb: footer ? 2 : 3, overflowY: "auto" }}>{children}</Box>
         {footer && (
           <Box
             onMouseDown={keepFieldFocus}
@@ -92,14 +117,17 @@ export function ResponsiveSheet({
           </Box>
         )}
       </Dialog>
+      {confirm}
+      </>
     );
   }
 
   return (
+    <>
     <Drawer
       anchor="bottom"
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       aria-label={title}
       PaperProps={{
         role: "dialog",
@@ -128,6 +156,7 @@ export function ResponsiveSheet({
       </Box>
       {header}
       <Box
+        {...draft.handlers}
         sx={{
           px: 2.5,
           pt: 0.75,
@@ -153,5 +182,7 @@ export function ResponsiveSheet({
         </Box>
       )}
     </Drawer>
+    {confirm}
+    </>
   );
 }

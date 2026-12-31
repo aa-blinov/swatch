@@ -10,6 +10,7 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PauseIcon from "@mui/icons-material/Pause";
+import CloseIcon from "@mui/icons-material/Close";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -207,7 +208,7 @@ function AddMaterialDialog({
 
         {mode === "catalog" ? (
           !selected ? (
-            <Stack spacing={1.5}>
+            <Stack spacing={1.5} data-draft="off">
               <TextField
                 size="small"
                 placeholder={t("Поиск материала…")}
@@ -550,7 +551,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [journalText, setJournalText] = useState("");
   const [coverUpload, setCoverUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
   const [pendingGallery, setPendingGallery] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
-  const [journalUpload, setJournalUpload] = useState<{ percent: number; phase: "uploading" | "processing" } | null>(null);
+  const [journalPhotos, setJournalPhotos] = useState<{ file: File; url: string; mediaId?: string }[]>([]);
+  const [savingJournal, setSavingJournal] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const { isPending: isUndoPending, flushAll: flushPendingDeletes, scheduleDelete } = useUndoDelete();
@@ -697,6 +699,33 @@ export function ProjectDetailPage({ id }: { id: string }) {
     const mins = nextTotal % 60;
     setManH(hrs > 0 ? String(hrs) : "");
     setManM(mins > 0 ? String(mins) : "");
+  };
+
+  const saveJournal = async () => {
+    if (savingJournal) return;
+    setSavingJournal(true);
+    try {
+      const mediaIds: string[] = [];
+      for (const ph of journalPhotos) {
+        // mediaId остаётся на случай повтора: уже загруженное второй раз не отправляем
+        ph.mediaId ??= String((await uploadMedia(ph.file, "project", id)).id);
+        mediaIds.push(ph.mediaId);
+      }
+      await post(`/api/v1/projects/${id}/journal`, {
+        text: journalText.trim() || t("Фотография этапа"),
+        kind: mediaIds.length ? "photo" : "note",
+        media_ids: mediaIds,
+      });
+      journalPhotos.forEach((ph) => URL.revokeObjectURL(ph.url));
+      setJournalText("");
+      setJournalPhotos([]);
+      qc.invalidateQueries({ queryKey: ["project-media", id] });
+      invalidate();
+    } catch {
+      // об ошибке уже сказали uploadMedia и api(), текст и фото остаются в форме
+    } finally {
+      setSavingJournal(false);
+    }
   };
 
   const submitManualTime = async () => {
@@ -1060,7 +1089,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <input
                 type="file"
                 accept="image/*"
-                capture="environment"
                 disabled={!!coverUpload}
                 hidden
                 onChange={async (e) => {
@@ -2286,63 +2314,77 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   multiline
                   rows={2}
                   label={t("Текст записи дневника")}
+                  disabled={savingJournal}
                   placeholder={t("Запись: примерка, проблема, изменение выкройки…")}
                   value={journalText}
                   onChange={(e) => setJournalText(e.target.value)}
                   fullWidth
                 />
+                {journalPhotos.length > 0 && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {journalPhotos.map((ph) => (
+                      <Box key={ph.url} sx={{ position: "relative", width: 72, height: 72 }}>
+                        <Box
+                          component="img"
+                          src={ph.url}
+                          alt={t("Этап пошива")}
+                          sx={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "12px", display: "block" }}
+                        />
+                        <IconButton
+                          aria-label={t("Убрать фото")}
+                          disabled={savingJournal}
+                          onClick={() => {
+                            URL.revokeObjectURL(ph.url);
+                            setJournalPhotos((prev) => prev.filter((x) => x !== ph));
+                          }}
+                          sx={{
+                            position: "absolute",
+                            top: 2,
+                            right: 2,
+                            width: 28,
+                            height: 28,
+                            minWidth: 28,
+                            minHeight: 28,
+                            bgcolor: "rgba(0,0,0,0.6)",
+                            color: "#fff",
+                            "&:hover": { bgcolor: "rgba(0,0,0,0.75)" },
+                          }}
+                        >
+                          <CloseIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
                 <Stack direction="row" spacing={1} justifyContent="flex-end">
                   <Button
                     component="label"
                     variant="outlined"
                     size="small"
-                    disabled={!!journalUpload}
-                    startIcon={journalUpload ? <CircularProgress size={16} /> : <PhotoCameraOutlinedIcon />}
+                    disabled={savingJournal}
+                    startIcon={<PhotoCameraOutlinedIcon />}
                   >
-                    {journalUpload
-                      ? journalUpload.phase === "processing"
-                        ? t("Обработка…")
-                        : `${t("Загрузка…")} ${journalUpload.percent}%`
-                      : t("Фото этапа")}
+                    {t("Фото этапа")}
                     <input
                       type="file"
                       accept="image/*"
-                      capture="environment"
-                      disabled={!!journalUpload}
+                      multiple
+                      disabled={savingJournal}
                       hidden
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files || []);
                         e.target.value = "";
-                        if (!f) return;
-                        setJournalUpload({ percent: 0, phase: "uploading" });
-                        try {
-                          const media = await uploadMedia(f, "project", id, (prog) => {
-                            setJournalUpload(prog);
-                          });
-                          await post(`/api/v1/projects/${id}/journal`, {
-                            text: t("Фотография этапа"),
-                            kind: "photo",
-                            media_ids: [media.id],
-                          });
-                          qc.invalidateQueries({ queryKey: ["project-media", id] });
-                          invalidate();
-                        } finally {
-                          setJournalUpload(null);
-                        }
+                        setJournalPhotos((prev) => [...prev, ...files.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
                       }}
                     />
                   </Button>
                   <Button
                     variant="contained"
                     size="small"
-                    disabled={!journalText.trim()}
-                    onClick={async () => {
-                      await post(`/api/v1/projects/${id}/journal`, { text: journalText.trim(), kind: "note" });
-                      setJournalText("");
-                      invalidate();
-                    }}
+                    disabled={savingJournal || (!journalText.trim() && !journalPhotos.length)}
+                    onClick={() => void saveJournal()}
                   >
-                    {t("В дневник")}
+                    {savingJournal ? t("Сохранение…") : t("В дневник")}
                   </Button>
                 </Stack>
               </Stack>

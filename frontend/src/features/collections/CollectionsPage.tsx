@@ -1138,7 +1138,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const [moveTarget, setMoveTarget] = useState<MoveItem[] | null>(null);
   const selection = useItemSelection();
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
-  const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing" } | null>(null);
+  const [photoUpload, setPhotoUpload] = useState<{ url: string; percent: number; phase: "uploading" | "processing"; n: number; total: number } | null>(null);
 
   const existingMaterialIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1998,7 +1998,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           </Box>
 
           {tab === "material" && (
-            <Stack spacing={1.5}>
+            <Stack spacing={1.5} data-draft="off">
               <TextField
                 size="small"
                 placeholder={t("Поиск материала…")}
@@ -2100,7 +2100,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
 
           {tab === "pattern" && (
-            <Stack spacing={1.5}>
+            <Stack spacing={1.5} data-draft="off">
               <TextField
                 size="small"
                 placeholder={t("Поиск выкройки…")}
@@ -2223,6 +2223,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                       {photoUpload.phase === "processing"
                         ? t("Обработка…")
                         : `${t("Загрузка иллюстрации…")} ${photoUpload.percent}%`}
+                      {photoUpload.total > 1 && ` (${photoUpload.n}/${photoUpload.total})`}
                     </Typography>
                     <LinearProgress
                       variant={photoUpload.phase === "processing" ? "indeterminate" : "determinate"}
@@ -2243,32 +2244,40 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 <input
                   type="file"
                   accept="image/*"
+                  multiple
+                  data-draft="off"
                   hidden
                   onChange={async (e) => {
-                    const f = e.target.files?.[0];
+                    const files = Array.from(e.target.files || []);
                     e.target.value = "";
-                    if (!f) return;
-                    const previewUrl = URL.createObjectURL(f);
-                    setPhotoUpload({ url: previewUrl, percent: 0, phase: "uploading" });
-                    try {
-                      const media = await uploadMedia(f, "collection", id, (prog) => {
-                        setPhotoUpload((prev) => (prev ? { ...prev, ...prog } : null));
-                      });
-                      await post(`/api/v1/collections/${id}/items`, {
-                        kind: "media",
-                        media_id: media.id,
-                        title: f.name,
-                      });
-                      setAddOpen(false);
-                      invalidate();
-                    } finally {
-                      setPhotoUpload(null);
+                    let added = 0;
+                    for (const [i, f] of files.entries()) {
+                      const url = URL.createObjectURL(f);
+                      setPhotoUpload({ url, percent: 0, phase: "uploading", n: i + 1, total: files.length });
                       try {
-                        URL.revokeObjectURL(previewUrl);
+                        const media = await uploadMedia(f, "collection", id, (prog) => {
+                          setPhotoUpload((prev) => (prev ? { ...prev, ...prog } : null));
+                        });
+                        await post(`/api/v1/collections/${id}/items`, {
+                          kind: "media",
+                          media_id: media.id,
+                          title: f.name,
+                        });
+                        added += 1;
                       } catch {
-                        /* noop */
+                        // об ошибке уже сказали uploadMedia и api(), остальные фото грузим дальше
+                      } finally {
+                        URL.revokeObjectURL(url);
                       }
                     }
+                    setPhotoUpload(null);
+                    if (!added) return;
+                    invalidate();
+                    if (added < files.length) {
+                      toast(t("Добавлено {{added}} из {{total}} фото", { added, total: files.length }), "error");
+                      return;
+                    }
+                    setAddOpen(false);
                   }}
                 />
               </Button>

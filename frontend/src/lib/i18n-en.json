@@ -1276,5 +1276,9 @@
   "Выбрать несколько": "Select several",
   "Выбрано: {{count}}": "Selected: {{count}}",
   "Отметьте нужное": "Tap items to select",
-  "Выбор элементов": "Item selection"
+  "Выбор элементов": "Item selection",
+  "Закрыть без сохранения?": "Close without saving?",
+  "Введённые данные не сохранены.": "What you entered has not been saved.",
+  "Вернуться": "Go back",
+  "Добавлено {{added}} из {{total}} фото": "Added {{added}} of {{total}} photos"
 }

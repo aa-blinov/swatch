@@ -537,6 +537,7 @@ export function PinterestIntegrationPanel({
           {visibleLinks.length > 5 && (
             <TextField
               size="small"
+              data-draft="off"
               placeholder={t("Поиск среди подключённых досок…")}
               value={linkedQuery}
               onChange={(e) => setLinkedQuery(e.target.value)}

@@ -656,7 +656,6 @@ export function ProjectsPage() {
             <input
               type="file"
               accept="image/*"
-              capture="environment"
               hidden
               onChange={(e) => setFile(e.target.files?.[0] || null)}
             />
