@@ -62,7 +62,8 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
         durationMs: value.durationMs,
       };
       setQueue((prev) => {
-        if (prev.length > 0 && prev[0].actionLabel) {
+        // Предложение (info) не вытесняет «Отменить» и «Повторить», а ждёт за ними
+        if (prev.length > 0 && prev[0].actionLabel && nextItem.kind !== "info") {
           settleDismiss(prev[0]);
           return [nextItem, ...prev.slice(1)];
         }
@@ -88,6 +89,8 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
   const inverseBg = theme.palette.mode === "light" ? "#2E312E" : "#E2E3DE";
   const inverseFg = theme.palette.mode === "light" ? "#F0F2EC" : "#1B1E1B";
   const actionColor = theme.palette.mode === "light" ? theme.md3.primaryContainer : theme.palette.primary.dark;
+
+  const calm = current?.kind === "info";
 
   return (
     <Snackbar
@@ -123,8 +126,8 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
               px: 2,
               py: 1,
               borderRadius: "12px",
-              bgcolor: inverseBg,
-              color: inverseFg,
+              bgcolor: calm ? theme.md3.primaryContainer : inverseBg,
+              color: calm ? theme.md3.onPrimaryContainer : inverseFg,
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
@@ -139,7 +142,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
               variant="text"
               onClick={handleAction}
               sx={{
-                color: actionColor,
+                color: calm ? "inherit" : actionColor,
                 fontWeight: 600,
                 minWidth: "auto",
                 px: 1,

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { guardReload } from "./draftGuard";
+
 export type UploadPhase = "uploading" | "processing" | "done" | "error";
 
 export interface UploadEntry {
@@ -11,6 +13,8 @@ export interface UploadEntry {
 }
 
 let entries: UploadEntry[] = [];
+// Перезагрузка посреди загрузки оборвёт её
+guardReload(() => entries.some((e) => e.phase === "uploading" || e.phase === "processing"));
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 

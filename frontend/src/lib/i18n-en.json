@@ -1,5 +1,4 @@
 {
-  "Доступно обновление. Применится, когда закончите ввод": "Update available. It will apply when you finish typing",
   "Несохранённые изменения": "Unsaved changes",
   "Правки будут потеряны, если уйти сейчас.": "Your edits will be lost if you leave now.",
   "Остаться": "Stay",
@@ -1293,5 +1292,9 @@
   "Взять с доски Pinterest": "Import from a Pinterest board",
   "Из чего складывается": "Breakdown",
   "Ещё: контакт, предоплата, изделия": "More: contact, prepayment, projects",
-  "Деньги по заказу": "Order payments"
+  "Деньги по заказу": "Order payments",
+  "Вышло обновление": "Update available",
+  "Обновить": "Update",
+  "Есть несохранённое, при обновлении оно может пропасть": "You have unsaved changes, updating may lose them",
+  "Всё равно обновить": "Update anyway"
 }
