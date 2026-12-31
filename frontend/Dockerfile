@@ -23,13 +23,20 @@ RUN node -e ' \
   walk("/app/dist"); \
 '
 
-FROM alpine:3.21
+# Сам nginx: без сборки и конфига приложения, они приходят в /srv/web (см. infrastructure/publish.sh)
+FROM alpine:3.23 AS web
 RUN apk add --no-cache nginx nginx-mod-http-brotli \
     && ln -sf /dev/stdout /var/log/nginx/access.log \
     && ln -sf /dev/stderr /var/log/nginx/error.log \
-    && mkdir -p /usr/share/nginx/html /run/nginx
-COPY infrastructure/security-headers.conf /etc/nginx/security-headers.conf
-COPY infrastructure/nginx.conf /etc/nginx/http.d/default.conf
-COPY --from=build /app/dist /usr/share/nginx/html
+    && mkdir -p /srv/web /run/nginx \
+    && echo "include /srv/web/current/nginx.conf;" > /etc/nginx/http.d/default.conf
 EXPOSE 80
+STOPSIGNAL SIGQUIT
 CMD ["nginx", "-g", "daemon off;"]
+
+# Релиз фронта. Локально работает как готовый сервер, на проде запускается на секунду ради publish
+FROM web AS release
+COPY infrastructure/nginx.conf infrastructure/security-headers.conf /release/
+COPY infrastructure/publish.sh /usr/local/bin/publish
+COPY --from=build /app/dist /release/html
+RUN publish

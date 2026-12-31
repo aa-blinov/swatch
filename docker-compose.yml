@@ -35,14 +35,10 @@ services:
     volumes:
       - media:/data/media
       - ./backups:/data/backups:ro
+      - api-run:/run/api
     depends_on:
       db:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
 
   backup:
     image: postgres:17-alpine
@@ -71,6 +67,8 @@ services:
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - api-run:/run/api:ro
     depends_on:
       backend:
         condition: service_healthy
@@ -78,3 +76,4 @@ services:
 volumes:
   pgdata:
   media:
+  api-run:

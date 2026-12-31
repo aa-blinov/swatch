@@ -12,6 +12,9 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
 
-RUN mkdir -p /data/media
-EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+RUN mkdir -p /data/media /run/api
+# Сокет в общем с nginx томе; у второго контейнера на выкатке свой путь
+ENV API_SOCKET=/run/api/main.sock
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+    CMD ["python", "-c", "import os,socket; s=socket.socket(socket.AF_UNIX); s.settimeout(4); s.connect(os.environ['API_SOCKET']); s.sendall(b'GET /api/v1/health HTTP/1.0\\r\\n\\r\\n'); assert b' 200 ' in s.recv(64)"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --uds $API_SOCKET"]

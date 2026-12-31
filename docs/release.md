@@ -49,7 +49,42 @@ PWA не обновится. Минимальный smoke-набор после 
 ## 2. Продакшен на Dokploy (`studio.blinov.monster`)
 
 Стек описан в `docker-compose.dokploy.yml` и деплоится через Dokploy при пуше в
-`main`. База данных (PostgreSQL 17) и том медиа `swatch_media` ежедневно
+`main`. Выкатка идёт без простоя, поэтому вместо стандартной команды Dokploy в
+настройках приложения (Advanced → Command) стоит цепочка. Dokploy пропускает только
+`docker compose … && docker compose …`, свой скрипт туда не подставить.
+
+```text
+compose -p APP -f F build backend release
+docker compose -p APP -f F up -d --wait --wait-timeout 180 backend-next
+docker compose -p APP -f F up -d --no-deps --wait --wait-timeout 180 backend
+docker compose -p APP -f F run --rm --no-deps -T release
+docker compose -p APP -f F up -d --no-deps --wait frontend
+docker compose -p APP -f F exec -T frontend nginx -s reload
+docker compose -p APP -f F rm -sf backend-next
+docker compose -p APP -f F up -d --remove-orphans
+```
+
+Строки соединены через `&&`, `APP` это appName в Dokploy, `F` это
+`docker-compose.dokploy.yml`. Что происходит:
+
+1. `backend-next` с новой версией применяет миграции и проходит проверку, пока
+   старая версия отвечает. Не поднялся: цепочка обрывается, сайт остаётся на старой.
+2. Пересоздаётся `backend`, запросы в это время обслуживает `backend-next`.
+3. `release` кладёт фронт в том `swatch_web` и переключает ссылку `current`
+   (`infrastructure/publish.sh`). Старые чанки живут ещё 30 дней для открытых вкладок.
+4. nginx перечитывает конфиг, `backend-next` уходит.
+
+Ограничения:
+
+- Пока идёт выкатка, старый код работает на уже обновлённой базе. Удалять или
+  переименовывать колонку надо в два релиза: сначала код перестаёт её использовать,
+  потом миграция удаляет.
+- Смена тега `swatch-web:N` (обновление самого nginx) и настроек `db` пересоздаёт
+  контейнер, это секунды простоя.
+- Откат: `git revert` и пуш. Коммиты до появления этой схемы с цепочкой не соберутся.
+- На пустом сервере в первый раз nginx нужен опубликованный фронт, порядок тот же.
+
+ База данных (PostgreSQL 17) и том медиа `swatch_media` ежедневно
 бэкапятся в Backblaze B2 (`dokploy-001`).
 
 ## 3. Особенность PWA-релиза

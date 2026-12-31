@@ -1,6 +1,7 @@
 # Swatch («Мастерская Анастасии Сомовой») на Dokploy (vps-672dd6bc, studio.blinov.monster).
 # Порты БД наружу НЕ публикуются; db и backup остаются строго в swatch-internal.
 # backend использует swatch-egress только для исходящих запросов (Pinterest, SMTP); HTTP-вход идёт через frontend в dokploy-network.
+# Выкатка без простоя идёт цепочкой команд, она задана в Dokploy и описана в docs/release.md.
 services:
   db:
     image: postgres:17-alpine
@@ -24,10 +25,12 @@ services:
           cpus: "1.0"
           memory: 1G
 
-  backend:
+  backend: &backend
     build: ./backend
+    image: swatch-backend
     restart: unless-stopped
-    environment:
+    stop_grace_period: 60s
+    environment: &backend-env
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-swatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-swatch}
       MEDIA_DIR: /data/media
       AUTO_BACKUP_DIR: /data/backups
@@ -48,22 +51,28 @@ services:
     volumes:
       - media:/data/media
       - backups:/data/backups:ro
+      - api-run:/run/api
     networks:
       - swatch-internal
       - swatch-egress
     depends_on:
       db:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 1G
+
+  # Новая версия рядом со старой на время выкатки. Фоновый Pinterest в ней выключен, чтобы не работал вдвоём
+  backend-next:
+    <<: *backend
+    profiles: [deploy]
+    restart: "no"
+    environment:
+      <<: *backend-env
+      DISABLE_BACKGROUND_TASKS: "1"
+      API_SOCKET: /run/api/next.sock
 
   backup:
     image: postgres:17-alpine
@@ -93,17 +102,33 @@ services:
           cpus: "0.25"
           memory: 256M
 
+  # Кладёт сборку фронта в том и завершается
+  release:
+    profiles: [deploy]
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: swatch-release
+    command: ["publish"]
+    network_mode: none
+    volumes:
+      - web:/srv/web
+
+  # Только nginx. Тег меняем, лишь когда надо обновить сам nginx: тогда контейнер пересоздастся
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      target: web
+    image: swatch-web:1
     restart: unless-stopped
+    stop_grace_period: 60s
+    volumes:
+      - web:/srv/web:ro
+      - api-run:/run/api:ro
     networks:
       - swatch-internal
       - dokploy-network
-    depends_on:
-      backend:
-        condition: service_healthy
     deploy:
       resources:
         limits:
@@ -111,6 +136,10 @@ services:
           memory: 256M
 
 volumes:
+  web:
+    name: swatch_web
+  api-run:
+    name: swatch_api_run
   pgdata:
     name: swatch_pgdata
   media:
