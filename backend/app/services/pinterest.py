@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -69,6 +70,12 @@ BROWSER_UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 IMAGE_KEY_ORDER = ("1200x", "600x", "originals", "400x300")
+# ponytail: до 1000 пинов на доску, больше добавлять, если такие доски появятся
+FEED_PAGE_SIZE = 250
+FEED_MAX_PAGES = 4
+WHOLE_BOARD_EVERY = timedelta(hours=6)
+# Привязка -> сколько пинов было на доске и когда её последний раз забрали целиком
+_whole_board_seen: dict[Any, tuple[int, datetime]] = {}
 
 
 def is_configured(settings: Settings) -> bool:
@@ -387,6 +394,18 @@ def download_pinimg_image(candidates: list[str]) -> tuple[bytes, str]:
     raise err("pinterest_download_failed", f"Не удалось скачать изображение пина ({last_err})", 502)
 
 
+def _put_first(db: Session, col: Collection, items: list[CollectionItem]) -> None:
+    """Новые пины ставит в начало доски, а саму доску поднимает в общей ленте."""
+    if not items:
+        return
+    lowest = int(db.execute(
+        select(func.coalesce(func.min(CollectionItem.sort_order), 0)).where(CollectionItem.collection_id == col.id)
+    ).scalar_one())
+    for idx, item in enumerate(items):
+        item.sort_order = lowest - len(items) + idx
+    col.updated_at = datetime.now(UTC)
+
+
 def sync_board_link(
     db: Session,
     user_id: Any,
@@ -424,6 +443,8 @@ def sync_board_link(
 
     added = 0
     skipped = 0
+    new_items: list[CollectionItem] = []
+    newer_count = 0  # сколько из них новее уже знакомых пинов
     has_more = False
     bookmark: str | None = None
     max_pages = 10
@@ -462,6 +483,7 @@ def sync_board_link(
             pin_id = str(pin["id"])
             pin_url = f"https://www.pinterest.com/pin/{pin_id}/"
             if pin_id in synced_ids:
+                newer_count = len(new_items)
                 skipped += 1
                 continue
             if pin_url in existing_urls:
@@ -491,7 +513,7 @@ def sync_board_link(
             db.flush()
             max_order += 1
             title = str(pin.get("title") or pin.get("description") or "").strip()[:200]
-            db.add(CollectionItem(
+            item = CollectionItem(
                 user_id=user_id,
                 collection_id=col.id,
                 kind="media",
@@ -499,7 +521,9 @@ def sync_board_link(
                 url=pin_url[:500],
                 title=title,
                 sort_order=max_order,
-            ))
+            )
+            db.add(item)
+            new_items.append(item)
             db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
             synced_ids.add(pin_id)
             existing_urls.add(pin_url)
@@ -519,6 +543,7 @@ def sync_board_link(
             break
         bookmark = next_bookmark
 
+    _put_first(db, col, new_items[:newer_count])
     now = datetime.now(UTC)
     link.last_synced_at = now
     link.last_sync_count = added
@@ -688,7 +713,7 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 6 * 1024 * 1024, timeout: 
         path_lower = urllib.parse.urlsplit(safe_current).path.lower()
         if path_lower.endswith(".rss"):
             accept = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
-        elif "/v3/pidgets/" in path_lower:
+        elif "/v3/pidgets/" in path_lower or path_lower.startswith("/resource/"):
             accept = "application/json, text/plain, */*;q=0.8"
         else:
             accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -701,6 +726,8 @@ def _fetch_public_bytes(url: str, *, max_bytes: int = 6 * 1024 * 1024, timeout: 
                     "User-Agent": ua,
                     "Accept": accept,
                     "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                    # Без этого заголовка лента сайта отвечает 403
+                    **({"X-Pinterest-PWS-Handler": "www/[username].js"} if path_lower.startswith("/resource/") else {}),
                 },
             )
             try:
@@ -923,7 +950,59 @@ def parse_public_board_html(html_text: str, board_url: str, *, limit: int = 30) 
     return title, items
 
 
-def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, Any]]]:
+def _pin_time(pin: dict[str, Any]) -> float:
+    try:
+        return parsedate_to_datetime(str(pin.get("created_at"))).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def fetch_board_feed(board_id: str) -> list[dict[str, Any]]:
+    """Вся доска из ленты сайта Pinterest, новые пины первыми.
+
+    Лента неофициальная. Номера пинов без входа в ней зашифрованы и каждый раз новые, поэтому пин узнаём по картинке.
+    """
+    pins: list[dict[str, Any]] = []
+    options: dict[str, Any] = {"board_id": board_id, "field_set_key": "grid_item", "page_size": FEED_PAGE_SIZE}
+    for _ in range(FEED_MAX_PAGES):
+        query = urllib.parse.urlencode({"source_url": "", "data": json.dumps({"options": options})})
+        body, _, _ = _fetch_public_bytes(f"https://www.pinterest.com/resource/BoardFeedResource/get/?{query}")
+        page = json.loads(body)["resource_response"]
+        for pin in page.get("data") or []:
+            images = pin.get("images") if isinstance(pin, dict) else None
+            if not isinstance(images, dict) or pin.get("type") != "pin" or pin.get("is_promoted"):
+                continue
+            size = "736x" if "736x" in images else "orig"
+            pins.append({
+                "created_at": pin.get("created_at"),
+                "title": pin.get("title") or pin.get("grid_title") or pin.get("description"),
+                "images": {size: images.get(size)},
+            })
+        bookmark = page.get("bookmark")
+        if not bookmark or bookmark == "-end-":
+            break
+        options["bookmarks"] = [bookmark]
+    pins.sort(key=_pin_time, reverse=True)
+    return parse_public_board_pidgets(json.dumps({"data": {"pins": pins}}), limit=len(pins) + 1)[2]
+
+
+def _add_older_pins(items: list[dict[str, Any]], pidgets_json: str, link_id: Any) -> None:
+    """Виджет отдаёт только 50 последних пинов, остальные берём из ленты сайта, если доска изменилась."""
+    board = json.loads(pidgets_json)["data"].get("board") or {}
+    board_id, total = str(board.get("id") or ""), int(board.get("pin_count") or 0)
+    if not board_id.isdigit() or total <= len(items):
+        return
+    now = datetime.now(UTC)
+    seen_total, seen_at = _whole_board_seen.get(link_id, (0, now))
+    if seen_total == total and now - seen_at < WHOLE_BOARD_EVERY:
+        return
+    have = {item["legacy_pin_id"] for item in items}
+    items.extend(item for item in fetch_board_feed(board_id) if item["legacy_pin_id"] not in have)
+    _whole_board_seen[link_id] = (total, now)
+
+
+def fetch_public_board_pins(board_url: str, *, whole_for: Any = None) -> tuple[str, str, list[dict[str, Any]]]:
+    """Пины доски, новые первыми. С whole_for (id привязки) добирает и те, что старше 50 последних."""
     _, canonical_url, rss_url, fallback_title = resolve_public_board_url(board_url)
     title = ""
     desc = ""
@@ -944,6 +1023,11 @@ def fetch_public_board_pins(board_url: str) -> tuple[str, str, list[dict[str, An
             )
             items = []
             rate_limited |= getattr(exc, "code", None) == 429
+        if items and whole_for is not None:
+            try:
+                _add_older_pins(items, body.decode("utf-8", errors="ignore"), whole_for)
+            except Exception as exc:
+                logger.warning("Pinterest board feed failed for %s: %s (%s)", canonical_url, type(exc).__name__, exc)
     if not items:
         try:
             body, _, _ = _fetch_public_bytes(rss_url)
@@ -982,7 +1066,7 @@ def sync_public_board_link(
     if not col or col.user_id != user_id:
         raise err("not_found", "Подборка не найдена", 404)
     try:
-        _, _, pins = fetch_public_board_pins(link.board_url)
+        _, _, pins = fetch_public_board_pins(link.board_url, whole_for=link.id)
     except ApiError as exc:
         link.last_error = exc.message[:240]
         link.updated_at = datetime.now(UTC)
@@ -1013,20 +1097,29 @@ def sync_public_board_link(
     added = 0
     skipped = 0
     has_more = False
+
+    def keys(pin: dict[str, Any]) -> set[str]:
+        return {str(pin["pin_id"]), str(pin.get("legacy_pin_id") or pin["pin_id"])}
+
+    def remember(pin_keys: set[str], **extra: Any) -> None:
+        for key in pin_keys - synced_ids:
+            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=key, **extra))
+        synced_ids.update(pin_keys)
+
+    last_known = max((idx for idx, pin in enumerate(pins) if keys(pin) & synced_ids), default=-1)
+    newer: list[CollectionItem] = []
     for idx, pin in enumerate(pins):
         pin_id = str(pin["pin_id"])
-        legacy_pin_id = str(pin.get("legacy_pin_id") or "")
+        pin_keys = keys(pin)
         pin_url = str(pin.get("pin_url") or "")
         is_numeric_pin = pin_id.isdigit()
-        if pin_id in synced_ids or (legacy_pin_id and legacy_pin_id in synced_ids):
-            if pin_id not in synced_ids:
-                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
-                synced_ids.add(pin_id)
+        if pin_keys & synced_ids:
+            # Дата привязки, а не сегодняшняя: по дате последнего пина решаем, как часто сверять доску
+            remember(pin_keys, created_at=link.created_at)
             skipped += 1
             continue
         if is_numeric_pin and pin_url and pin_url in existing_urls:
-            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
-            synced_ids.add(pin_id)
+            remember(pin_keys)
             skipped += 1
             continue
         if added >= limit:
@@ -1034,23 +1127,23 @@ def sync_public_board_link(
             break
         candidates = pin.get("candidates") or []
         if not candidates:
-            db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
-            synced_ids.add(pin_id)
+            remember(pin_keys)
             skipped += 1
             continue
         try:
             raw_bytes, filename = download_pinimg_image(candidates)
+            asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
         except ApiError as exc:
             if exc.code == "invalid_image_url":
-                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
-                synced_ids.add(pin_id)
+                remember(pin_keys)
+            else:
+                logger.warning("Pinterest pin %s skipped: %s", pin_id, exc.message)
             skipped += 1
             continue
-        asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
         db.add(asset)
         db.flush()
         max_order += 1
-        db.add(CollectionItem(
+        item = CollectionItem(
             user_id=user_id,
             collection_id=col.id,
             kind="media",
@@ -1058,9 +1151,11 @@ def sync_public_board_link(
             url=pin_url[:500],
             title=str(pin.get("title") or "")[:200],
             sort_order=max_order,
-        ))
-        db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
-        synced_ids.add(pin_id)
+        )
+        db.add(item)
+        if idx < last_known:
+            newer.append(item)
+        remember(pin_keys)
         if pin_url:
             existing_urls.add(pin_url)
         if not col.cover_media_id:
@@ -1070,6 +1165,9 @@ def sync_public_board_link(
             has_more = True
             break
 
+    _put_first(db, col, newer)
+    if has_more:
+        _whole_board_seen.pop(link.id, None)  # остаток доберём следующей сверкой
     now = datetime.now(UTC)
     link.last_synced_at = now
     link.last_sync_count = added
