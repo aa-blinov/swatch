@@ -330,6 +330,11 @@ export function AppShell() {
     }
   };
 
+  // На странице самого изделия плашки нет, там кнопки таймера внизу
+  const timerPill = !isDesktop && session && pathname !== `/projects/${session.project_id}`;
+  // 12 px над плашкой таймера, панелью кнопок или нижним меню
+  const toastOffset = timerPill ? 156 : isDetailRoute ? 80 : 88;
+
   const startTimer = async () => {
     const project = pickableProjects.find((p) => p.id === effectiveProjectId);
     if (!project) return;
@@ -759,8 +764,8 @@ export function AppShell() {
         </Container>
       </Box>
 
-      {/* Мобильная плашка активного таймера — скрыта на странице самого изделия (там кнопки внизу) */}
-      {!isDesktop && session && pathname !== `/projects/${session.project_id}` && (
+      {/* Мобильная плашка активного таймера */}
+      {timerPill && (
         <Paper
           className="hide-on-keyboard"
           role="status"
@@ -1142,8 +1147,8 @@ export function AppShell() {
       />
       )}
 
-      <UploadProgressHost bottomOffset={session ? 156 : 88} />
-      <ToastHost bottomOffset={session ? 156 : 88} />
+      <UploadProgressHost bottomOffset={toastOffset} />
+      <ToastHost bottomOffset={toastOffset} />
     </Box>
   );
 }

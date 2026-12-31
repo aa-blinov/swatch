@@ -6,6 +6,7 @@ import {
   loadLocalTimer,
   pendingOutboxCount,
   queueTimerAction,
+  resolveSessionId,
   saveLocalTimer,
   syncOutbox,
 } from "../../lib/offline";
@@ -45,24 +46,25 @@ export function useActiveSession() {
     void refreshLocalState();
   }, [refreshLocalState]);
 
+  const flushOutbox = useCallback(async () => {
+    let ok = await syncOutbox().catch(() => false);
+    // Действие могло встать в очередь, когда предыдущая отправка уже заканчивалась
+    if (ok && (await pendingOutboxCount()) > 0) ok = await syncOutbox().catch(() => false);
+    if (ok) {
+      // Сначала свежее состояние с сервера, потом сброс локального, чтобы таймер не мигал старым
+      await qc.refetchQueries({ queryKey: ["active-session"] });
+      qc.invalidateQueries({ queryKey: ["project"] });
+    }
+    window.dispatchEvent(new Event("swatch-timer-local"));
+  }, [qc]);
+
   const syncing = useRef(false);
   useEffect(() => {
     const onOnline = async () => {
       if (syncing.current) return;
       syncing.current = true;
       try {
-        const countBefore = await pendingOutboxCount();
-        if (countBefore > 0) {
-          const ok = await syncOutbox().catch(() => false);
-          if (ok) {
-            setLocal(null);
-            setHasPending(false);
-            qc.invalidateQueries({ queryKey: ["active-session"] });
-            qc.invalidateQueries({ queryKey: ["project"] });
-          } else {
-            await refreshLocalState();
-          }
-        }
+        if ((await pendingOutboxCount()) > 0) await flushOutbox();
       } finally {
         syncing.current = false;
       }
@@ -82,7 +84,8 @@ export function useActiveSession() {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("swatch-timer-local", onLocalChange);
     };
-  }, [qc, refreshLocalState]);
+    // Удачный ответ сервера раз в 30 секунд тоже повод отправить очередь: событие online бывает не всегда
+  }, [flushOutbox, refreshLocalState, server.dataUpdatedAt]);
 
   // Если есть неподтверждённые офлайн-действия в очереди — локальное состояние приоритетнее
   // закешированного ответа сервера, чтобы пауза/продолжение/стоп обновляли UI мгновенно.
@@ -99,6 +102,19 @@ export function useActiveSession() {
       optimistic: TimerSnapshot | null,
     ) => {
       const stamped = { ...payload, at: String(payload.at || new Date().toISOString()) };
+      const enqueue = async () => {
+        await queueTimerAction(`timer_${type}` as never, stamped);
+        await saveLocalTimer(optimistic);
+        setLocal(optimistic);
+        setHasPending(true);
+        window.dispatchEvent(new Event("swatch-timer-local"));
+      };
+      // Впереди есть неотправленное: встаём за ним, иначе сервер получит паузу раньше старта
+      if ((await pendingOutboxCount()) > 0) {
+        await enqueue();
+        await flushOutbox();
+        return optimistic;
+      }
       try {
         let result: TimerSnapshot | null = null;
         if (type === "start") {
@@ -110,7 +126,7 @@ export function useActiveSession() {
             idempotencyKey: payload.__local_id ? String(payload.__local_id) : undefined,
           });
         } else {
-          result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, {
+          result = await api<TimerSnapshot>(`/api/v1/work-sessions/${resolveSessionId(String(payload.session_id))}/${type}`, {
             method: "POST",
             body: JSON.stringify({ at: stamped.at }),
             silent: true,
@@ -131,22 +147,13 @@ export function useActiveSession() {
         return result;
       } catch (e) {
         if (e instanceof ApiError && e.status === 0) {
-          await queueTimerAction(`timer_${type}` as never, stamped);
-          if (optimistic) {
-            await saveLocalTimer(optimistic);
-            setLocal(optimistic);
-          } else {
-            await saveLocalTimer(null);
-            setLocal(null);
-          }
-          setHasPending(true);
-          window.dispatchEvent(new Event("swatch-timer-local"));
+          await enqueue();
           return optimistic;
         }
         throw e;
       }
     },
-    [qc],
+    [qc, flushOutbox],
   );
 
   return { session, server, act, localPending: hasPending };

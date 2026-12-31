@@ -173,41 +173,55 @@ async function deleteOutboxRow(id: string): Promise<void> {
   await txDone(tx);
 }
 
-async function runSyncOutbox(): Promise<boolean> {
-  const rows = orderRows(await listOutboxRows());
-  if (!rows.length) return true;
+// Номер сессии, выданный телефоном, и настоящий с сервера. Экран может ещё держать временный после отправки старта
+const realSessionIds = new Map<string, string>();
+export const resolveSessionId = (id: string) => realSessionIds.get(id) || id;
 
-  const idMap = new Map<string, string>();
-  for (const row of rows) {
-    try {
-      if (row.type === "timer_start") {
-        const s = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
-          method: "POST",
-          body: JSON.stringify(row.payload),
-          silent: true,
-          idempotencyKey: String(row.payload.__local_id || row.id),
-        });
-        const localId = String(row.payload.__local_id || "");
-        if (localId) idMap.set(localId, s.id);
-      } else {
-        const sid = String(row.payload.session_id || "");
-        const realId = idMap.get(sid) || sid;
-        const action = row.type.replace("timer_", "");
-        const at = String(row.payload.at || new Date(row.created_at).toISOString());
-        await api(`/api/v1/work-sessions/${realId}/${action}`, {
-          method: "POST",
-          body: JSON.stringify({ at }),
-          silent: true,
-        });
-      }
-      await deleteOutboxRow(row.id);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 0) return false;
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+/** Старт дошёл: оставшиеся в очереди действия переводим на настоящий номер, иначе после перезапуска они его не найдут. */
+async function adoptSessionId(localId: string, realId: string): Promise<void> {
+  realSessionIds.set(localId, realId);
+  const rows = (await listOutboxRows()).filter((r) => r.payload.session_id === localId);
+  if (!rows.length) return;
+  const database = await openDb();
+  const tx = database.transaction(STORE_OUTBOX, "readwrite");
+  for (const r of rows) tx.objectStore(STORE_OUTBOX).put({ ...r, payload: { ...r.payload, session_id: realId } });
+  await txDone(tx);
+}
+
+async function runSyncOutbox(): Promise<boolean> {
+  // Пока шла отправка, в очередь могли добавить ещё действие
+  for (;;) {
+    const rows = orderRows(await listOutboxRows());
+    if (!rows.length) break;
+    for (const row of rows) {
+      try {
+        if (row.type === "timer_start") {
+          const s = await api<TimerSnapshot>("/api/v1/work-sessions/start", {
+            method: "POST",
+            body: JSON.stringify(row.payload),
+            silent: true,
+            idempotencyKey: String(row.payload.__local_id || row.id),
+          });
+          const localId = String(row.payload.__local_id || "");
+          if (localId) await adoptSessionId(localId, s.id);
+        } else {
+          const realId = resolveSessionId(String(row.payload.session_id || ""));
+          const action = row.type.replace("timer_", "");
+          const at = String(row.payload.at || new Date(row.created_at).toISOString());
+          await api(`/api/v1/work-sessions/${realId}/${action}`, {
+            method: "POST",
+            body: JSON.stringify({ at }),
+            silent: true,
+          });
+        }
         await deleteOutboxRow(row.id);
-        continue;
+      } catch (e) {
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+          await deleteOutboxRow(row.id);
+          continue;
+        }
+        return false;
       }
-      return false;
     }
   }
   await saveLocalTimer(null);
