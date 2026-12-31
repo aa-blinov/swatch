@@ -1,5 +1,6 @@
 import { apiUrl, downloadBlob } from "../platform";
 import i18n from "./i18n";
+import { holdKey, needsKey, releaseKey, signature } from "./idempotency";
 import { beginUpload, finishUpload, updateUpload } from "./uploadProgress";
 
 export class ApiError extends Error {
@@ -14,6 +15,7 @@ export class ApiError extends Error {
 
 export interface ApiRequestInit extends RequestInit {
   silent?: boolean;
+  idempotencyKey?: string;
 }
 
 function csrfToken(): string {
@@ -43,12 +45,28 @@ export function once<T>(method: string, path: string, body: string | undefined, 
 export function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
   const method = (init.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || (init.body && typeof init.body !== "string")) return request<T>(path, init);
-  return once(method, path, init.body as string | undefined, () => request<T>(path, init));
+  const body = init.body as string | undefined;
+  return once(method, path, body, async () => {
+    if (init.idempotencyKey || !needsKey(method, path)) return request<T>(path, init);
+    const sig = signature(path, body);
+    try {
+      const data = await request<T>(path, { ...init, idempotencyKey: holdKey(sig) });
+      releaseKey(sig);
+      return data;
+    } catch (e) {
+      if (isRejected(e)) releaseKey(sig);
+      throw e;
+    }
+  });
 }
 
+/** Сервер точно отказал. При обрыве связи и 5xx неизвестно, сохранилась ли запись. */
+const isRejected = (e: unknown) => e instanceof ApiError && e.status >= 400 && e.status < 500;
+
 async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
-  const { silent = false, ...fetchInit } = init;
+  const { silent = false, idempotencyKey, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
+  if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
   if (fetchInit.body && typeof fetchInit.body === "string") {
     headers.set("Content-Type", "application/json");
   }
@@ -59,8 +77,11 @@ async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
     if (token) headers.set("X-CSRF-Token", token);
   }
   let res: Response;
+  let text = "";
   try {
     res = await fetch(apiUrl(path), { ...fetchInit, headers, credentials: "same-origin" });
+    // Связь может пропасть и посреди ответа
+    if (res.ok && res.status !== 204) text = await res.text();
   } catch {
     const error = new ApiError(0, "offline", i18n.t("Нет соединения с сервером"));
     if (mutating && !silent) notifyError(error.message);
@@ -83,7 +104,6 @@ async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
     throw new ApiError(res.status, code, message);
   }
   if (res.status === 204) return undefined as T;
-  const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
@@ -112,6 +132,9 @@ export type UploadProgressInfo = {
   phase: "uploading" | "processing";
 };
 
+// Повтор загрузки того же файла после обрыва не должен прикрепить его дважды
+const uploadKeys = new WeakMap<File, { path: string; key: string }>();
+
 export function uploadMedia(
   file: File,
   ownerType?: string,
@@ -132,6 +155,10 @@ export function uploadMedia(
     xhr.withCredentials = true;
     const token = csrfToken();
     if (token) xhr.setRequestHeader("X-CSRF-Token", token);
+    const held = uploadKeys.get(file);
+    const key = held?.path === path ? held.key : crypto.randomUUID();
+    uploadKeys.set(file, { path, key });
+    xhr.setRequestHeader("Idempotency-Key", key);
 
     xhr.upload.onprogress = (e) => {
       if (!e.lengthComputable || e.total <= 0) return;
@@ -146,6 +173,7 @@ export function uploadMedia(
     };
 
     xhr.onload = () => {
+      if (xhr.status < 500) uploadKeys.delete(file);
       let data: AnyRec = null;
       try {
         data = xhr.responseText ? JSON.parse(xhr.responseText) : null;

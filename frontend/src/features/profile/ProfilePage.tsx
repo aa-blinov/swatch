@@ -68,6 +68,7 @@ import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFo
 import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { clearDrafts } from "../../lib/draftStore";
+import { clearKeys } from "../../lib/idempotency";
 import { clearMediaCaches } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
@@ -2461,6 +2462,7 @@ export function ProfilePage() {
     onSuccess: () => {
       void clearMediaCaches();
       clearDrafts().catch(() => {});
+      clearKeys();
       queryClient.clear();
       void navigate({ to: "/login" });
     },

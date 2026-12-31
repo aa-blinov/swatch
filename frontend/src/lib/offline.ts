@@ -1,4 +1,5 @@
 import { api, ApiError, normalizeDecimals, once } from "./api";
+import { holdKey, needsKey, releaseKey, signature } from "./idempotency";
 import type { TimerSnapshot } from "./timer";
 
 interface OutboxRow {
@@ -16,6 +17,8 @@ export interface QueuedMutation {
   label: string;
   created_at: number;
   status: "pending" | "conflict";
+  /** Ключ первой попытки: она могла дойти до сервера */
+  idempotencyKey?: string;
   errorMessage?: string;
 }
 
@@ -182,6 +185,7 @@ async function runSyncOutbox(): Promise<boolean> {
           method: "POST",
           body: JSON.stringify(row.payload),
           silent: true,
+          idempotencyKey: String(row.payload.__local_id || row.id),
         });
         const localId = String(row.payload.__local_id || "");
         if (localId) idMap.set(localId, s.id);
@@ -221,6 +225,7 @@ export async function enqueueMutation(
     path: entry.path,
     body: entry.body,
     label: entry.label,
+    idempotencyKey: entry.idempotencyKey,
     created_at: Date.now(),
     status: "pending",
   };
@@ -325,6 +330,7 @@ export function syncMutationQueue(includeConflicts = false): Promise<SyncQueueRe
           method: row.method,
           body: row.body !== undefined ? JSON.stringify(row.body) : undefined,
           silent: true,
+          idempotencyKey: row.idempotencyKey ?? row.id,
         }),
       remove: async (id) => {
         const database = await openDb();
@@ -360,7 +366,10 @@ export async function mutateOfflineSafe<T = unknown>(
       return { queued: false as const, data };
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) {
-        await enqueueMutation({ method, path, body: normalized, label });
+        const sig = signature(path, json);
+        const idempotencyKey = needsKey(method, path) ? holdKey(sig) : undefined;
+        await enqueueMutation({ method, path, body: normalized, label, idempotencyKey });
+        releaseKey(sig);
         return { queued: true as const, data: null };
       }
       throw e;

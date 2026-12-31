@@ -18,3 +18,25 @@ it("двойное нажатие шлёт один запрос, следующ
   expect(fetchMock).toHaveBeenCalledTimes(5);
   vi.unstubAllGlobals();
 });
+
+it("повтор после обрыва уходит с тем же ключом, после ответа ключ новый", async () => {
+  const keys: (string | null)[] = [];
+  let reply: () => Promise<Response> = () => Promise.reject(new TypeError("обрыв"));
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    keys.push(new Headers(init.headers).get("Idempotency-Key"));
+    return reply();
+  });
+  await expect(post("/projects", { name: "a" })).rejects.toThrow();
+  reply = async () => new Response("{}", { status: 502 });
+  await expect(post("/projects", { name: "a" })).rejects.toThrow();
+  reply = async () => new Response("{}", { status: 200 });
+  await post("/projects", { name: "a" });
+  await post("/projects", { name: "a" });
+  await post("/trash/project/1/restore", {});
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).toBe(keys[0]);
+  expect(keys[3]).not.toBe(keys[0]);
+  expect(keys[4]).toBeNull();
+  vi.unstubAllGlobals();
+});

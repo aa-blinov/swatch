@@ -106,6 +106,8 @@ export function useActiveSession() {
             method: "POST",
             body: JSON.stringify(stamped),
             silent: true,
+            // Тот же ключ уйдёт из офлайн-очереди, если ответ не дойдёт
+            idempotencyKey: payload.__local_id ? String(payload.__local_id) : undefined,
           });
         } else {
           result = await api<TimerSnapshot>(`/api/v1/work-sessions/${payload.session_id}/${type}`, {

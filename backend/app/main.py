@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.core.idempotency import IdempotencyMiddleware
 from app.database.models import Base
 from app.database.session import engine
 from app.services.pinterest_worker import start_pinterest_worker
@@ -49,6 +50,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Swatch API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 _settings = get_settings()
 if _settings.cors_origins:

@@ -67,6 +67,17 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class IdempotentRequest(Base):
+    __tablename__ = "idempotent_requests"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_idempotent_request"),)
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    key: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)  # NULL: запрос ещё выполняется
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at = ts_col(index=True)
+
+
 class UserSettings(Base):
     __tablename__ = "user_settings"
     id = id_col()
