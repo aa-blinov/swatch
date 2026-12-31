@@ -20,7 +20,7 @@ const ruCommon = {
     back: "Назад",
     more: "Ещё действия",
   },
-  brand: { name: "Мастерская Анастасии Сомовой", shortName: "Мастерская", subtitle: "Анастасии Сомовой" },
+  brand: { name: "Мастерская Анастасии Сомовой" },
   nav: {
     materials: "Материалы",
     collections: "Идеи",
@@ -28,7 +28,6 @@ const ruCommon = {
     profile: "Профиль",
     add: "Добавить",
     timer: "Таймер",
-    homeAria: "Мастерская Анастасии Сомовой, на главную",
     mainAria: "Основная навигация",
     mainMobileAria: "Нижняя навигация",
   },

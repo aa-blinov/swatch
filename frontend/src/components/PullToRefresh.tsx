@@ -97,7 +97,7 @@ export function PullToRefresh({
           aria-hidden="true"
           sx={{
             position: "fixed",
-            top: `calc(56px + env(safe-area-inset-top) + ${Math.round(pull * 0.35)}px)`,
+            top: `calc(8px + env(safe-area-inset-top) + ${Math.round(pull * 0.35)}px)`,
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 1300,

@@ -385,6 +385,9 @@ export function AppShell() {
     { value: "profile", label: t("nav.profile"), icon: <PersonOutlineIcon />, to: "/profile" },
   ];
 
+  // На телефоне верхняя полоса нужна только для состояния сети и очереди: название экрана и так есть на странице
+  const showTopBar = isDesktop || (!isDetailRoute && (!online || queueCount.total > 0));
+
   const mobileBottomReserve = isDetailRoute
     ? session && pathname !== `/projects/${session.project_id}`
       ? 168
@@ -521,52 +524,16 @@ export function AppShell() {
           </Box>
         )}
 
-        {(isDesktop || !isDetailRoute) && (
+        {showTopBar && (
         <AppBar position="sticky">
           <Toolbar
             sx={{
-              minHeight: { xs: 56, md: 64 },
+              minHeight: { xs: 44, md: 64 },
               px: { xs: 2, md: 3 },
               gap: 1.5,
               pt: "env(safe-area-inset-top)",
             }}
           >
-            {!isDesktop && (
-              <Box
-                component="button"
-                type="button"
-                onClick={() => void navigate({ to: "/" })}
-                aria-label={t("nav.homeAria")}
-                sx={{
-                  border: 0,
-                  bgcolor: "transparent",
-                  p: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.25,
-                  cursor: "pointer",
-                  color: "inherit",
-                }}
-              >
-                <Stack spacing={0} sx={{ minWidth: 0, textAlign: "left" }}>
-                  <Typography
-                    component="span"
-                    noWrap
-                    sx={{ fontSize: "0.9375rem", fontWeight: 700, lineHeight: 1.15, letterSpacing: "-0.01em", whiteSpace: "nowrap" }}
-                  >
-                    {t("brand.shortName")}
-                  </Typography>
-                  <Typography
-                    component="span"
-                    noWrap
-                    color="text.secondary"
-                    sx={{ fontSize: "0.6875rem", fontWeight: 500, lineHeight: 1.15, whiteSpace: "nowrap" }}
-                  >
-                    {t("brand.subtitle")}
-                  </Typography>
-                </Stack>
-              </Box>
-            )}
             {isDesktop && (
               <Typography variant="h4" component="span" sx={{ fontWeight: 600, color: theme.md3.onSurface }}>
                 {t("brand.name")}
@@ -581,7 +548,6 @@ export function AppShell() {
                 sx={{
                   bgcolor: theme.md3.warningContainer,
                   color: theme.md3.onWarningContainer,
-                  ml: 1,
                   flexShrink: 0,
                 }}
               />
@@ -602,7 +568,6 @@ export function AppShell() {
                   bgcolor: queueCount.conflicts > 0 ? theme.md3.errorContainer : theme.md3.warningContainer,
                   color: queueCount.conflicts > 0 ? theme.md3.onErrorContainer : theme.md3.onWarningContainer,
                   fontWeight: 500,
-                  ml: 1,
                   flexShrink: 0,
                 }}
               />
@@ -698,7 +663,7 @@ export function AppShell() {
           maxWidth={false}
           sx={{
             flex: 1,
-            pt: { xs: !isDesktop && isDetailRoute ? (online ? "calc(10px + env(safe-area-inset-top))" : 1.25) : 2, md: 3 },
+            pt: { xs: showTopBar || (isDetailRoute && !online) ? 1.25 : "calc(10px + env(safe-area-inset-top))", md: 3 },
             px: { xs: 2, md: 3.5 },
             pb: {
               xs: `calc(${mobileBottomReserve}px + env(safe-area-inset-bottom))`,
