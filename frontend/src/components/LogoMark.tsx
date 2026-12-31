@@ -1,7 +1,5 @@
 import { useTheme } from "@mui/material/styles";
 
-import { CAT_BODY_DATA_URI, CAT_TAIL_DATA_URI } from "./catAssets";
-
 export function LogoMark({
   size,
   animated = false,
@@ -13,7 +11,7 @@ export function LogoMark({
   const isLoading = animated === "loading";
   const isIdle = animated === "idle";
   const showSparkles = isLoading || (isIdle && size >= 96);
-  const height = isLoading ? Math.round(size * 0.98) : Math.round(size * 0.84);
+  const height = Math.round(size * 0.82);
 
   const rootClasses = ["sw-cat-mark"];
   if (isDark) rootClasses.push("sw-cat-dark");
@@ -47,40 +45,33 @@ export function LogoMark({
         </span>
       ) : null}
 
-      <span className={isLoading ? "sw-cat-slot sw-cat-slot-load" : "sw-cat-slot"}>
+      <span className="sw-cat-slot">
         <span className="sw-cat-rig">
           <img
-            className="sw-cat-tail"
-            src={CAT_TAIL_DATA_URI}
+            className="sw-cat-body"
+            src="/mascot/cat-body.webp"
             alt=""
             draggable={false}
+            decoding="async"
           />
           <img
-            className="sw-cat-body"
-            src={CAT_BODY_DATA_URI}
+            className="sw-cat-tail"
+            src="/mascot/cat-tail.webp"
             alt=""
             draggable={false}
+            decoding="async"
           />
           {animated !== false ? (
-            <svg className="sw-cat-blink" viewBox="34 76 444 372" aria-hidden="true" focusable="false">
-              <g className="sw-cat-lids">
-                <ellipse cx="309" cy="168" rx="21" ry="16" fill="#b87239" />
-                <ellipse cx="355" cy="169" rx="17" ry="16" fill="#b56e37" />
-                <path d="M 290 169 Q 308 179 327 169" fill="none" stroke="#232E28" strokeWidth="5" strokeLinecap="round" />
-                <path d="M 341 169 Q 355 178 369 169" fill="none" stroke="#232E28" strokeWidth="5" strokeLinecap="round" />
-              </g>
-            </svg>
+            <img
+              className="sw-cat-blink"
+              src="/mascot/cat-blink.webp"
+              alt=""
+              draggable={false}
+              decoding="async"
+            />
           ) : null}
         </span>
       </span>
-
-      {isLoading ? (
-        <span className="sw-cat-dots" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </span>
-      ) : null}
     </span>
   );
 }

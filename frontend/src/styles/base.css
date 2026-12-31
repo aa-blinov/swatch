@@ -85,7 +85,7 @@ button,
 
 @keyframes swTailWag {
   0%, 100% {
-    transform: rotate(-5deg);
+    transform: rotate(-7deg);
   }
   50% {
     transform: rotate(7deg);
@@ -100,18 +100,18 @@ button,
     transform: rotate(6deg);
   }
   83% {
-    transform: rotate(-5deg);
+    transform: rotate(-6deg);
   }
   91% {
-    transform: rotate(4deg);
+    transform: rotate(3deg);
   }
 }
 
 @keyframes swCatBlink {
-  0%, 88%, 94%, 100% {
+  0%, 89.4%, 93.8%, 100% {
     opacity: 0;
   }
-  90%, 92% {
+  90%, 93.2% {
     opacity: 1;
   }
 }
@@ -124,17 +124,6 @@ button,
   40%, 65% {
     opacity: 1;
     transform: translateY(-4px) scale(1);
-  }
-}
-
-@keyframes swCatDot {
-  0%, 100% {
-    opacity: 0.35;
-    transform: scaleX(0.8);
-  }
-  50% {
-    opacity: 1;
-    transform: scaleX(1.15);
   }
 }
 
@@ -153,15 +142,8 @@ button,
   z-index: 2;
 }
 
-.sw-cat-slot-load {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 444 / 372;
-  margin-top: -10%;
-}
-
 .sw-cat-dark .sw-cat-slot {
-  filter: drop-shadow(0 0 1.4px rgba(245, 240, 230, 0.72)) drop-shadow(0 2px 10px rgba(245, 240, 230, 0.14));
+  filter: brightness(1.08) contrast(1.06) saturate(1.06);
 }
 
 .sw-cat-rig {
@@ -172,8 +154,8 @@ button,
   transform-origin: 50% 82%;
 }
 
-.sw-cat-rig img,
-.sw-cat-rig .sw-cat-blink {
+.sw-cat-body,
+.sw-cat-tail {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -184,10 +166,18 @@ button,
 }
 
 .sw-cat-tail {
-  transform-origin: 24.775% 85.484%;
+  transform-origin: 8.498% 75.904%;
 }
 
-.sw-cat-lids {
+.sw-cat-blink {
+  position: absolute;
+  left: 55.830%;
+  top: 19.518%;
+  width: 21.739%;
+  height: 11.566%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
   opacity: 0;
 }
 
@@ -199,7 +189,7 @@ button,
   animation: swTailWag 2.2s ease-in-out infinite;
 }
 
-.sw-cat-load .sw-cat-lids {
+.sw-cat-load .sw-cat-blink {
   animation: swCatBlink 4.2s infinite;
 }
 
@@ -207,7 +197,7 @@ button,
   animation: swTailWagIdle 5.6s ease-in-out infinite;
 }
 
-.sw-cat-idle .sw-cat-lids {
+.sw-cat-idle .sw-cat-blink {
   animation: swCatBlink 5.4s infinite;
 }
 
@@ -262,38 +252,6 @@ button,
   animation-delay: 3.1s;
 }
 
-.sw-cat-dots {
-  position: absolute;
-  bottom: 2%;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 9px;
-  z-index: 3;
-}
-
-.sw-cat-dots span {
-  width: 15px;
-  height: 5px;
-  border-radius: 999px;
-  background: #86530C;
-  animation: swCatDot 1.4s ease-in-out infinite;
-}
-
-.sw-cat-dots span:nth-child(2) {
-  background: #E5BC4F;
-  animation-delay: 0.22s;
-}
-
-.sw-cat-dots span:nth-child(3) {
-  background: #C9644A;
-  animation-delay: 0.44s;
-}
-
-.sw-cat-dark .sw-cat-dots span:nth-child(1) {
-  background: #FDB96C;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -303,13 +261,12 @@ button,
   .sw-logo-anim,
   .sw-cat-rig,
   .sw-cat-tail,
-  .sw-cat-lids,
-  .sw-cat-sp,
-  .sw-cat-dots span {
+  .sw-cat-blink,
+  .sw-cat-sp {
     animation: none !important;
     transition: none !important;
   }
-  .sw-cat-lids {
+  .sw-cat-blink {
     opacity: 0;
   }
   .sw-cat-sp {

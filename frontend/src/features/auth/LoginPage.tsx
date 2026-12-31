@@ -228,9 +228,6 @@ export function LoginPage() {
           >
             {t("brand.name")}
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t("login.tagline")}
-          </Typography>
         </Stack>
 
         {state.isPending ? (

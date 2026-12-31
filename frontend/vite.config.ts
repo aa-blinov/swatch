@@ -22,11 +22,19 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "prompt",
-      includeAssets: ["favicon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png"],
+      includeAssets: [
+        "favicon.svg",
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
+        "mascot/cat-body.webp",
+        "mascot/cat-tail.webp",
+        "mascot/cat-blink.webp",
+      ],
       manifest: {
         name: "Мастерская Анастасии Сомовой",
         short_name: "Мастерская",
-        description: "Каждый отрез на счету: ткани, изделия, время и себестоимость пошива",
+        description: "Ткани, изделия, время и себестоимость пошива",
         lang: "ru",
         theme_color: "#FEF1E8",
         background_color: "#FEF1E8",

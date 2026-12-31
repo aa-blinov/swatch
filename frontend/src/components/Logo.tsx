@@ -9,7 +9,7 @@ export function Logo({
   size?: number;
   animated?: "idle" | "loading" | false;
 }) {
-  const height = animated === "loading" ? Math.round(size * 0.98) : Math.round(size * 0.84);
+  const height = Math.round(size * 0.82);
 
   return (
     <Box

@@ -32,7 +32,6 @@ const ruCommon = {
     mainMobileAria: "Нижняя навигация",
   },
   login: {
-    tagline: "Каждый отрез на счету",
     createOwner: "Создайте свой вход",
     welcomeBack: "С возвращением",
     setupHint: "Первый запуск: придумайте логин и пароль.",
