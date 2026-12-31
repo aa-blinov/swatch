@@ -1280,5 +1280,7 @@
   "Закрыть без сохранения?": "Close without saving?",
   "Введённые данные не сохранены.": "What you entered has not been saved.",
   "Вернуться": "Go back",
-  "Добавлено {{added}} из {{total}} фото": "Added {{added}} of {{total}} photos"
+  "Добавлено {{added}} из {{total}} фото": "Added {{added}} of {{total}} photos",
+  "Уйти без сохранения?": "Leave without saving?",
+  "Запись дневника не сохранена.": "The journal entry has not been saved."
 }

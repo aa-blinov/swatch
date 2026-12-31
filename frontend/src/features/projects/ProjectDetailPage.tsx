@@ -61,6 +61,7 @@ import { MobileBottomBar } from "../../components/MobileBottomBar";
 import { PatternFormSheet } from "../patterns/PatternFormSheet";
 
 import { Lightbox } from "../../components/Lightbox";
+import { LeaveGuard } from "../../components/LeaveGuard";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
@@ -3116,6 +3117,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </Box>
         </Stack>
       </ResponsiveSheet>
+
+      <LeaveGuard
+        dirty={!!journalText.trim() || journalPhotos.length > 0}
+        onLeave={() => {
+          journalPhotos.forEach((ph) => URL.revokeObjectURL(ph.url));
+          setJournalText("");
+          setJournalPhotos([]);
+        }}
+      />
 
       <AddMaterialDialog
         projectId={id}

@@ -8,8 +8,13 @@ const read = (el: Field) =>
 
 const guards = new Set<() => boolean>();
 
-/** Есть ли на экране окно с несохранённым: при нём нельзя перезагружать страницу. */
+/** Есть ли на экране несохранённое: при нём нельзя перезагружать страницу. */
 export const hasDraft = () => [...guards].some((isDirty) => isDirty());
+
+export function guardReload(isDirty: () => boolean) {
+  guards.add(isDirty);
+  return () => void guards.delete(isDirty);
+}
 
 /**
  * Помнит, какими были поля окна до правки, и отвечает, есть ли в нём несохранённое.
@@ -23,9 +28,9 @@ export function useDraftGuard(open: boolean, onBack: () => void) {
   useEffect(() => {
     if (!open) return;
     const fields = before.current;
-    guards.add(isDirty);
+    const release = guardReload(isDirty);
     return () => {
-      guards.delete(isDirty);
+      release();
       fields.clear();
     };
     // isDirty читает только ref
