@@ -12,9 +12,9 @@ function numberFormat(): Intl.NumberFormat {
 }
 
 export function num(v: number | string | null | undefined): string {
-  if (v === null || v === undefined || v === "") return "—";
+  if (v === null || v === undefined || v === "") return "-";
   const n = typeof v === "string" ? Number(v) : v;
-  if (!Number.isFinite(n)) return "—";
+  if (!Number.isFinite(n)) return "-";
   return numberFormat().format(n);
 }
 
@@ -49,7 +49,7 @@ export function clock(seconds: number): string {
 }
 
 export function dateRu(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso) return "-";
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 

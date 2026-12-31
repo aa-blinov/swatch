@@ -80,6 +80,16 @@ window.addEventListener("vite:preloadError", (event) => {
 
 initKeyboard();
 initExternalLinks();
+// Незагруженное фото (нет сети) прячем: иначе iPhone рисует значок битой картинки с подписью поверх карточки
+for (const type of ["error", "load"]) {
+  document.addEventListener(
+    type,
+    (e) => {
+      if (e.target instanceof HTMLImageElement) e.target.style.visibility = type === "error" ? "hidden" : "";
+    },
+    true,
+  );
+}
 
 // Ждём шрифт под заставкой, иначе первый кадр рисуется запасным и текст перескакивает. Без сети не дольше 400 мс
 const fontsReady = Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} 16px Roboto`, "Аa")));

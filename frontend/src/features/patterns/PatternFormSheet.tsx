@@ -272,7 +272,7 @@ export function PatternFormSheet({
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>
               )}
-              <Button component="label" size="small" variant="text" sx={{ minHeight: 30, px: 1 }}>
+              <Button component="label" className="tap" size="small" variant="text" sx={{ minHeight: 30, px: 1 }}>
                 {shownCoverUrl ? t("Заменить") : t("Загрузить")}
                 <input
                   type="file"
@@ -342,7 +342,7 @@ export function PatternFormSheet({
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>
               )}
-              <Button component="label" size="small" variant="text" sx={{ minHeight: 30, px: 1 }}>
+              <Button component="label" className="tap" size="small" variant="text" sx={{ minHeight: 30, px: 1 }}>
                 {pdfFile || existingPdfUrl ? t("Заменить") : t("Загрузить")}
                 <input
                   type="file"

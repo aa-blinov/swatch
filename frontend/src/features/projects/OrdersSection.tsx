@@ -500,7 +500,7 @@ export function OrdersSection({
           flexWrap: "wrap",
           pb: 0.25,
           "& .MuiChip-root": {
-            height: { xs: 30, sm: 32 },
+            height: 36,
             fontSize: { xs: "0.75rem", sm: "0.8125rem" },
           },
           "& .MuiChip-label": {
@@ -593,7 +593,7 @@ export function OrdersSection({
       {query.isPending ? (
         <Stack spacing={1.5}>
           {[0, 1].map((i) => (
-            <Skeleton key={i} variant="rectangular" height={160} sx={{ borderRadius: 4 }} />
+            <Skeleton key={i} variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />
           ))}
         </Stack>
       ) : query.isLoadingError ? (
@@ -657,6 +657,7 @@ export function OrdersSection({
                         sx={{ columnGap: 1, rowGap: 0.15, minWidth: 0 }}
                       >
                         <Box
+                          className="tap"
                           component="button"
                           type="button"
                           onClick={() =>
@@ -1286,7 +1287,7 @@ export function OrdersSection({
               fullWidth
             />
             {!editing && clientSuggestions.length > 0 && (
-              <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.5, overflowX: "auto", mt: 0.75, pb: 0.25 }}>
+              <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.5, overflowX: "auto", py: 1, mb: -1 }}>
                 {clientSuggestions.map((cl) => (
                   <Chip
                     key={cl.id}

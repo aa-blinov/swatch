@@ -281,7 +281,7 @@ export function ProjectsPage() {
               flexWrap: "wrap",
               pb: 0.25,
               "& .MuiChip-root": {
-                height: { xs: 30, sm: 32 },
+                height: 36,
                 fontSize: { xs: "0.75rem", sm: "0.8125rem" },
               },
               "& .MuiChip-label": {
@@ -505,7 +505,7 @@ export function ProjectsPage() {
                             void navigate({ to: "/projects/$id", params: { id: p.id } });
                           }
                         }}
-                        sx={{ flexShrink: 0, cursor: "pointer", display: "flex" }}
+                        sx={{ flexShrink: 0, cursor: "pointer", display: "flex", bgcolor: theme.md3.surfaceContainerLow }}
                       >
                         {p.primary_media_url ? (
                           <Box

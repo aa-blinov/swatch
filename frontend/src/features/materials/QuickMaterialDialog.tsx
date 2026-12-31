@@ -341,7 +341,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   alignItems: "center",
                   gap: 1.5,
                   p: 1.25,
-                  borderRadius: 3,
+                  borderRadius: "16px",
                   bgcolor: theme.md3.surfaceContainerLow,
                 }}
               >
@@ -502,7 +502,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   key={idx}
                   sx={{
                     p: 1.5,
-                    borderRadius: 3,
+                    borderRadius: "16px",
                     bgcolor: theme.md3.surfaceContainerLow,
                     display: "flex",
                     flexDirection: "column",

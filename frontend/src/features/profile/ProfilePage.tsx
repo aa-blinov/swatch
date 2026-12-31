@@ -1,3 +1,4 @@
+import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
@@ -274,7 +275,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
     queryFn: () => get<AnyRec>(analyticsUrl),
   });
 
-  if (q.isPending) return <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />;
+  if (q.isPending) return <Skeleton variant="rectangular" height={240} sx={{ borderRadius: "16px" }} />;
   if (!q.data) {
     return (
       <Alert
@@ -310,22 +311,21 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           {PERIODS.map(([k, label]) => (
             <Chip
               key={k}
-              size="small"
               label={t(label)}
               clickable
               color={period === k ? "primary" : "default"}
               variant={period === k ? "filled" : "outlined"}
               onClick={() => setPeriod(k)}
-              sx={{ flexShrink: 0, height: 32, px: 0.5, fontSize: "0.8125rem" }}
+              sx={{ flexShrink: 0 }}
             />
           ))}
         </Box>
         {period === "custom" && (
-          <Stack direction="row" spacing={1.5} sx={{ maxWidth: 420 }}>
+          <Stack direction="row" spacing={1.5} sx={{ maxWidth: 420, pt: 0.5 }}>
             <TextField
               size="small"
               type="date"
-              label={t("Дата начала периода")}
+              label={t("С даты")}
               value={customFrom}
               onChange={(e) => setCustomFrom(e.target.value)}
               slotProps={{ inputLabel: { shrink: true } }}
@@ -334,7 +334,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             <TextField
               size="small"
               type="date"
-              label={t("Дата окончания периода")}
+              label={t("По дату")}
               value={customTo}
               onChange={(e) => setCustomTo(e.target.value)}
               slotProps={{ inputLabel: { shrink: true } }}
@@ -354,7 +354,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             ? money(a.orders.profit_fact, a.currency)
             : hasPlan
               ? money(a.orders.profit_planned, a.currency)
-              : "—";
+              : "-";
           const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
           const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
           const unplanned = Number(a.orders.unplanned_active_orders || 0);
@@ -502,6 +502,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         {t("Прибыль по активным предварительная: будущие часы работы ещё не вычтены.")}
                       </Typography>
                       <Box
+                        className="tap"
                         component="button"
                         type="button"
                         onClick={() => {
@@ -704,7 +705,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <Grid size={{ xs: 6 }}>
                   <KpiItem
                     label={t("Средняя себестоимость")}
-                    value={a.avg_project_cost != null ? money(a.avg_project_cost, a.currency) : "—"}
+                    value={a.avg_project_cost != null ? money(a.avg_project_cost, a.currency) : "-"}
                     sub={
                       Number(a.completed_projects || 0) > 0
                         ? isRu
@@ -879,7 +880,7 @@ type DeficitState = { qty: string; cost: string; reserve: boolean; width: string
 function defaultDeficitState(d: AnyRec): DeficitState {
   const matType = d.material_type || (d.unit === "m" ? "fabric" : "accessory");
   const width = d.width_mm ? String(Math.round(Number(d.width_mm) / 10)) : d.unit === "m" && matType === "fabric" ? "150" : "";
-  return { qty: String(d.qty), cost: formatEditableDecimal(d.unit_cost, 4), reserve: true, width, materialType: matType, file: null };
+  return { qty: formatEditableDecimal(d.qty), cost: formatEditableDecimal(d.unit_cost, 4), reserve: true, width, materialType: matType, file: null };
 }
 
 function ShoppingTab({ fromProject }: { fromProject?: string }) {
@@ -979,7 +980,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
     }
   };
 
-  if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 4 }} />;
+  if (q.isPending) return <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />;
   if (!q.data) {
     return (
       <Alert
@@ -1025,7 +1026,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
         maxWidth="xs"
         footer={
           <Button variant="contained" fullWidth onClick={submitAskedPrice}>
-            {t("Купил(а)")}
+            {t("Куплено")}
           </Button>
         }
       >
@@ -1157,7 +1158,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           sx={{ minHeight: 40, px: 1.75, whiteSpace: "nowrap" }}
                           onClick={() => void buyWithPrice(d.name, d.unit, st.cost, (cost) => buyDeficit(d, st, cost))}
                         >
-                          {t("Купил(а)")}
+                          {t("Куплено")}
                         </Button>
                       </Stack>
                     </Stack>
@@ -1347,7 +1348,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                             variant="outlined"
                             onClick={() => void buyWithPrice(i.name, i.unit, i.estimated_cost, (cost) => buyManual(i, cost))}
                           >
-                            {t("Купил(а)")}
+                            {t("Куплено")}
                           </Button>
                         )}
                         <IconButton
@@ -1420,6 +1421,7 @@ function PatternsTab() {
           value={searchQ}
           onChange={(e) => setSearchQ(e.target.value)}
           slotProps={{
+            htmlInput: { "aria-label": t("Поиск выкроек…") },
             input: {
               startAdornment: (
                 <InputAdornment position="start">
@@ -1469,7 +1471,7 @@ function PatternsTab() {
                             top: 8,
                             left: 8,
                             height: 22,
-                            fontSize: "0.68rem",
+                            fontSize: "0.6875rem",
                             fontWeight: 600,
                             bgcolor: theme.palette.background.paper,
                             color: theme.md3.onSurface,
@@ -1486,7 +1488,7 @@ function PatternsTab() {
                             top: 8,
                             right: 8,
                             height: 22,
-                            fontSize: "0.68rem",
+                            fontSize: "0.6875rem",
                             fontWeight: 600,
                             bgcolor: theme.md3.primaryContainer,
                             color: theme.md3.onPrimaryContainer,
@@ -1596,7 +1598,7 @@ function PatternsTab() {
 }
 
 // Служебные комментарии сервера повторяют тип операции, в списке они лишние
-const AUTO_COMMENTS = ["Резервирование", "Фактический расход"];
+const AUTO_COMMENTS = ["Поступление", "Резервирование", "Фактический расход"];
 
 function HistoryTab() {
   const { t } = useTranslation();
@@ -1613,7 +1615,7 @@ function HistoryTab() {
     return: t("Возврат"),
   };
 
-  if (q.isPending) return <Skeleton variant="rectangular" height={180} sx={{ borderRadius: 4 }} />;
+  if (q.isPending) return <Skeleton variant="rectangular" height={180} sx={{ borderRadius: "16px" }} />;
   const items: AnyRec[] = q.data?.items || [];
 
   if (!items.length) {
@@ -1983,6 +1985,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
             {wakeLockSupported() && (
               <Grid size={{ xs: 12 }}>
                 <FormControlLabel
+                  sx={{ ml: -1 }}
                   control={<Switch checked={keepAwake} onChange={(e) => setKeepAwake(e.target.checked)} />}
                   label={t("Не гасить экран, пока идёт таймер")}
                 />
@@ -2033,21 +2036,26 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                     />
                   );
                 })}
-                <Box
-                  component="input"
-                  type="color"
-                  className="color-dot"
-                  value={seed}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSeed(e.target.value)}
-                  aria-label={t("Свой цвет")}
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: "50%",
-                    cursor: "pointer",
-                    border: `1px solid ${theme.md3.outlineVariant}`,
-                  }}
-                />
+                <Box sx={{ position: "relative", width: 36, height: 36 }}>
+                  <Box
+                    component="input"
+                    type="color"
+                    className="color-dot"
+                    value={seed}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSeed(e.target.value)}
+                    aria-label={t("Свой цвет")}
+                    sx={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: "50%",
+                      cursor: "pointer",
+                      border: `1px solid ${theme.md3.outlineVariant}`,
+                    }}
+                  />
+                  <PaletteOutlinedIcon
+                    sx={{ position: "absolute", inset: 0, m: "auto", fontSize: 18, color: "#fff", pointerEvents: "none" }}
+                  />
+                </Box>
               </Stack>
             </Grid>
           </Grid>
@@ -2085,7 +2093,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
 
           <Stack direction="row" spacing={1.25} justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ mt: 2.5 }}>
             <Button
-              variant="outlined"
+              variant="text"
               onClick={() => window.dispatchEvent(new Event("swatch-show-onboarding"))}
               sx={{ whiteSpace: "nowrap" }}
             >
@@ -2103,7 +2111,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                     timezone: tz ?? s.timezone,
                     hourly_rate: rate === null ? s.hourly_rate : rate === "" ? null : String(parseDecimal(rate)),
                     theme: themeVal ?? s.theme,
-                    long_session_warn_hours: warnH === null ? s.long_session_warn_hours : Number(warnH),
+                    long_session_warn_hours: parseDecimal(warnH) ?? s.long_session_warn_hours,
                     project_types:
                       typesText === null
                         ? s.project_types
@@ -2265,7 +2273,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
           </List>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <TextField size="small" label={t("Новая категория")} value={newCat} onChange={(e) => setNewCat(e.target.value)} fullWidth />
-            <FormControl size="small" sx={{ minWidth: 170 }}>
+            <FormControl size="small" sx={{ minWidth: 230 }}>
               <InputLabel>{t("Родительская категория")}</InputLabel>
               <Select label={t("Родительская категория")} value={catParent} onChange={(e) => setCatParent(String(e.target.value))}>
                 <MenuItem value="">{t("Верхний уровень")}</MenuItem>

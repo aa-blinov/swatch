@@ -126,7 +126,7 @@ export function PatternDetailSheet({
                   <Chip size="small" label={`${t("Расход")} ${p.recommended_usage}`} sx={{ bgcolor: theme.md3.surfaceContainer }} />
                 )}
                 {p.recommended_width_mm && (
-                  <Chip size="small" label={`${t("Шир.")} ${Math.round(p.recommended_width_mm / 10)} см`} sx={{ bgcolor: theme.md3.surfaceContainer }} />
+                  <Chip size="small" label={`${t("Шир.")} ${Math.round(p.recommended_width_mm / 10)} ${t("см")}`} sx={{ bgcolor: theme.md3.surfaceContainer }} />
                 )}
                 {p.purchase_cost != null && (
                   <Chip size="small" label={money(p.purchase_cost)} sx={{ bgcolor: theme.md3.primaryContainer, color: theme.md3.onPrimaryContainer, fontWeight: 600 }} />
@@ -222,7 +222,7 @@ export function PatternDetailSheet({
                           </Typography>
                           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
                             <Typography variant="caption" color="text.secondary">
-                              {t("Свободно")} {num(m.free_qty)} м
+                              {t("Свободно")} {num(m.free_qty)} {t("м")}
                             </Typography>
                             <Typography
                               variant="caption"

@@ -580,7 +580,7 @@ export function MaterialsPage() {
                                 label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
                                 sx={{
                                   height: 20,
-                                  fontSize: "0.68rem",
+                                  fontSize: "0.6875rem",
                                   fontWeight: 600,
                                   bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
                                   color: m.archived ? theme.md3.onSurface : theme.md3.onWarningContainer,
@@ -685,7 +685,7 @@ export function MaterialsPage() {
                             label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
                             sx={{
                               height: 20,
-                              fontSize: "0.68rem",
+                              fontSize: "0.6875rem",
                               fontWeight: 600,
                               flexShrink: 0,
                               bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
@@ -742,7 +742,7 @@ export function MaterialsPage() {
           })}
         </Grid>
       ) : (
-        <Paper sx={{ borderRadius: 4, border: `1px solid ${theme.md3.outlineVariant}`, overflow: "hidden" }}>
+        <Paper sx={{ borderRadius: "16px", border: `1px solid ${theme.md3.outlineVariant}`, overflow: "hidden" }}>
           <List disablePadding>
             {shown.map((m, i) => {
               const unitLabel = UNITS[m.base_unit] || m.base_unit;
@@ -763,7 +763,9 @@ export function MaterialsPage() {
                   <ListItemText
                     primary={m.name}
                     secondary={
-                      `${num(m.free_qty)} ${unitLabel} ${t("свободно")}, ${num(m.actual_qty)} ${t("фактически")}` +
+                      (Number(m.free_qty) === Number(m.actual_qty)
+                        ? `${num(m.actual_qty)} ${unitLabel}`
+                        : `${t("Свободно")} ${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`) +
                       (m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01
                         ? `, ${t("до {{len}} м куском", { len: num(m.max_free_piece) })}`
                         : "")
@@ -860,7 +862,7 @@ export function MaterialsPage() {
                       key={v}
                       size="small"
                       clickable
-                      label={`≥ ${v.replace(".", ",")} м`}
+                      label={`≥ ${num(v)} ${t("м")}`}
                       color={active ? "primary" : "default"}
                       variant={active ? "filled" : "outlined"}
                       onClick={() => setDraftMinPiece(active ? "" : v)}

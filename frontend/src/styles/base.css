@@ -16,6 +16,19 @@ button,
   user-select: none;
 }
 
+/* Мелкой ссылке область нажатия по высоте пальца */
+.tap {
+  position: relative;
+}
+
+.tap::after {
+  content: "";
+  position: absolute;
+  inset: 50% -6px auto;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

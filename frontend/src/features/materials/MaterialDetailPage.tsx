@@ -48,6 +48,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { LoadFailed } from "../../components/LoadFailed";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
 
 import { Lightbox } from "../../components/Lightbox";
@@ -183,7 +184,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         fabric_type: editForm.fabric_type || "",
         composition: editForm.composition || "",
         width_mm: cmToMm(editForm.width_cm),
-        density_gm2: editForm.density_gm2 ? Number(editForm.density_gm2) : null,
+        density_gm2: parseDecimal(editForm.density_gm2),
         stretch: editForm.stretch || "",
         stretch_direction: editForm.stretch_direction || "",
         shrinkage_percent: parseDecimal(editForm.shrinkage_text),
@@ -247,24 +248,21 @@ export function MaterialDetailPage({ id }: { id: string }) {
     return (
       <Stack spacing={2}>
         <Skeleton width={180} height={32} />
-        <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 4 }} />
-        <Skeleton variant="rectangular" height={120} sx={{ borderRadius: 4 }} />
+        <Skeleton variant="rectangular" height={240} sx={{ borderRadius: "16px" }} />
+        <Skeleton variant="rectangular" height={120} sx={{ borderRadius: "16px" }} />
       </Stack>
     );
   }
 
   if (!m) {
     return (
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" size="small" onClick={() => void query.refetch()}>
-            {t("common.retry")}
-          </Button>
-        }
-      >
-        {t("Материал не найден")}
-      </Alert>
+      <LoadFailed
+        title={t("Материал не найден")}
+        to="/"
+        toLabel={t("nav.materials")}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      />
     );
   }
 
@@ -451,7 +449,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         top: 4,
                         left: 4,
                         height: 20,
-                        fontSize: "0.65rem",
+                        fontSize: "0.6875rem",
                         bgcolor: theme.palette.background.paper,
                         fontWeight: 600,
                       }}
@@ -1037,7 +1035,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                                       label={t("Первая в расход")}
                                       sx={{
                                         height: 20,
-                                        fontSize: "0.68rem",
+                                        fontSize: "0.6875rem",
                                         fontWeight: 600,
                                         bgcolor: theme.md3.primaryContainer,
                                         color: theme.md3.onPrimaryContainer,
@@ -1179,7 +1177,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   setAdjustOpen(true);
                 }}
               >
-                {t("Корректировка остатка")}
+                {t("Корректировка")}
               </Button>
             </Stack>
             {(m.usage || []).length === 0 ? (

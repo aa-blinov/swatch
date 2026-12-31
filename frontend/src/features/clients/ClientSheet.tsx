@@ -255,7 +255,7 @@ export function ClientSheet({
                               {ord.description || t("Заказ")}
                             </Typography>
                             <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.25 }}>
-                              <Chip size="small" label={ORDER_STATUSES[ord.status] || ord.status} sx={{ height: 20, fontSize: "0.68rem" }} />
+                              <Chip size="small" label={ORDER_STATUSES[ord.status] || ord.status} sx={{ height: 20, fontSize: "0.6875rem" }} />
                               {ord.deadline && (
                                 <Typography variant="caption" color="text.secondary">
                                   {dateRu(ord.deadline)}

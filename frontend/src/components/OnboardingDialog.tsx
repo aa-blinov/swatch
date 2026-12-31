@@ -143,7 +143,7 @@ export function OnboardingDialog({
         <Box
           sx={{
             p: 2.5,
-            borderRadius: 4,
+            borderRadius: "16px",
             bgcolor: theme.md3.surfaceContainerLow,
           }}
         >

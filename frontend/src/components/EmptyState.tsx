@@ -22,7 +22,7 @@ export function EmptyState({
         py: { xs: 5, sm: 7 },
         px: 3,
         textAlign: "center",
-        borderRadius: 4,
+        borderRadius: "16px",
         bgcolor: theme.md3.surfaceContainerLow,
         border: `1px dashed ${theme.md3.outlineVariant}`,
       }}

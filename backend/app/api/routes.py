@@ -1275,7 +1275,9 @@ def list_projects(request: Request, db: Session = Depends(get_db), user: User = 
     else:
         stmt = stmt.where(Project.archived.is_(False))
     q = (request.query_params.get("q") or "").lower()
-    rows = [p for p in db.execute(stmt.order_by(Project.created_at.desc())).scalars().all()
+    rows = [p for p in db.execute(
+                # То, что шьётся сейчас, всегда сверху
+                stmt.order_by((Project.status == "in_progress").desc(), Project.created_at.desc())).scalars().all()
             if not q or q in p.name.lower()]
     page, size = page_params(request)
     sliced = rows[(page - 1) * size: page * size]

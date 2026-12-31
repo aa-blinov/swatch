@@ -54,6 +54,7 @@ import { useTranslation } from "../../lib/i18n";
 import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
+import { LoadFailed } from "../../components/LoadFailed";
 import { EmptyState } from "../../components/EmptyState";
 import { Lightbox } from "../../components/Lightbox";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
@@ -402,7 +403,7 @@ export function CollectionsPage() {
       <Stack spacing={1}>
         <Stack direction="row" spacing={1} alignItems="center">
           <Chip
-            label={feedTotal > 0 ? `${t("Лента")} - ${feedTotal}` : t("Лента")}
+            label={feedTotal > 0 ? `${t("Лента")} ${feedTotal}` : t("Лента")}
             clickable
             color={viewMode === "feed" ? "primary" : "default"}
             variant={viewMode === "feed" ? "filled" : "outlined"}
@@ -415,7 +416,7 @@ export function CollectionsPage() {
           <Chip
             label={
               (query.data || []).length > 0
-                ? `${t("Доски")} - ${(query.data || []).length}`
+                ? `${t("Доски")} ${(query.data || []).length}`
                 : t("Доски")
             }
             clickable
@@ -433,9 +434,9 @@ export function CollectionsPage() {
           {viewMode === "feed" && feedItems.length > 1 && !selection.picked && (
             <Button
               size="small"
-              startIcon={<ChecklistIcon />}
+              startIcon={isDesktop ? <ChecklistIcon /> : undefined}
               onClick={() => selection.setPicked([])}
-              sx={{ ml: "auto !important" }}
+              sx={{ ml: "auto !important", px: 1, flexShrink: 0 }}
             >
               {t("Выбрать")}
             </Button>
@@ -461,7 +462,6 @@ export function CollectionsPage() {
             sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}
           >
             <Chip
-              size="small"
               label={t("Все")}
               clickable
               color={!feedBoardId ? "primary" : "default"}
@@ -472,7 +472,6 @@ export function CollectionsPage() {
             {(query.data || []).map((col: AnyRec) => (
               <Chip
                 key={col.id}
-                size="small"
                 label={col.name}
                 clickable
                 color={feedBoardId === col.id ? "primary" : "default"}
@@ -677,7 +676,7 @@ export function CollectionsPage() {
                               <Typography
                                 variant="caption"
                                 color="text.secondary"
-                                sx={{ fontSize: "0.68rem", display: "block" }}
+                                sx={{ fontSize: "0.6875rem", display: "block" }}
                                 noWrap
                               >
                                 {item.collection_name}
@@ -876,7 +875,7 @@ export function CollectionsPage() {
                             label="Pinterest"
                             sx={{
                               height: 18,
-                              fontSize: "0.625rem",
+                              fontSize: "0.6875rem",
                               fontWeight: 600,
                               bgcolor: theme.md3.surfaceContainer,
                               color: theme.md3.onSurfaceVariant,
@@ -890,7 +889,7 @@ export function CollectionsPage() {
                             label={t("Обновляется…")}
                             sx={{
                               height: 18,
-                              fontSize: "0.625rem",
+                              fontSize: "0.6875rem",
                               fontWeight: 600,
                               bgcolor: theme.md3.primaryContainer,
                               color: theme.md3.onPrimaryContainer,
@@ -1066,8 +1065,8 @@ export function CollectionsPage() {
                   }}
                   sx={{
                     color: "#fff",
-                    borderColor: "rgba(255,255,255,0.45)",
-                    "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.08)" },
+                    bgcolor: "rgba(255,255,255,0.16)",
+                    "&:hover": { bgcolor: "rgba(255,255,255,0.24)" },
                   }}
                 >
                   {t("Перенести")}
@@ -1240,9 +1239,13 @@ export function CollectionDetailPage({ id }: { id: string }) {
 
   if (!c) {
     return (
-      <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void query.refetch()}>{t("common.retry")}</Button>}>
-        {t("Идея не найдена")}
-      </Alert>
+      <LoadFailed
+        title={t("Идея не найдена")}
+        to="/collections"
+        toLabel={t("nav.collections")}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      />
     );
   }
 
@@ -1633,7 +1636,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                                 top: 8,
                                 left: 8,
                                 height: 22,
-                                fontSize: "0.68rem",
+                                fontSize: "0.6875rem",
                                 fontWeight: 600,
                                 bgcolor: theme.palette.background.paper,
                                 color: theme.md3.onSurface,
@@ -1977,7 +1980,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
               gap: 0.5,
               overflowX: "auto",
               pb: 0.25,
-              "& .MuiChip-root": { height: 30, fontSize: "0.75rem" },
+              "& .MuiChip-root": { fontSize: "0.75rem" },
               "& .MuiChip-label": { px: 0.9 },
             }}
           >
@@ -2013,6 +2016,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 value={pickerQ}
                 onChange={(e) => setPickerQ(e.target.value)}
                 slotProps={{
+                  htmlInput: { "aria-label": t("Поиск материала…") },
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
@@ -2025,7 +2029,6 @@ export function CollectionDetailPage({ id }: { id: string }) {
               {topCats.length > 0 && (
                 <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}>
                   <Chip
-                    size="small"
                     label={t("Все")}
                     clickable
                     color={!pickerCat ? "primary" : "default"}
@@ -2035,7 +2038,6 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   {topCats.map((cat: AnyRec) => (
                     <Chip
                       key={cat.id}
-                      size="small"
                       label={cat.name}
                       clickable
                       color={pickerCat === cat.id ? "primary" : "default"}
@@ -2078,7 +2080,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                                   top: 4,
                                   left: 4,
                                   height: 20,
-                                  fontSize: "0.625rem",
+                                  fontSize: "0.6875rem",
                                   fontWeight: 600,
                                   bgcolor: theme.md3.primaryContainer,
                                   color: theme.md3.onPrimaryContainer,
@@ -2087,7 +2089,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                             )}
                           </Box>
                           <Box sx={{ p: 0.75 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                            <Typography variant="caption" sx={{ fontWeight: 600, lineHeight: 1.25, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                               {m.name}
                             </Typography>
                           </Box>
@@ -2115,6 +2117,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 value={patternQ}
                 onChange={(e) => setPatternQ(e.target.value)}
                 slotProps={{
+                  htmlInput: { "aria-label": t("Поиск выкройки…") },
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
@@ -2168,7 +2171,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                                   top: 4,
                                   left: 4,
                                   height: 20,
-                                  fontSize: "0.625rem",
+                                  fontSize: "0.6875rem",
                                   fontWeight: 600,
                                   bgcolor: theme.md3.primaryContainer,
                                   color: theme.md3.onPrimaryContainer,
@@ -2246,7 +2249,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 component="label"
                 variant="outlined"
                 startIcon={<PhotoCameraOutlinedIcon />}
-                sx={{ py: 4, borderStyle: "dashed" }}
+                sx={{ py: 4, borderRadius: "16px" }}
               >
                 {t("Загрузить фото референса")}
                 <input
@@ -2486,8 +2489,8 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   }}
                   sx={{
                     color: "#fff",
-                    borderColor: "rgba(255,255,255,0.45)",
-                    "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.08)" },
+                    bgcolor: "rgba(255,255,255,0.16)",
+                    "&:hover": { bgcolor: "rgba(255,255,255,0.24)" },
                   }}
                 >
                   {t("Перенести")}

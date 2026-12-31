@@ -13,6 +13,7 @@ import {
 
 import { AppShell } from "../components/AppShell";
 import { BrandLoader } from "../components/BrandLoader";
+import { LoadFailed } from "../components/LoadFailed";
 import { ApiError, get } from "../lib/api";
 import i18n from "../lib/i18n";
 import { preloadImageBatch } from "../lib/imagePreload";
@@ -269,6 +270,11 @@ export const router = createRouter({
   defaultPendingMs: 250,
   defaultPendingMinMs: 0, // по умолчанию заставка висит не меньше 500 мс, даже если всё готово
   defaultErrorComponent: RouteErrorFallback,
+  defaultNotFoundComponent: () => (
+    <Box sx={{ p: 2, maxWidth: 520, mx: "auto", mt: 4 }}>
+      <LoadFailed title={i18n.t("Такой страницы нет")} to="/" toLabel={i18n.t("nav.materials")} />
+    </Box>
+  ),
 });
 
 window.addEventListener("swatch-unauthorized", () => {

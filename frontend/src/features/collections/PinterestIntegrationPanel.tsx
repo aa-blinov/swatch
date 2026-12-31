@@ -25,7 +25,7 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "../../lib/i18n";
+import i18n, { useTranslation } from "../../lib/i18n";
 
 import { del, get, patch, post } from "../../lib/api";
 import { pluralRu } from "../../lib/format";
@@ -139,7 +139,7 @@ function formatSyncTime(iso: string | null): string {
 }
 
 function pinCountLabel(n: number): string {
-  return `${n} ${pluralRu(n, "пин", "пина", "пинов")}`;
+  return i18n.language === "en" ? `${n} ${n === 1 ? "pin" : "pins"}` : `${n} ${pluralRu(n, "пин", "пина", "пинов")}`;
 }
 
 export function PinterestIntegrationPanel({
@@ -543,6 +543,7 @@ export function PinterestIntegrationPanel({
               onChange={(e) => setLinkedQuery(e.target.value)}
               fullWidth
               slotProps={{
+                htmlInput: { "aria-label": t("Поиск среди подключённых досок…") },
                 input: {
                   startAdornment: (
                     <InputAdornment position="start">
@@ -776,6 +777,7 @@ export function PinterestIntegrationPanel({
                     onChange={(e) => setBoardQuery(e.target.value)}
                     fullWidth
                     slotProps={{
+                      htmlInput: { "aria-label": t("Поиск доски…") },
                       input: {
                         startAdornment: (
                           <InputAdornment position="start">
@@ -836,7 +838,7 @@ export function PinterestIntegrationPanel({
                                     size="small"
                                     icon={<LockOutlinedIcon sx={{ fontSize: "13px !important" }} />}
                                     label={t("Секретная")}
-                                    sx={{ height: 20, fontSize: "0.68rem", bgcolor: theme.md3.surfaceContainerHigh }}
+                                    sx={{ height: 20, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                                   />
                                 )}
                               </Stack>

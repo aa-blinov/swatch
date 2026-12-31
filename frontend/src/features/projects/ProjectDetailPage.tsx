@@ -57,6 +57,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 
+import { LoadFailed } from "../../components/LoadFailed";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
 import { PatternFormSheet } from "../patterns/PatternFormSheet";
 
@@ -219,6 +220,7 @@ function AddMaterialDialog({
                 value={pickerQ}
                 onChange={(e) => setPickerQ(e.target.value)}
                 slotProps={{
+                  htmlInput: { "aria-label": t("Поиск материала…") },
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
@@ -262,7 +264,7 @@ function AddMaterialDialog({
                                   top: 4,
                                   left: 4,
                                   height: 20,
-                                  fontSize: "0.625rem",
+                                  fontSize: "0.6875rem",
                                   fontWeight: 600,
                                   bgcolor: theme.md3.primaryContainer,
                                   color: theme.md3.onPrimaryContainer,
@@ -277,7 +279,7 @@ function AddMaterialDialog({
                                   top: 4,
                                   left: 4,
                                   height: 20,
-                                  fontSize: "0.65rem",
+                                  fontSize: "0.6875rem",
                                   bgcolor: theme.md3.errorContainer,
                                   color: theme.md3.onErrorContainer,
                                 }}
@@ -285,7 +287,7 @@ function AddMaterialDialog({
                             ) : null}
                           </Box>
                           <Box sx={{ p: 0.75 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                            <Typography variant="caption" sx={{ fontWeight: 600, lineHeight: 1.25, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                               {m.name}
                             </Typography>
                             <Typography variant="caption" color="text.secondary" noWrap>
@@ -683,7 +685,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
   }
 
   if (!p) {
-    return <Alert severity="error">{t("Изделие не найдено")}</Alert>;
+    return (
+      <LoadFailed
+        title={t("Изделие не найдено")}
+        to="/projects"
+        toLabel={t("nav.projects")}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      />
+    );
   }
 
   const cost = p.cost || {};
@@ -1164,14 +1174,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       onClick={() => setStatusOpen(true)}
                       color={p.status === "in_progress" ? "primary" : "default"}
                       size="small"
-                      sx={{ fontWeight: 600 }}
+                      sx={{ fontWeight: 600, ...(p.status === "completed" ? { bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer } : {}) }}
                     />
                     {finished && (
                       <Chip
                         size="small"
                         icon={<CheckCircleOutlineIcon sx={{ fontSize: 15 }} />}
                         label={dateRu(p.completed_at)}
-                        sx={{ bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer, fontWeight: 600 }}
+                        sx={{ bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 }}
                       />
                     )}
                     {finished && p.cost_snapshot && (
@@ -1193,7 +1203,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       onClick={() => setStatusOpen(true)}
                       color={p.status === "in_progress" ? "primary" : "default"}
                       size="small"
-                      sx={{ fontWeight: 600, flexShrink: 0, height: 24 }}
+                      sx={{ fontWeight: 600, flexShrink: 0, height: 24, ...(p.status === "completed" ? { bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer } : {}) }}
                     />
                   </Stack>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
@@ -1211,7 +1221,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         size="small"
                         icon={<CheckCircleOutlineIcon sx={{ fontSize: 15 }} />}
                         label={dateRu(p.completed_at)}
-                        sx={{ bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer, fontWeight: 600 }}
+                        sx={{ bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 }}
                       />
                       {p.cost_snapshot && (
                         <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 700 }}>
@@ -2026,7 +2036,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                     </Typography>
                     <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 500, flexShrink: 0 }}>
-                      {l.total !== null ? money(l.total, cost.currency) : "—"}
+                      {l.total !== null ? money(l.total, cost.currency) : "-"}
                     </Typography>
                   </Stack>
                 ))}
@@ -2068,7 +2078,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                         </Typography>
                         <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
-                          {l.total !== null ? money(l.total, cost.currency) : "—"}
+                          {l.total !== null ? money(l.total, cost.currency) : "-"}
                         </Typography>
                       </Stack>
                     ))}
@@ -2710,7 +2720,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <MenuItem value="">{t("Автоматически")}</MenuItem>
                       {activeCutsForConsume.map((c) => (
                         <MenuItem key={c.id} value={c.id}>
-                          {(c.remaining_length_mm / 1000).toFixed(2)} {t("м")} - {mmToCm(c.width_mm)} {t("см")}
+                          {num(c.remaining_length_mm / 1000)} {t("м")} - {mmToCm(c.width_mm)} {t("см")}
                         </MenuItem>
                       ))}
                     </Select>
@@ -3052,15 +3062,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
               return (
                 <TextField
                   key={pm.id}
-                  label={t("{{name}} (план {{qty}} {{unit}}, уже списано {{used}})", {
-                    name: pm.material_name,
-                    qty: num(pm.planned_qty),
-                    unit: UNITS[pm.unit] || pm.unit,
-                    used: num(consumedByPm[pm.id] || 0),
-                  })}
+                  label={`${pm.material_name}, ${UNITS[pm.unit] || pm.unit}`}
                   value={completeQtys[pm.id] || ""}
                   onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })}
-                  helperText={outOfStock ? t("Нет в наличии - списание пропущено") : undefined}
+                  helperText={
+                    outOfStock
+                      ? t("Нет в наличии - списание пропущено")
+                      : t("План {{qty}}, уже списано {{used}}", { qty: num(pm.planned_qty), used: num(consumedByPm[pm.id] || 0) })
+                  }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
                   fullWidth
                 />

@@ -185,6 +185,16 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             borderRadius: 10,
             fontWeight: 500,
             height: 36,
+            // Рисуем чип маленьким, а нажать на него можно по высоте пальца
+            "&.MuiChip-clickable::after": {
+              content: '""',
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: "50%",
+              height: 44,
+              transform: "translateY(-50%)",
+            },
           },
           outlined: light
             ? {

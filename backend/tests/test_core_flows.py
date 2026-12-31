@@ -964,3 +964,10 @@ def test_multi_account_registration_isolation_and_password_reset(auth_client, mo
 
 
 
+
+
+def test_broken_link_is_not_found(auth_client):
+    for path in ("materials", "projects", "collections"):
+        res = auth_client.get(f"/api/v1/{path}/no-such")
+        assert res.status_code == 404, res.text
+        assert res.json()["error"]["code"] == "not_found"

@@ -9,6 +9,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import text
+from sqlalchemy.exc import StatementError
 
 from app.api.routes import router
 from app.core.config import get_settings
@@ -69,6 +70,16 @@ def health() -> dict:
 async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
     return JSONResponse(status_code=exc.status,
                         content={"error": {"code": exc.code, "message": exc.message}})
+
+
+@app.exception_handler(ValueError)
+@app.exception_handler(StatementError)
+async def bad_id_handler(_request: Request, exc: Exception) -> JSONResponse:
+    # Битая ссылка: вместо идентификатора мусор. Это «не найдено», а не поломка сервера
+    if not any(m in str(exc) for m in ("hexadecimal UUID string", "syntax for type uuid")):
+        raise exc
+    return JSONResponse(status_code=404,
+                        content={"error": {"code": "not_found", "message": "Запись не найдена"}})
 
 
 @app.exception_handler(ValidationError)
