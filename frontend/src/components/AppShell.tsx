@@ -839,133 +839,34 @@ export function AppShell() {
               setPressedTab(next);
               requestAnimationFrame(() =>
                 window.setTimeout(() => {
-                  const go =
-                    next === "materials"
-                      ? navigate({ to: "/" })
-                      : next === "collections"
-                        ? navigate({ to: "/collections" })
-                        : next === "projects"
-                          ? navigate({ to: "/projects", search: { tab: "projects" } as never })
-                          : next === "orders"
-                            ? navigate({ to: "/projects", search: { tab: "orders" } as never })
-                            : navigate({ to: "/profile" });
+                  const dest = railDestinations.find((d) => d.value === next);
+                  if (!dest) return;
+                  const go = navigate({ to: dest.to as never, ...(dest.search ? { search: dest.search as never } : {}) });
                   void go.finally(() => setPressedTab((tab) => (tab === next ? null : tab)));
                 }),
               );
             }}
           >
-            <BottomNavigationAction
-              value="materials"
-              label={t("nav.materials")}
-              onMouseEnter={() => prefetchRoute("/")}
-              onTouchStart={() => prefetchRoute("/")}
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: tabValue === "materials" ? theme.md3.primaryContainer : "transparent",
-                    color: tabValue === "materials" ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  <LayersOutlinedIcon />
-                </Box>
-              }
-            />
-            <BottomNavigationAction
-              value="collections"
-              label={t("nav.collections")}
-              onMouseEnter={() => prefetchRoute("/collections")}
-              onTouchStart={() => prefetchRoute("/collections")}
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: tabValue === "collections" ? theme.md3.primaryContainer : "transparent",
-                    color: tabValue === "collections" ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  <FolderOutlinedIcon />
-                </Box>
-              }
-            />
-            <BottomNavigationAction
-              value="projects"
-              label={t("nav.projects")}
-              onMouseEnter={() => prefetchRoute("/projects")}
-              onTouchStart={() => prefetchRoute("/projects")}
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: tabValue === "projects" ? theme.md3.primaryContainer : "transparent",
-                    color: tabValue === "projects" ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  <ContentCutOutlinedIcon />
-                </Box>
-              }
-            />
-            <BottomNavigationAction
-              value="orders"
-              label={t("orders.title")}
-              onMouseEnter={() => prefetchRoute("/orders")}
-              onTouchStart={() => prefetchRoute("/orders")}
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: tabValue === "orders" ? theme.md3.primaryContainer : "transparent",
-                    color: tabValue === "orders" ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  <Badge badgeContent={overdueOrdersCount || undefined} color="error">
-                    <ReceiptLongOutlinedIcon />
-                  </Badge>
-                </Box>
-              }
-            />
-            <BottomNavigationAction
-              value="profile"
-              label={t("nav.profile")}
-              onMouseEnter={() => prefetchRoute("/profile")}
-              onTouchStart={() => prefetchRoute("/profile")}
-              icon={
-                <Box
-                  sx={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 99,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: tabValue === "profile" ? theme.md3.primaryContainer : "transparent",
-                    color: tabValue === "profile" ? theme.md3.onPrimaryContainer : "inherit",
-                  }}
-                >
-                  <PersonOutlineIcon />
-                </Box>
-              }
-            />
+            {railDestinations.map((dest) => {
+              const prefetch = () => prefetchRoute(dest.value === "orders" ? "/orders" : dest.to);
+              return (
+                <BottomNavigationAction
+                  key={dest.value}
+                  value={dest.value}
+                  label={dest.label}
+                  centerRipple
+                  onMouseEnter={prefetch}
+                  onTouchStart={prefetch}
+                  icon={
+                    <Box className="nav-pill">
+                      <Badge badgeContent={dest.badge} color="error">
+                        {dest.icon}
+                      </Badge>
+                    </Box>
+                  }
+                />
+              );
+            })}
           </BottomNavigation>
         </Box>
       )}

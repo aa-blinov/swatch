@@ -1188,7 +1188,7 @@ export function OrdersSection({
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
                         {PROJECT_STATUSES[p.status] || p.status}
-                        {p.project_type ? ` · ${p.project_type}` : ""}
+                        {p.project_type ? `, ${p.project_type}` : ""}
                       </Typography>
                     </Box>
                   </Stack>

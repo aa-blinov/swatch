@@ -765,7 +765,7 @@ export function MaterialsPage() {
                     secondary={
                       `${num(m.free_qty)} ${unitLabel} ${t("свободно")}, ${num(m.actual_qty)} ${t("фактически")}` +
                       (m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01
-                        ? ` · ${t("до {{len}} м куском", { len: num(m.max_free_piece) })}`
+                        ? `, ${t("до {{len}} м куском", { len: num(m.max_free_piece) })}`
                         : "")
                     }
                     slotProps={{

@@ -133,3 +133,16 @@ def test_prevent_duplicate_project_materials(auth_client):
     assert p2.status_code == 200, p2.text
     p2_detail = auth_client.get(f"/api/v1/projects/{p2.json()['id']}").json()
     assert len(p2_detail["materials"]) == 1
+
+
+def test_complete_again_after_return_to_work(auth_client):
+    p = make_project(auth_client, "Платье на доработку")
+    url = f"/api/v1/projects/{p['id']}"
+    first = auth_client.post(f"{url}/complete", json={"consumptions": []})
+    assert first.status_code == 200, first.text
+    assert auth_client.patch(url, json={"status": "in_progress"}).status_code == 200
+    auth_client.post(f"{url}/expenses", json={"name": "Молния", "amount": "700", "currency": "KZT"})
+    second = auth_client.post(f"{url}/complete", json={"consumptions": []})
+    assert second.status_code == 200, second.text
+    assert second.json()["project"]["status"] == "completed"
+    assert float(second.json()["cost_snapshot"]["total_cost"]) == 700

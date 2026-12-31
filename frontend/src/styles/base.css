@@ -8,6 +8,14 @@ a,
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Долгое нажатие на кнопку не выделяет её подпись и не зовёт меню iOS */
+button,
+[role="button"] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

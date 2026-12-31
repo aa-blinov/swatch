@@ -2466,6 +2466,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   return;
                 }
                 await patch(`/api/v1/projects/${id}`, { status: key });
+                qc.setQueryData<AnyRec>(["project", id], (old: AnyRec | undefined) => old && { ...old, status: key });
                 invalidate();
                 setStatusOpen(false);
                 toast(t("Статус изменён"));
@@ -3194,7 +3195,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 {t("Заказ")}: {ORDER_STATUSES[postCompleteOrder.status] || postCompleteOrder.status}
-                {" · "}
+                {", "}
                 {balance > 0
                   ? t("Остаток оплаты: {{sum}}", { sum: money(balance, ordCur) })
                   : t("Оплачен полностью")}
@@ -3283,8 +3284,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               </Typography>
                               <Typography variant="caption" color="text.secondary">
                                 {ORDER_STATUSES[o.status] || o.status}
-                                {o.deadline ? ` · ${t("срок")} ${dateRu(o.deadline)}` : ""}
-                                {existingIds.length > 0 ? ` · ${t("изделий")}: ${existingIds.length}` : ""}
+                                {o.deadline ? `, ${t("срок")} ${dateRu(o.deadline)}` : ""}
+                                {existingIds.length > 0 ? `, ${t("изделий")}: ${existingIds.length}` : ""}
                               </Typography>
                             </Box>
                             <ChevronRightIcon color="action" fontSize="small" />
@@ -3468,7 +3469,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         {pat.name}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" noWrap>
-                        {[pat.sizes ? `${t("Разм.")} ${pat.sizes}` : "", pat.recommended_usage || ""].filter(Boolean).join(" · ") || t("Выкройка")}
+                        {[pat.sizes ? `${t("Разм.")} ${pat.sizes}` : "", pat.recommended_usage || ""].filter(Boolean).join(", ") || t("Выкройка")}
                       </Typography>
                     </Box>
                     {alreadyLinked ? (

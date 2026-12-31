@@ -350,11 +350,43 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
         styleOverrides: {
           root: {
             minWidth: 0,
-            paddingTop: 8,
-            paddingBottom: 8,
+            padding: "12px 0 8px",
+            justifyContent: "flex-start",
             color: md3.onSurfaceVariant,
             "&.Mui-selected": {
               color: md3.onSurface,
+            },
+            // MD3: овал под значком раскрывается от центра, волна нажатия не выходит за него
+            "& .nav-pill": {
+              position: "relative",
+              width: 64,
+              height: 32,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              "&::before": {
+                content: '""',
+                position: "absolute",
+                inset: 0,
+                borderRadius: 16,
+                backgroundColor: md3.primaryContainer,
+                transform: "scaleX(0.4)",
+                opacity: 0,
+                transition: "transform 200ms cubic-bezier(0.2, 0, 0, 1), opacity 100ms linear",
+              },
+            },
+            "&.Mui-selected .nav-pill": {
+              color: md3.onPrimaryContainer,
+              "&::before": { transform: "none", opacity: 1 },
+            },
+            "& .MuiTouchRipple-root": {
+              inset: "12px auto auto 50%",
+              width: 64,
+              height: 32,
+              marginLeft: -32,
+              borderRadius: 16,
+              color: md3.onPrimaryContainer,
+              opacity: 0.45, // волна MUI плотностью 30% становится 13%, как в MD3
             },
           },
           label: {

@@ -82,15 +82,8 @@ def complete_project(db: Session, *, user_id, project: Project, consumptions: li
     project.archived_at = None
     project.version += 1
     db.flush()
-    cost = project_cost(db, user_id, project)
-    settings = db.execute(select(UserSettings).where(UserSettings.user_id == user_id)).scalar_one_or_none()
-    snap = ProjectCostSnapshot(
-        user_id=user_id, project_id=project.id, version_no=1,
-        currency=cost["currency"] or (settings.currency if settings else "KZT"),
-        breakdown=cost, total_cost=Decimal(str(cost["actual_total"])),
-        has_unknown_costs=bool(cost["has_unknown_costs"]))
-    db.add(snap)
-    db.flush()
+    # После возврата в работу снимок уже есть: обновляем его, второй на изделие не создать
+    refresh_cost_snapshot_if_completed(db, user_id=user_id, project=project)
     return project
 
 

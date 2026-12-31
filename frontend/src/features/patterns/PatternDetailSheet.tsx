@@ -269,7 +269,7 @@ export function PatternDetailSheet({
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
                             {PROJECT_STATUSES[pr.status] || pr.status}
-                            {pr.created_at ? ` · ${dateRu(pr.created_at)}` : ""}
+                            {pr.created_at ? `, ${dateRu(pr.created_at)}` : ""}
                           </Typography>
                         </Box>
                         {pr.cost_share != null && (
