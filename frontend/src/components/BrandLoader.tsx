@@ -1,26 +1,24 @@
 import Box from "@mui/material/Box";
-import { useTheme } from "@mui/material/styles";
 import { useTranslation } from "../lib/i18n";
 
 import { Logo } from "./Logo";
 
 export function BrandLoader() {
   const { t } = useTranslation();
-  const theme = useTheme();
 
   return (
     <Box
       role="status"
       aria-live="polite"
       aria-label={t("brand.name")}
+      // Там же, где логотип заставки из index.html: по центру экрана, а не страницы
       sx={{
-        minHeight: "70dvh",
-        width: "100%",
+        position: "fixed",
+        inset: 0,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        bgcolor: theme.palette.background.default,
-        p: 3,
+        pointerEvents: "none",
       }}
     >
       <Logo size={136} animated="loading" />
