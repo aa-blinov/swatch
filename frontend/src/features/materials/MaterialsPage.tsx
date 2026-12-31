@@ -39,6 +39,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
@@ -122,6 +123,7 @@ export function MaterialsPage() {
     () => (query.data?.pages || []).flatMap((pg) => (pg.items || []) as AnyRec[]),
     [query.data],
   );
+  const shown = useStaged(items);
   const totalCount: number = Number(query.data?.pages?.[0]?.total ?? items.length);
   const topCats = useMemo(
     () => (categories.data || []).filter((c: AnyRec) => !c.parent_id),
@@ -438,7 +440,7 @@ export function MaterialsPage() {
         )
       ) : view === "grid" && isDesktop ? (
         <Grid container spacing={2}>
-          {items.map((m, idx) => {
+          {shown.map((m, idx) => {
             const unitLabel = unitFor(m.actual_qty, m.base_unit);
             const rawUnit = UNITS[m.base_unit] || m.base_unit;
             const hasReserved = Number(m.reserved_qty) > 0;
@@ -587,7 +589,7 @@ export function MaterialsPage() {
         </Grid>
       ) : view === "grid" ? (
         <Grid container spacing={{ xs: 1.5, md: 2 }}>
-          {items.map((m, idx) => {
+          {shown.map((m, idx) => {
             const unitLabel = unitFor(m.actual_qty, m.base_unit);
             const rawUnit = UNITS[m.base_unit] || m.base_unit;
             const hasReserved = Number(m.reserved_qty) > 0;
@@ -732,7 +734,7 @@ export function MaterialsPage() {
       ) : (
         <Paper sx={{ borderRadius: 4, border: `1px solid ${theme.md3.outlineVariant}`, overflow: "hidden" }}>
           <List disablePadding>
-            {items.map((m, i) => {
+            {shown.map((m, i) => {
               const unitLabel = UNITS[m.base_unit] || m.base_unit;
               return (
                 <ListItemButton

@@ -1296,5 +1296,7 @@
   "Вышло обновление": "Update available",
   "Обновить": "Update",
   "Есть несохранённое, при обновлении оно может пропасть": "You have unsaved changes, updating may lose them",
-  "Всё равно обновить": "Update anyway"
+  "Всё равно обновить": "Update anyway",
+  "Не гасить экран, пока идёт таймер": "Keep the screen on while the timer runs",
+  "Только на этом устройстве. Батарея садится быстрее": "This device only. Drains the battery faster"
 }

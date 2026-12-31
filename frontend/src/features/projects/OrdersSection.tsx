@@ -43,6 +43,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { useStaged } from "../../lib/useStaged";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
@@ -304,6 +305,8 @@ export function OrdersSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusOrderId]);
 
+  // К заказу по ссылке прокручиваем, поэтому он должен быть в списке сразу
+  const shown = useStaged(items, !!highlightedOrderId, 4);
   useEffect(() => {
     if (!highlightedOrderId) return;
     if (!items.some((o) => o.id === highlightedOrderId)) return;
@@ -623,7 +626,7 @@ export function OrdersSection({
         />
       ) : (
         <Stack spacing={1.5}>
-          {items.map((o) => {
+          {shown.map((o) => {
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
             const hasBalance = activeOrder && o.total_price != null && Number(o.balance_due) > 0;

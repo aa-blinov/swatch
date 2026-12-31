@@ -159,7 +159,11 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
             severity={current.kind === "error" ? "error" : current.kind === "info" ? "info" : "success"}
             variant="filled"
             role={current.kind === "error" ? "alert" : "status"}
-            sx={{ width: "100%", borderRadius: 3 }}
+            sx={{
+              width: "100%",
+              borderRadius: 3,
+              ...(calm && { bgcolor: theme.md3.primaryContainer, color: theme.md3.onPrimaryContainer }),
+            }}
           >
             {current.text}
           </Alert>

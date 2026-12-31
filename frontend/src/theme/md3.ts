@@ -66,6 +66,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       secondary: { main: secondaryMain, contrastText: onSecondary },
       error: { main: errorMain, contrastText: onError },
       success: { main: md3.success, contrastText: md3.onSuccess },
+      // Свой синий MUI не из нашей палитры
+      info: { main: primaryMain, contrastText: onPrimary },
       background: { default: canvasBg, paper: paperBg },
       text: { primary: md3.onSurface, secondary: md3.onSurfaceVariant },
       divider: md3.outlineVariant,

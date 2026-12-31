@@ -53,6 +53,7 @@ import {
   syncMutationQueue,
   type QueuedMutation,
 } from "../lib/offline";
+import { useKeepAwake, useWakeLock } from "../lib/wakeLock";
 import { haptic } from "../platform";
 import { useAppTheme, type ThemeMode } from "../theme/ThemeProvider";
 import { Logo } from "./Logo";
@@ -103,6 +104,8 @@ export function AppShell() {
   const locationSearch = useRouterState({ select: (s) => s.location.search as { tab?: string } });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr || "" });
   const { session, act, localPending } = useActiveSession();
+  const keepAwake = useKeepAwake();
+  useWakeLock(keepAwake && session?.status === "running");
 
   const [online, setOnline] = useState(navigator.onLine);
   const [queueCount, setQueueCount] = useState<{ total: number; conflicts: number }>({ total: 0, conflicts: 0 });
@@ -286,6 +289,9 @@ export function AppShell() {
     if (pathname.startsWith("/profile")) return "profile";
     return "materials";
   }, [pathname, locationSearch?.tab, searchStr]);
+
+  const [pressedTab, setPressedTab] = useState<string | null>(null);
+  const tabValue = pressedTab ?? navValue;
 
   const isDetailRoute = /^\/(materials|collections|projects)\/[^/]+/.test(pathname);
 
@@ -862,13 +868,25 @@ export function AppShell() {
         >
           <BottomNavigation
             showLabels
-            value={navValue}
+            value={tabValue}
             onChange={(_e, next) => {
-              if (next === "materials") void navigate({ to: "/" });
-              else if (next === "collections") void navigate({ to: "/collections" });
-              else if (next === "projects") void navigate({ to: "/projects", search: { tab: "projects" } as never });
-              else if (next === "orders") void navigate({ to: "/projects", search: { tab: "orders" } as never });
-              else if (next === "profile") void navigate({ to: "/profile" });
+              // Сначала кадр с новой подсветкой, потом страница: иначе нажатие видно только вместе с ней
+              setPressedTab(next);
+              requestAnimationFrame(() =>
+                window.setTimeout(() => {
+                  const go =
+                    next === "materials"
+                      ? navigate({ to: "/" })
+                      : next === "collections"
+                        ? navigate({ to: "/collections" })
+                        : next === "projects"
+                          ? navigate({ to: "/projects", search: { tab: "projects" } as never })
+                          : next === "orders"
+                            ? navigate({ to: "/projects", search: { tab: "orders" } as never })
+                            : navigate({ to: "/profile" });
+                  void go.finally(() => setPressedTab((tab) => (tab === next ? null : tab)));
+                }),
+              );
             }}
           >
             <BottomNavigationAction
@@ -885,8 +903,8 @@ export function AppShell() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: navValue === "materials" ? theme.md3.primaryContainer : "transparent",
-                    color: navValue === "materials" ? theme.md3.onPrimaryContainer : "inherit",
+                    bgcolor: tabValue === "materials" ? theme.md3.primaryContainer : "transparent",
+                    color: tabValue === "materials" ? theme.md3.onPrimaryContainer : "inherit",
                   }}
                 >
                   <LayersOutlinedIcon />
@@ -907,8 +925,8 @@ export function AppShell() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: navValue === "collections" ? theme.md3.primaryContainer : "transparent",
-                    color: navValue === "collections" ? theme.md3.onPrimaryContainer : "inherit",
+                    bgcolor: tabValue === "collections" ? theme.md3.primaryContainer : "transparent",
+                    color: tabValue === "collections" ? theme.md3.onPrimaryContainer : "inherit",
                   }}
                 >
                   <FolderOutlinedIcon />
@@ -929,8 +947,8 @@ export function AppShell() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: navValue === "projects" ? theme.md3.primaryContainer : "transparent",
-                    color: navValue === "projects" ? theme.md3.onPrimaryContainer : "inherit",
+                    bgcolor: tabValue === "projects" ? theme.md3.primaryContainer : "transparent",
+                    color: tabValue === "projects" ? theme.md3.onPrimaryContainer : "inherit",
                   }}
                 >
                   <ContentCutOutlinedIcon />
@@ -951,8 +969,8 @@ export function AppShell() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: navValue === "orders" ? theme.md3.primaryContainer : "transparent",
-                    color: navValue === "orders" ? theme.md3.onPrimaryContainer : "inherit",
+                    bgcolor: tabValue === "orders" ? theme.md3.primaryContainer : "transparent",
+                    color: tabValue === "orders" ? theme.md3.onPrimaryContainer : "inherit",
                   }}
                 >
                   <Badge badgeContent={overdueOrdersCount || undefined} color="error">
@@ -975,8 +993,8 @@ export function AppShell() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    bgcolor: navValue === "profile" ? theme.md3.primaryContainer : "transparent",
-                    color: navValue === "profile" ? theme.md3.onPrimaryContainer : "inherit",
+                    bgcolor: tabValue === "profile" ? theme.md3.primaryContainer : "transparent",
+                    color: tabValue === "profile" ? theme.md3.onPrimaryContainer : "inherit",
                   }}
                 >
                   <PersonOutlineIcon />

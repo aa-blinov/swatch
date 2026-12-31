@@ -30,6 +30,7 @@ import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import FormControl from "@mui/material/FormControl";
+import Switch from "@mui/material/Switch";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
@@ -73,6 +74,7 @@ import { clearMediaCaches } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 import { queryClient } from "../../lib/query-client";
+import { setKeepAwake, useKeepAwake, wakeLockSupported } from "../../lib/wakeLock";
 import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
@@ -1677,6 +1679,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
   const qc = useQueryClient();
   const me = useMe();
   const { setMode, seed, setSeed } = useAppTheme();
+  const keepAwake = useKeepAwake();
   const categories = useCategories();
   const stages = useStages();
   const storage = useStorageLocations();
@@ -1977,6 +1980,17 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 </Select>
               </FormControl>
             </Grid>
+            {wakeLockSupported() && (
+              <Grid size={{ xs: 12 }}>
+                <FormControlLabel
+                  control={<Switch checked={keepAwake} onChange={(e) => setKeepAwake(e.target.checked)} />}
+                  label={t("Не гасить экран, пока идёт таймер")}
+                />
+                <Typography variant="body2" color="text.secondary">
+                  {t("Только на этом устройстве. Батарея садится быстрее")}
+                </Typography>
+              </Grid>
+            )}
             <Grid size={{ xs: 12, sm: 6 }}>
               <FormControl fullWidth>
                 <InputLabel id="set-lang-label">{t("settings.language")}</InputLabel>

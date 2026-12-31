@@ -36,6 +36,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
@@ -144,6 +145,7 @@ export function ProjectsPage() {
   });
   const { isPending: isArchivePending, scheduleDelete } = useUndoDelete();
   const items: AnyRec[] = (query.data?.items || []).filter((p: AnyRec) => !isArchivePending(`arch:${p.id}`));
+  const shown = useStaged(items);
 
   const types: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
@@ -438,7 +440,7 @@ export function ProjectsPage() {
             />
           ) : (
             <Grid container spacing={1.5}>
-              {items.map((p, idx) => {
+              {shown.map((p, idx) => {
                 const statusChip = (
                   <Chip
                     size="small"

@@ -50,6 +50,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
@@ -288,13 +289,15 @@ export function CollectionsPage() {
     [feedItems, t],
   );
   const feedTotal = feedQuery.data?.pages?.[0]?.total ?? 0;
+  const shownFeed = useStaged(feedItems);
   const feedColumns = useMemo(
-    () => distributeMasonry(feedItems, masonryCols, (it) => clampedAspectRatio(it.width, it.height).ratio),
-    [feedItems, masonryCols],
+    () => distributeMasonry(shownFeed, masonryCols, (it) => clampedAspectRatio(it.width, it.height).ratio),
+    [shownFeed, masonryCols],
   );
 
   useEffect(() => {
     const node = loadMoreRef.current;
+    if (shownFeed.length < feedItems.length) return;
     if (!node || viewMode !== "feed" || !feedQuery.hasNextPage || feedQuery.isFetchingNextPage) return;
     if (typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver(
@@ -307,7 +310,14 @@ export function CollectionsPage() {
     );
     obs.observe(node);
     return () => obs.disconnect();
-  }, [viewMode, feedQuery.hasNextPage, feedQuery.isFetchingNextPage, feedQuery.fetchNextPage]);
+  }, [
+    viewMode,
+    shownFeed.length,
+    feedItems.length,
+    feedQuery.hasNextPage,
+    feedQuery.isFetchingNextPage,
+    feedQuery.fetchNextPage,
+  ]);
 
   useEffect(() => {
     if (
