@@ -46,7 +46,7 @@ PWA не обновится. Минимальный smoke-набор после 
    На Windows выполняйте compose из Git Bash/WSL: PowerShell ломает относительные
    пути в volume оверлея. В продакшене берите сертификат доверенного CA.
 
-## 2. Продакшен на Dokploy (`studio.blinov.monster`)
+## 2. Продакшен на Dokploy (`lapka.blinov.monster`)
 
 Стек описан в `docker-compose.dokploy.yml` и деплоится через Dokploy при пуше в
 `main`. Выкатка идёт без простоя, поэтому вместо стандартной команды Dokploy в

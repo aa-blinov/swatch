@@ -47,7 +47,7 @@ Migrations run automatically when the backend starts (`alembic upgrade head`).
 
 ## Production deployment (Dokploy)
 
-Production runs on Dokploy at `https://studio.blinov.monster` using
+Production runs on Dokploy at `https://lapka.blinov.monster` using
 `docker-compose.dokploy.yml`:
 - `db`: PostgreSQL 17 (internal network only, persistent volume `swatch_pgdata`)
 - `backend`: FastAPI + Alembic (`alembic upgrade head` runs on start), media in `swatch_media`
