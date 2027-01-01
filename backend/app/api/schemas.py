@@ -410,3 +410,7 @@ class OrderPatch(BaseModel):
 
 class CurrentProjectIn(BaseModel):
     project_id: str
+
+
+class McpTokenCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)

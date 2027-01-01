@@ -80,6 +80,7 @@ import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { PinterestIntegrationPanel } from "../collections/PinterestIntegrationPanel";
+import { McpIntegrationPanel } from "./McpIntegrationPanel";
 import { PatternDetailSheet } from "../patterns/PatternDetailSheet";
 import { PatternFormSheet } from "../patterns/PatternFormSheet";
 import { buildShoppingShareText, relativeDaysLabel, shareOrCopy, shareOrDownloadBackup } from "../../lib/share";
@@ -2173,6 +2174,17 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
             returnTo="/profile?tab=settings"
             onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
           />
+        </AccordionDetails>
+      </Accordion>
+
+      <Accordion slotProps={{ transition: { unmountOnExit: true } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Подключение к Claude (MCP)")}
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <McpIntegrationPanel />
         </AccordionDetails>
       </Accordion>
 

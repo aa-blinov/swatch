@@ -17,6 +17,8 @@ from app.core.errors import ApiError
 from app.core.idempotency import IdempotencyMiddleware
 from app.database.models import Base
 from app.database.session import engine
+from app.mcp.oauth import oauth_router
+from app.mcp.router import mcp_router
 from app.services.pinterest_worker import start_pinterest_worker
 
 logger = logging.getLogger("swatch")
@@ -59,6 +61,8 @@ if _settings.cors_origins:
         CORSMiddleware, allow_origins=_settings.cors_origins,
         allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(router, prefix="/api/v1")
+app.include_router(oauth_router)
+app.include_router(mcp_router)
 
 
 @app.get("/api/v1/health")

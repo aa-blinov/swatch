@@ -1,0 +1,493 @@
+"""Comprehensive tests for Swatch MCP server, OAuth 2.1 + PKCE + DCR, personal tokens, and all tool domains."""
+
+import base64
+import hashlib
+import io
+import json
+import re
+from urllib.parse import parse_qs, urlparse
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+
+def _csrf(client: TestClient) -> dict[str, str]:
+    return {"x-csrf-token": client.cookies.get("swatch_csrf", "")}
+
+
+def _new_user_client(app, username: str, password: str = "secret-12345") -> TestClient:
+    c = TestClient(app)
+    r = c.post("/api/v1/auth/register", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def _create_token(client: TestClient, name: str = "Claude Code") -> dict:
+    r = client.post("/api/v1/mcp/tokens", json={"name": name}, headers=_csrf(client))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _mcp(client: TestClient, token: str, method: str, params: dict | None = None, msg_id: int = 1):
+    payload: dict = {"jsonrpc": "2.0", "id": msg_id, "method": method}
+    if params is not None:
+        payload["params"] = params
+    return client.post("/mcp", json=payload, headers={"Authorization": f"Bearer {token}"})
+
+
+def _tool(client: TestClient, token: str, name: str, args: dict | None = None, *, expect_error: bool = False):
+    r = _mcp(client, token, "tools/call", {"name": name, "arguments": args or {}})
+    assert r.status_code == 200, r.text
+    res = r.json()["result"]
+    assert res["isError"] is expect_error, f"tool {name} returned: {res}"
+    content = res["content"]
+    if len(content) == 1 and content[0]["type"] == "text":
+        txt = content[0]["text"]
+        try:
+            return json.loads(txt)
+        except Exception:
+            return txt
+    return content
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = "v" * 48
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def test_mcp_auth_and_discovery(client: TestClient):
+    _new_user_client(client.app, "mcp_disc_user")
+
+    # Unauthenticated /mcp -> 401 with RFC 9728 WWW-Authenticate
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert r.status_code == 401
+    www = r.headers.get("www-authenticate", "")
+    assert "Bearer" in www
+    assert "/.well-known/oauth-protected-resource" in www
+
+    # GET /mcp -> 405, DELETE /mcp -> 204
+    assert client.get("/mcp").status_code == 405
+    assert client.delete("/mcp").status_code == 204
+
+    # Discovery metadata
+    for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+        pr = client.get(path)
+        assert pr.status_code == 200
+        body = pr.json()
+        assert body["resource"].endswith("/mcp")
+        assert body["authorization_servers"]
+    as_meta = client.get("/.well-known/oauth-authorization-server")
+    assert as_meta.status_code == 200
+    meta = as_meta.json()
+    assert meta["code_challenge_methods_supported"] == ["S256"]
+    assert meta["registration_endpoint"].endswith("/oauth/register")
+    assert meta["authorization_endpoint"].endswith("/oauth/authorize")
+    assert meta["token_endpoint"].endswith("/oauth/token")
+    assert meta["revocation_endpoint"].endswith("/oauth/revoke")
+
+
+def test_oauth_full_pkce_flow_and_revocation(client: TestClient):
+    user_c = _new_user_client(client.app, "alina_mcp", "sewing-2027")
+
+    # Reject invalid redirect_uri
+    bad = client.post("/oauth/register", json={"redirect_uris": ["http://evil.example/cb"]})
+    assert bad.status_code == 400
+    assert bad.json()["error"] == "invalid_redirect_uri"
+
+    # Valid DCR with loopback + https URIs
+    reg = client.post("/oauth/register", json={
+        "client_name": "Claude",
+        "redirect_uris": ["http://127.0.0.1/callback", "https://claude.ai/api/mcp/auth_callback"],
+    })
+    assert reg.status_code == 201, reg.text
+    client_id = reg.json()["client_id"]
+    verifier, challenge = _pkce_pair()
+
+    # Use a fresh client (no session cookie) to test password login consent + loopback port-agnostic match
+    anon = TestClient(client.app)
+    cb_with_port = "http://127.0.0.1:54321/callback"
+    g = anon.get("/oauth/authorize", params={
+        "client_id": client_id,
+        "redirect_uri": cb_with_port,
+        "response_type": "code",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz123",
+    })
+    assert g.status_code == 200
+    assert "Claude" in g.text
+    m = re.search(r'name="csrf_token" value="([^"]+)"', g.text)
+    assert m
+    form_csrf = m.group(1)
+
+    # Deny redirects with error=access_denied
+    deny = anon.post("/oauth/authorize", data={
+        "csrf_token": form_csrf,
+        "client_id": client_id,
+        "redirect_uri": cb_with_port,
+        "state": "xyz123",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": "swatch:all",
+        "decision": "deny",
+    }, follow_redirects=False)
+    assert deny.status_code == 302
+    deny_q = parse_qs(urlparse(deny.headers["location"]).query)
+    assert deny_q["error"] == ["access_denied"]
+    assert deny_q["state"] == ["xyz123"]
+
+    # Bad password rejected cleanly
+    bad_pw = anon.post("/oauth/authorize", data={
+        "csrf_token": form_csrf,
+        "client_id": client_id,
+        "redirect_uri": cb_with_port,
+        "state": "xyz123",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": "swatch:all",
+        "decision": "allow",
+        "username": "alina_mcp",
+        "password": "wrong",
+    }, follow_redirects=False)
+    assert bad_pw.status_code == 401
+
+    # Valid cookie approval on already-logged-in client
+    g2 = user_c.get("/oauth/authorize", params={
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "response_type": "code",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "st42",
+    })
+    assert g2.status_code == 200
+    assert "alina_mcp" in g2.text
+    form_csrf2 = re.search(r'name="csrf_token" value="([^"]+)"', g2.text).group(1)
+    ok = user_c.post("/oauth/authorize", data={
+        "csrf_token": form_csrf2,
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "state": "st42",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "scope": "swatch:all",
+        "decision": "allow",
+    }, follow_redirects=False)
+    assert ok.status_code == 302
+    q = parse_qs(urlparse(ok.headers["location"]).query)
+    code = q["code"][0]
+    assert q["state"] == ["st42"]
+    assert "iss" in q
+
+    # Bad PKCE verifier rejected
+    bad_tok = anon.post("/oauth/token", data={
+        "grant_type": "authorization_code",
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "code": code,
+        "code_verifier": "wrong" * 10,
+    })
+    assert bad_tok.status_code == 400
+
+    # Valid exchange succeeds
+    tok = anon.post("/oauth/token", data={
+        "grant_type": "authorization_code",
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "code": code,
+        "code_verifier": verifier,
+    })
+    assert tok.status_code == 200, tok.text
+    pair = tok.json()
+    access = pair["access_token"]
+    refresh = pair["refresh_token"]
+    assert access.startswith("swo_") and refresh.startswith("swr_")
+    assert pair["token_type"] == "Bearer"
+
+    # Code replay rejected
+    replay = anon.post("/oauth/token", data={
+        "grant_type": "authorization_code",
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "code": code,
+        "code_verifier": verifier,
+    })
+    assert replay.status_code == 400
+
+    # Access token works on /mcp
+    assert _mcp(anon, access, "ping").status_code == 200
+
+    # Refresh rotates tokens and invalidates old access token
+    ref = anon.post("/oauth/token", data={
+        "grant_type": "refresh_token",
+        "client_id": client_id,
+        "refresh_token": refresh,
+    })
+    assert ref.status_code == 200, ref.text
+    new_access = ref.json()["access_token"]
+    assert new_access != access
+    assert _mcp(anon, access, "ping").status_code == 401
+    assert _mcp(anon, new_access, "ping").status_code == 200
+
+    # Revoke invalidates new access token
+    rev = anon.post("/oauth/revoke", data={"token": new_access})
+    assert rev.status_code == 200
+    assert _mcp(anon, new_access, "ping").status_code == 401
+
+
+def test_personal_token_security_isolation_and_protocol(client: TestClient):
+    alice = _new_user_client(client.app, "alice_mcp", "alice-pass-1")
+    created = _create_token(alice, "My Claude")
+    tok = created["token"]
+    assert tok.startswith("swt_")
+
+    # Plaintext is NOT returned on list
+    listed = alice.get("/api/v1/mcp/tokens").json()
+    assert len(listed) == 1
+    assert "token" not in listed[0]
+    assert listed[0]["token_prefix"] == tok[:12]
+
+    # Bogus Bearer header MUST fail 401 even when cookie session is valid (no CSRF bypass!)
+    bogus = alice.post("/api/v1/materials", json={"name": "Nope"}, headers={"Authorization": "Bearer bogus"})
+    assert bogus.status_code == 401
+
+    # Bearer token CANNOT manage tokens or change password
+    anon = TestClient(client.app)
+    assert anon.get("/api/v1/mcp/tokens", headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+    assert anon.post("/api/v1/mcp/tokens", json={"name": "X"}, headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+    assert anon.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "alice-pass-1", "new_password": "new-password-9"},
+        headers={"Authorization": f"Bearer {tok}"},
+    ).status_code == 403
+
+    # Multi-user isolation: second user cannot see or revoke alice's token
+    bob = _new_user_client(client.app, "bob_mcp", "bob-pass-123")
+    assert bob.get("/api/v1/mcp/tokens").json() == []
+    assert bob.delete(f"/api/v1/mcp/tokens/{created['id']}", headers=_csrf(bob)).status_code == 404
+
+    # Protocol checks: initialize, notification, ping, tools/list, resources/list+read, prompts/list+get, batch
+    init = _mcp(anon, tok, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+    assert init.status_code == 200
+    assert init.json()["result"]["protocolVersion"] == "2025-06-18"
+    assert init.json()["result"]["serverInfo"]["name"] == "swatch-mcp"
+
+    notif = anon.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers={"Authorization": f"Bearer {tok}"})
+    assert notif.status_code == 202
+
+    tools = _mcp(anon, tok, "tools/list").json()["result"]["tools"]
+    assert len(tools) == 41
+
+    resources = _mcp(anon, tok, "resources/list").json()["result"]["resources"]
+    assert len(resources) == 4
+    for res in resources:
+        rr = _mcp(anon, tok, "resources/read", {"uri": res["uri"]})
+        assert rr.status_code == 200, f"resource {res['uri']}: {rr.text}"
+        assert rr.json()["result"]["contents"][0]["mimeType"] == "application/json"
+
+    prompts = _mcp(anon, tok, "prompts/list").json()["result"]["prompts"]
+    assert len(prompts) == 3
+    for pr in prompts:
+        gp = _mcp(anon, tok, "prompts/get", {"name": pr["name"], "arguments": {}})
+        assert gp.status_code == 200
+        assert gp.json()["result"]["messages"]
+
+    batch = anon.post("/mcp", json=[
+        {"jsonrpc": "2.0", "id": 10, "method": "ping"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 11, "method": "tools/list"},
+    ], headers={"Authorization": f"Bearer {tok}"})
+    assert batch.status_code == 200
+    assert len(batch.json()) == 2
+
+    # Revoke stops access
+    rev = alice.delete(f"/api/v1/mcp/tokens/{created['id']}", headers=_csrf(alice))
+    assert rev.status_code == 200
+    assert _mcp(anon, tok, "ping").status_code == 401
+
+
+def test_mcp_all_domains_end_to_end(client: TestClient):
+    master = _new_user_client(client.app, "master_mcp", "atelier-2026")
+    tok = _create_token(master)["token"]
+    anon = TestClient(client.app)
+
+    # Settings + overview + reference
+    _tool(anon, tok, "update_settings", {"currency": "KZT", "hourly_rate": 3500})
+    st = _tool(anon, tok, "get_settings")
+    assert float(st["me"]["settings"]["hourly_rate"]) == 3500.0
+    ov = _tool(anon, tok, "get_overview")
+    assert ov["active_timer"] is None
+    refs = _tool(anon, tok, "list_reference_data")
+    assert "categories" in refs and "work_stages" in refs
+    cat = _tool(anon, tok, "manage_reference_data", {"entity": "category", "action": "create", "name": "Шёлк"})
+    stage = _tool(anon, tok, "manage_reference_data", {"entity": "work_stage", "action": "create", "name": "Примерка"})
+    _tool(anon, tok, "manage_reference_data", {"entity": "category", "action": "update", "id": cat["id"], "name": "Натуральный шёлк"})
+
+    # Material quick create + partial update preserves composition/supplier + stock batch/cut/split/adjust
+    mat = _tool(anon, tok, "create_material", {
+        "name": "Лён шалфейный",
+        "material_type": "fabric",
+        "unit": "m",
+        "qty": 5,
+        "unit_cost": 4000,
+        "width_mm": 1500,
+        "composition": "100% лён",
+        "supplier": "Ателье Ткани",
+        "category_id": cat["id"],
+    })
+    mid = mat["id"]
+    mat_upd = _tool(anon, tok, "update_material", {"material_id": mid, "notes": "Постирать перед раскроем"})
+    assert mat_upd["composition"] == "100% лён"
+    assert mat_upd["supplier"] == "Ателье Ткани"
+    assert mat_upd["notes"] == "Постирать перед раскроем"
+
+    _tool(anon, tok, "manage_stock", {"action": "add_batch", "material_id": mid, "qty": 2, "unit": "m", "unit_cost": 4200})
+    cut = _tool(anon, tok, "manage_stock", {"action": "add_cut", "material_id": mid, "length_mm": 3000, "width_mm": 1500})
+    _tool(anon, tok, "manage_stock", {"action": "split_cut", "cut_id": cut["id"], "new_length_mm": 1200, "description": "Рукава"})
+    _tool(anon, tok, "manage_stock", {"action": "adjust", "material_id": mid, "qty_delta": 0.5, "unit": "m", "comment": "Перемер"})
+    mvs = _tool(anon, tok, "manage_stock", {"action": "list_movements", "material_id": mid})
+    assert len(mvs) >= 3
+    mats_page = _tool(anon, tok, "list_materials", {"q": "Лён", "has_stock": True})
+    assert mats_page["total"] == 1
+    assert _tool(anon, tok, "get_material", {"material_id": mid})["batches"]
+
+    # Project + BOM + reserve + consume + expense + journal + cost + duplicate
+    proj = _tool(anon, tok, "create_project", {"name": "Платье А-силуэт", "project_type": "Платье", "size": "44"})
+    pid = proj["id"]
+    pm = _tool(anon, tok, "manage_project_materials", {
+        "action": "add_material", "project_id": pid, "material_id": mid, "planned_qty": 2.5, "unit": "m", "comment": "Основная",
+    })
+    pm_upd = _tool(anon, tok, "manage_project_materials", {
+        "action": "update_material", "project_id": pid, "pm_id": pm["id"], "planned_qty": 3.0,
+    })
+    assert pm_upd["comment"] == "Основная"
+    assert float(pm_upd["planned_qty"]) == 3.0
+    resv = _tool(anon, tok, "manage_project_materials", {
+        "action": "reserve", "project_id": pid, "material_id": mid, "pm_id": pm["id"], "qty": 2.0, "unit": "m",
+    })
+    assert _tool(anon, tok, "manage_reservations", {"action": "list", "project_id": pid})
+    _tool(anon, tok, "manage_reservations", {"action": "release", "reservation_id": resv["id"]})
+    _tool(anon, tok, "manage_project_materials", {
+        "action": "add_consumption", "project_id": pid, "material_id": mid, "pm_id": pm["id"], "actual_qty": 2.2, "waste_qty": 0.1, "unit": "m",
+    })
+    exp = _tool(anon, tok, "manage_project_expenses", {"action": "add", "project_id": pid, "name": "Молния", "amount": 500})
+    _tool(anon, tok, "manage_project_expenses", {"action": "delete", "project_id": pid, "expense_id": exp["id"]})
+    je = _tool(anon, tok, "manage_project_journal", {"action": "add", "project_id": pid, "text": "Крой готов"})
+    assert len(_tool(anon, tok, "manage_project_journal", {"action": "list", "project_id": pid})) == 1
+    _tool(anon, tok, "manage_project_journal", {"action": "delete", "project_id": pid, "entry_id": je["id"]})
+
+    # Live timer lifecycle + manual session + summary report
+    started = _tool(anon, tok, "timer_control", {"action": "start", "project_id": pid})
+    assert started["status"] == "running"
+    active = _tool(anon, tok, "get_active_timer")
+    assert active["active"] is True
+    assert active["session"]["duration_formatted"]
+    _tool(anon, tok, "timer_control", {"action": "change_stage", "stage_id": stage["id"]})
+    paused = _tool(anon, tok, "timer_control", {"action": "pause"})
+    assert paused["status"] == "paused"
+    resumed = _tool(anon, tok, "timer_control", {"action": "resume"})
+    assert resumed["status"] == "running"
+    completed_t = _tool(anon, tok, "timer_control", {"action": "complete"})
+    assert completed_t["status"] == "completed"
+    assert _tool(anon, tok, "get_active_timer")["active"] is False
+
+    manual = _tool(anon, tok, "log_manual_work_session", {
+        "project_id": pid, "duration_minutes": 90, "stage_id": stage["id"], "comment": "Посадка",
+    })
+    assert manual["duration_seconds"] == 5400
+    _tool(anon, tok, "manage_work_session", {"action": "update", "session_id": manual["id"], "comment": "Посадка по фигуре"})
+    report = _tool(anon, tok, "list_work_sessions", {"project_id": pid})
+    assert report["summary"]["count"] >= 2
+    assert report["summary"]["total_seconds"] >= 5400
+    assert report["summary"]["by_project"] and report["summary"]["by_stage"]
+    _tool(anon, tok, "manage_work_session", {"action": "delete", "session_id": manual["id"]})
+
+    # Cost + duplicate + complete
+    detail = _tool(anon, tok, "get_project", {"project_id": pid})
+    assert "cost" in detail
+    dup = _tool(anon, tok, "update_project", {"project_id": pid, "duplicate": True})
+    assert dup["id"] != pid
+    done = _tool(anon, tok, "complete_project", {"project_id": pid})
+    assert done["project"]["status"] == "completed"
+
+    # Client + measurements + order + add_payment
+    cli = _tool(anon, tok, "manage_client", {
+        "action": "resolve", "name": "Айгерим", "contact": "+7 777 111-22-33",
+    })
+    _tool(anon, tok, "manage_client", {
+        "action": "update", "client_id": cli["id"], "measurements": {"chest": 88, "waist": 68},
+    })
+    assert _tool(anon, tok, "get_client", {"client_id": cli["id"]})["measurements"]["chest"] == 88
+    assert _tool(anon, tok, "list_clients", {"q": "Айгерим"})
+    ord_ = _tool(anon, tok, "manage_order", {
+        "action": "create", "client_id": cli["id"], "client_name": "Айгерим",
+        "project_id": pid, "total_price": 50000, "prepayment": 10000, "status": "confirmed",
+    })
+    ord_paid = _tool(anon, tok, "manage_order", {
+        "action": "update", "order_id": ord_["id"], "add_payment": 15000,
+    })
+    assert float(ord_paid["prepayment"]) == 25000.0
+    assert _tool(anon, tok, "get_order", {"order_id": ord_["id"]})["id"] == ord_["id"]
+    assert _tool(anon, tok, "list_orders")["total"] >= 1
+
+    # Pattern create + merge update + to_project
+    pat = _tool(anon, tok, "manage_pattern", {
+        "action": "create", "name": "База платья", "author": "Grasser", "sizes": "42-48", "purchase_cost": 1500,
+    })
+    pat_u = _tool(anon, tok, "manage_pattern", {"action": "update", "pattern_id": pat["id"], "notes": "Проверено"})
+    assert pat_u["author"] == "Grasser" and pat_u["notes"] == "Проверено"
+    assert _tool(anon, tok, "list_patterns", {"q": "База"})
+    _tool(anon, tok, "manage_pattern", {"action": "to_project", "pattern_id": pat["id"], "size": "44"})
+
+    # Collections + Pinterest status
+    board = _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "Лето 2027", "description": "Льняные образы"})
+    board_u = _tool(anon, tok, "manage_collection", {"action": "update_board", "collection_id": board["id"], "tags": ["лето"]})
+    assert board_u["description"] == "Льняные образы"
+    item = _tool(anon, tok, "manage_collection", {"action": "add_item", "collection_id": board["id"], "kind": "note", "title": "Воротник", "text": "Стойка"})
+    assert _tool(anon, tok, "list_collections", {"mode": "board_detail", "collection_id": board["id"]})["items"]
+    assert _tool(anon, tok, "list_collections", {"mode": "feed"})
+    _tool(anon, tok, "manage_collection", {"action": "item_to_project", "collection_id": board["id"], "item_id": item["id"]})
+    assert "connected" in _tool(anon, tok, "manage_pinterest", {"action": "status"})
+
+    # Shopping add + merge update + purchase
+    shop = _tool(anon, tok, "manage_shopping", {"action": "add", "name": "Дублерин", "qty": 1.5, "unit": "m", "store": "Ткани"})
+    shop_u = _tool(anon, tok, "manage_shopping", {"action": "update", "item_id": shop["id"], "qty": 2})
+    assert shop_u["store"] == "Ткани" and float(shop_u["qty"]) == 2.0
+    assert _tool(anon, tok, "get_shopping_list")["items"]
+    _tool(anon, tok, "manage_shopping", {"action": "purchase_item", "item_id": shop["id"], "name": "Дублерин", "qty": 2, "unit": "m", "unit_cost": 1200})
+
+    # Media upload (1x1 PNG) + view returns MCP image block + list + delete
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (184, 125, 54)).save(buf, format="PNG")
+    media = _tool(anon, tok, "manage_media", {
+        "action": "upload",
+        "filename": "swatch.png",
+        "mime_type": "image/png",
+        "content_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "owner_type": "material",
+        "owner_id": mid,
+    })
+    viewed = _tool(anon, tok, "manage_media", {"action": "view", "media_id": media["id"], "variant": "thumb"})
+    assert isinstance(viewed, list) and any(b.get("type") == "image" for b in viewed)
+    _tool(anon, tok, "manage_media", {"action": "delete", "media_id": media["id"]})
+
+    # Trash list + restore
+    _tool(anon, tok, "manage_collection", {"action": "delete_board", "collection_id": board["id"]})
+    trash = _tool(anon, tok, "manage_trash", {"action": "list"})
+    assert trash["items"]
+    t_item = next(x for x in trash["items"] if x["id"] == board["id"])
+    _tool(anon, tok, "manage_trash", {"action": "restore", "kind": t_item["kind"], "item_id": board["id"]})
+
+    # Analytics + exports + backup status
+    an = _tool(anon, tok, "get_analytics", {"period": "month", "include_sessions_breakdown": True})
+    assert "sessions_breakdown" in an
+    csv_text = _tool(anon, tok, "export_data", {"kind": "materials_csv"})
+    assert "Лён шалфейный" in csv_text
+    assert _tool(anon, tok, "export_data", {"kind": "projects_csv"})
+    assert _tool(anon, tok, "export_data", {"kind": "stock_movements_csv"})
+    assert "storage_engine" in _tool(anon, tok, "export_data", {"kind": "backup_status"})
+
+    # Clean error handling for missing resource/tool
+    err_msg = _tool(anon, tok, "get_material", {"material_id": "nonexistent-id"}, expect_error=True)
+    assert err_msg

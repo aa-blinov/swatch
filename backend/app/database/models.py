@@ -577,3 +577,44 @@ class PinterestSyncedPin(Base):
     link_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pinterest_board_links.id"), index=True, nullable=False)
     pin_id: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at = ts_col()
+
+
+class McpOAuthClient(Base):
+    __tablename__ = "mcp_oauth_clients"
+    id = id_col()
+    client_id: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    client_name: Mapped[str] = mapped_column(String(200), default="")
+    redirect_uris: Mapped[list] = mapped_column(JSON, default=list)
+    created_at = ts_col()
+
+
+class McpOAuthCode(Base):
+    __tablename__ = "mcp_oauth_codes"
+    id = id_col()
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    resource: Mapped[str] = mapped_column(Text, default="")
+    scope: Mapped[str] = mapped_column(String(120), default="swatch:all")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at = ts_col()
+
+
+class McpToken(Base):
+    __tablename__ = "mcp_tokens"
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="personal")  # personal|oauth
+    client_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    token_prefix: Mapped[str] = mapped_column(String(16), default="")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    scope: Mapped[str] = mapped_column(String(120), default="swatch:all")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at = ts_col()

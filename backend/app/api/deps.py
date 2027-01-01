@@ -1,17 +1,65 @@
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import err
-from app.database.models import User, UserSession
+from app.database.models import McpToken, User, UserSession
 from app.database.session import get_db
 from app.services.inventory import aware
 
+_LAST_USED_THROTTLE = timedelta(minutes=5)
+
+
+def extract_bearer_token(request: Request) -> str | None:
+    auth = request.headers.get("authorization", "")
+    if not auth:
+        return None
+    parts = auth.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    tok = parts[1].strip()
+    return tok or None
+
+
+def authenticate_bearer_token(db: Session, raw_token: str) -> tuple[McpToken, User] | None:
+    if not raw_token:
+        return None
+    tok_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    row = db.execute(
+        select(McpToken, User)
+        .join(User, User.id == McpToken.user_id)
+        .options(joinedload(User.settings))
+        .where(McpToken.token_hash == tok_hash)
+    ).first()
+    if not row:
+        return None
+    tok, user = row
+    if tok.revoked_at is not None:
+        return None
+    now = datetime.now(UTC)
+    if tok.expires_at is not None and aware(tok.expires_at) <= now:
+        return None
+    if tok.last_used_at is None or (now - aware(tok.last_used_at)) >= _LAST_USED_THROTTLE:
+        tok.last_used_at = now
+        db.commit()
+    return tok, user
+
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        raw_token = extract_bearer_token(request)
+        authed = authenticate_bearer_token(db, raw_token or "")
+        if not authed:
+            raise err("unauthorized", "Недействительный или отозванный токен", 401)
+        tok, user = authed
+        request.state.auth_kind = "bearer"
+        request.state.mcp_token = tok
+        return user
+
     token = request.cookies.get("swatch_session")
     if not token:
         raise err("unauthorized", "Требуется вход", 401)
@@ -27,13 +75,29 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     session, user = row
     if aware(session.expires_at) < datetime.now(UTC):
         raise err("unauthorized", "Сессия истекла", 401)
+    request.state.auth_kind = "cookie"
     request.state.session = session
     return user
+
+
+def require_cookie_session(request: Request) -> None:
+    if request.headers.get("authorization", "").lower().startswith("bearer ") or getattr(
+        request.state, "auth_kind", None
+    ) == "bearer":
+        raise err(
+            "forbidden_for_token",
+            "Эта операция доступна только из веб-интерфейса",
+            403,
+        )
 
 
 def verify_csrf(request: Request) -> None:
     """Для изменяющих cookie-запросов: заголовок должен совпадать с cookie."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if extract_bearer_token(request):
+        # Bearer-запросы не используют cookie и не подвержены CSRF;
+        # get_current_user при наличии Bearer строго игнорирует cookie.
         return
     if request.url.path in (
         "/api/v1/auth/bootstrap",

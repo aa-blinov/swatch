@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, verify_csrf
+from app.api.deps import get_current_user, require_cookie_session, verify_csrf
 from app.api.schemas import (
     AdjustmentIn,
     BatchIn,
@@ -37,6 +37,7 @@ from app.api.schemas import (
     JournalIn,
     LoginIn,
     MaterialIn,
+    McpTokenCreateIn,
     NameIn,
     OrderIn,
     OrderPatch,
@@ -87,6 +88,7 @@ from app.database.models import (
     Material,
     MaterialBatch,
     MaterialConsumption,
+    McpToken,
     MediaAsset,
     Order,
     OrderProject,
@@ -398,7 +400,8 @@ def password_reset_confirm(body: PasswordResetConfirmIn, response: Response, db:
 
 @router.post("/auth/change-password")
 def change_password(body: ChangePasswordIn, request: Request, response: Response,
-                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+                    db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                    _cookie: None = Depends(require_cookie_session)):
     if not verify_password(user.password_hash, body.current_password):
         raise err("invalid_credentials", "Текущий пароль неверен", 401)
     if len(body.new_password) < 8:
@@ -4839,3 +4842,67 @@ async def backup_import(request: Request, db: Session = Depends(get_db),
         imported[table_name] = count
     db.commit()
     return {"imported": imported}
+
+
+# ---------------------------------------------------------------- MCP tokens (cookie-only)
+@router.get("/mcp/tokens")
+def list_mcp_tokens(db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                    _cookie: None = Depends(require_cookie_session)):
+    rows = db.execute(
+        select(McpToken)
+        .where(McpToken.user_id == user.id, McpToken.revoked_at.is_(None))
+        .order_by(McpToken.created_at.desc())
+    ).scalars().all()
+    return [
+        {
+            "id": str(r.id),
+            "name": r.name,
+            "kind": r.kind,
+            "token_prefix": r.token_prefix,
+            "client_id": r.client_id,
+            "scope": r.scope,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
+            "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/mcp/tokens")
+def create_mcp_token(body: McpTokenCreateIn, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user),
+                     _cookie: None = Depends(require_cookie_session)):
+    name = body.name.strip()
+    if not name:
+        raise err("validation_error", "Укажите название токена")
+    raw = f"swt_{new_token()}"
+    tok = McpToken(
+        user_id=user.id,
+        name=name,
+        kind="personal",
+        token_prefix=raw[:12],
+        token_hash=token_hash(raw),
+        scope="swatch:all",
+    )
+    db.add(tok)
+    db.commit()
+    db.refresh(tok)
+    return {
+        "id": str(tok.id),
+        "name": tok.name,
+        "kind": tok.kind,
+        "token_prefix": tok.token_prefix,
+        "token": raw,
+        "created_at": tok.created_at.isoformat() if tok.created_at else None,
+    }
+
+
+@router.delete("/mcp/tokens/{token_id}")
+def revoke_mcp_token(token_id: str, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user),
+                     _cookie: None = Depends(require_cookie_session)):
+    tok = own(db, McpToken, user.id, token_id, "Токен")
+    tok.revoked_at = datetime.now(UTC)
+    db.commit()
+    return {"ok": True}

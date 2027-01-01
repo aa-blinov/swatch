@@ -51,6 +51,7 @@ export default defineConfig({
         clientsClaim: false,
         skipWaiting: false,
         navigateFallback: "/index.html",
+        navigateFallbackDenylist: [/^\/api\//, /^\/mcp(?:\/|$)/, /^\/oauth\//, /^\/\.well-known\//],
         globIgnores: ["**/i18n-en-*.js", "**/color-utils-*.js", "**/dynamicPalette-*.js"],
         runtimeCaching: [
           {
@@ -66,7 +67,12 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.pathname.startsWith("/api/"),
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith("/api/") ||
+              url.pathname === "/mcp" ||
+              url.pathname.startsWith("/mcp/") ||
+              url.pathname.startsWith("/oauth/") ||
+              url.pathname.startsWith("/.well-known/"),
             handler: "NetworkOnly",
           },
           {
@@ -85,11 +91,21 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    proxy: { "/api": "http://localhost:8000" },
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/mcp": "http://localhost:8000",
+      "/oauth": "http://localhost:8000",
+      "/.well-known": "http://localhost:8000",
+    },
   },
   preview: {
     port: 5173,
-    proxy: { "/api": "http://localhost:8000" },
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/mcp": "http://localhost:8000",
+      "/oauth": "http://localhost:8000",
+      "/.well-known": "http://localhost:8000",
+    },
   },
   build: {
     rollupOptions: {
