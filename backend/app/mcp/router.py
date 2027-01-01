@@ -1,5 +1,6 @@
 """Streamable HTTP MCP endpoint (/mcp) implementing JSON-RPC 2.0 (stateless)."""
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -18,14 +19,20 @@ SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_VERSION = "2025-06-18"
 
 INSTRUCTIONS = (
-    "Swatch — система управления швейной мастерской (ткани, партии и отрезы, изделия, "
+    "Swatch — система управления швейной мастерской: материалы, партии и отрезы, изделия и смета, "
     "живые таймеры и учёт времени, заказы, клиенты и мерки, выкройки, доски идей и Pinterest, "
-    "список покупок, корзина и аналитика). "
-    "Перед действиями полезно вызвать `get_overview` или `list_reference_data`, чтобы знать "
-    "текущую валюту, ставку, этапы работы, категории и активный таймер. "
-    "Для запуска/паузы/завершения таймера используй `timer_control`; для отчётов по времени — "
-    "`list_work_sessions` и `get_analytics`. Перед резервом или списанием проверяй свободный "
-    "остаток материала через `get_material`. "
+    "список покупок, медиафайлы, корзина и аналитика. "
+    "Начинай с `get_overview` или `list_reference_data`, чтобы получить валюту, ставку часа, "
+    "этапы работы, категории, места хранения и активный таймер. "
+    "Единицы: длины и ширины в параметрах `*_mm` передаются в миллиметрах (1500 = 150 см); "
+    "даты — `YYYY-MM-DD`; для очистки необязательных полей в update-инструментах передавай `null`. "
+    "Таймер: `timer_control` (start → change_stage → pause/resume → complete); принимаются `stage_id` "
+    "или `stage_name`. Отчёты по времени: `list_work_sessions` и `get_analytics`. "
+    "Перед резервом или списанием проверяй свободный остаток через `get_material`. "
+    "В `manage_client(update)` мерки по умолчанию объединяются (`merge_measurements=true`); передай "
+    "`null` для удаления отдельной мерки. "
+    "Перед необратимым удалением (`manage_trash` с `action=purge` или `empty`) обязательно "
+    "запроси подтверждение пользователя. "
     "Always reply in the user's language (Russian by default)."
 )
 
@@ -129,6 +136,25 @@ def _unauthorized(request: Request, error: str | None = None, desc: str | None =
     return JSONResponse(body, status_code=401, headers=hdrs)
 
 
+def _wants_sse_only(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    if "text/event-stream" not in accept:
+        return False
+    return "application/json" not in accept and "*/*" not in accept
+
+
+def _rpc_response(request: Request, body: Any, protocol_version: str) -> Response:
+    hdrs = {**cors_headers(request), "MCP-Protocol-Version": protocol_version}
+    if _wants_sse_only(request):
+        data = json.dumps(body, ensure_ascii=False)
+        return Response(
+            content=f"event: message\ndata: {data}\n\n",
+            media_type="text/event-stream",
+            headers={**hdrs, "Cache-Control": "no-cache"},
+        )
+    return JSONResponse(body, headers=hdrs)
+
+
 @mcp_router.options("/mcp")
 @mcp_router.options("/mcp/")
 def mcp_options(request: Request):
@@ -137,10 +163,19 @@ def mcp_options(request: Request):
 
 @mcp_router.get("/mcp")
 @mcp_router.get("/mcp/")
-def mcp_get(request: Request):
+def mcp_get(request: Request, db: Session = Depends(get_db)):
+    raw_token = extract_bearer_token(request)
+    if not raw_token:
+        return _unauthorized(request, desc="Authentication required")
+    if not authenticate_bearer_token(db, raw_token):
+        return _unauthorized(request, error="invalid_token", desc="Invalid, expired, or revoked token")
     return Response(
         status_code=405,
-        headers={**cors_headers(request, "POST, DELETE, OPTIONS"), "Allow": "POST, DELETE, OPTIONS"},
+        headers={
+            **cors_headers(request, "POST, DELETE, OPTIONS"),
+            "Allow": "POST, DELETE, OPTIONS",
+            "MCP-Protocol-Version": DEFAULT_VERSION,
+        },
     )
 
 
@@ -160,24 +195,48 @@ async def mcp_post(request: Request, db: Session = Depends(get_db)):
     if not authed:
         return _unauthorized(request, error="invalid_token", desc="Invalid, expired, or revoked token")
 
+    hdr_ver = (request.headers.get("mcp-protocol-version") or "").strip()
+    if hdr_ver and hdr_ver not in SUPPORTED_VERSIONS:
+        return JSONResponse(
+            _rpc_err(None, -32600, f"Unsupported MCP-Protocol-Version: {hdr_ver}"),
+            status_code=400,
+            headers={**cors_headers(request), "MCP-Protocol-Version": DEFAULT_VERSION},
+        )
+    protocol_version = hdr_ver or DEFAULT_VERSION
+
     try:
         payload = await request.json()
     except Exception:
-        return JSONResponse(_rpc_err(None, -32700, "Parse error"), status_code=400, headers=cors_headers(request))
+        return JSONResponse(
+            _rpc_err(None, -32700, "Parse error"),
+            status_code=400,
+            headers={**cors_headers(request), "MCP-Protocol-Version": protocol_version},
+        )
 
     if isinstance(payload, list):
         if not payload:
-            return JSONResponse(_rpc_err(None, -32600, "Invalid Request"), status_code=400, headers=cors_headers(request))
+            return JSONResponse(
+                _rpc_err(None, -32600, "Invalid Request"),
+                status_code=400,
+                headers={**cors_headers(request), "MCP-Protocol-Version": protocol_version},
+            )
         responses = []
         for item in payload:
             out = await _handle_message(request, raw_token, item)
             if out is not None:
                 responses.append(out)
         if not responses:
-            return Response(status_code=202, headers=cors_headers(request))
-        return JSONResponse(responses, headers=cors_headers(request))
+            return Response(status_code=202, headers={**cors_headers(request), "MCP-Protocol-Version": protocol_version})
+        return _rpc_response(request, responses, protocol_version)
 
     out = await _handle_message(request, raw_token, payload)
     if out is None:
-        return Response(status_code=202, headers=cors_headers(request))
-    return JSONResponse(out, headers=cors_headers(request))
+        return Response(status_code=202, headers={**cors_headers(request), "MCP-Protocol-Version": protocol_version})
+    if (
+        isinstance(payload, dict)
+        and payload.get("method") == "initialize"
+        and isinstance(out.get("result"), dict)
+        and out["result"].get("protocolVersion") in SUPPORTED_VERSIONS
+    ):
+        protocol_version = out["result"]["protocolVersion"]
+    return _rpc_response(request, out, protocol_version)

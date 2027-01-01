@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ruDict } from "./i18n";
 import en from "./i18n-en.json";
 
 const sources = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -13,5 +14,20 @@ describe("английский словарь", () => {
       }
     }
     expect([...missing]).toEqual([]);
+  });
+
+  it("содержит все dotted-ключи из t(...) в русском и английском словарях", () => {
+    const missingRu = new Set<string>();
+    const missingEn = new Set<string>();
+    for (const [file, code] of Object.entries(sources)) {
+      if (file.includes(".test.")) continue;
+      for (const m of code.matchAll(/\bt\(\s*"([a-z][a-zA-Z0-9]*\.[a-zA-Z0-9_.]+)"/g)) {
+        const key = m[1];
+        if (!(key in ruDict)) missingRu.add(key);
+        if (!(key in en)) missingEn.add(key);
+      }
+    }
+    expect([...missingRu]).toEqual([]);
+    expect([...missingEn]).toEqual([]);
   });
 });

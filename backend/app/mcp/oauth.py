@@ -61,7 +61,8 @@ def cors_headers(request: Request, methods: str = "GET, POST, DELETE, OPTIONS") 
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": methods,
         "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
-        "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+        "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version",
+        "Access-Control-Max-Age": "600",
         "Vary": "Origin",
     }
 
@@ -283,8 +284,9 @@ def _render_consent_page(
     border: 0;
     font-size: 14px;
     font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
-    padding: 0 16px;
+    padding: 10px 16px;
   }}
   .btn-pri {{ background: var(--pri); color: var(--pri-fg); }}
   .btn-sec {{ background: var(--sec-bg); color: var(--fg); }}
@@ -333,7 +335,22 @@ def protected_resource_metadata(request: Request):
     )
 
 
+def _validate_resource_param(request: Request, resource: str) -> bool:
+    """RFC 8707: if a resource indicator is supplied, verify its scheme and host match this server."""
+    if not resource:
+        return True
+    try:
+        rp = urlparse(resource)
+        bp = urlparse(public_base_url(request))
+    except Exception:
+        return False
+    if not rp.scheme or not rp.netloc:
+        return False
+    return rp.scheme.lower() == bp.scheme.lower() and rp.netloc.lower() == bp.netloc.lower()
+
+
 @oauth_router.get("/.well-known/oauth-authorization-server")
+@oauth_router.get("/.well-known/openid-configuration")
 def auth_server_metadata(request: Request):
     base = public_base_url(request)
     return JSONResponse(
@@ -437,6 +454,8 @@ def oauth_authorize_get(request: Request, db: Session = Depends(get_db)):
     )
     if err_code or not client:
         return JSONResponse({"error": err_code or "invalid_request"}, status_code=400)
+    if not _validate_resource_param(request, resource):
+        return JSONResponse({"error": "invalid_target", "error_description": "resource must match this server"}, status_code=400)
 
     csrf_token = secrets.token_urlsafe(24)
     user = _session_user_from_cookie(request, db)
@@ -492,6 +511,8 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
     )
     if err_code or not client:
         return JSONResponse({"error": err_code or "invalid_request"}, status_code=400)
+    if not _validate_resource_param(request, resource):
+        return JSONResponse({"error": "invalid_target", "error_description": "resource must match this server"}, status_code=400)
 
     base = public_base_url(request)
     if decision != "allow":

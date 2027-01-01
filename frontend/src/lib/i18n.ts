@@ -257,6 +257,32 @@ const ruExtra = {
     stepDone: "Готово",
     showAgain: "Показать быстрый старт",
   },
+  mcp: {
+    intro: "Подключите Claude, чтобы управлять всей мастерской: материалы, изделия, таймеры и учёт времени, заказы, клиенты, выкройки, идеи, список покупок и аналитика.",
+    serverUrlLabel: "Адрес MCP-сервера",
+    copyUrl: "Скопировать адрес",
+    copyCommand: "Скопировать команду",
+    copy: "Скопировать",
+    copied: "Скопировано",
+    copyFailed: "Не удалось скопировать",
+    connectTitle: "Как подключить",
+    claudeAppHint: "Настройки → Connectors → Add custom connector → вставьте адрес выше и войдите логином и паролем мастерской (OAuth 2.1).",
+    personalTokenTitle: "Личный API-токен",
+    tokenNameLabel: "Название токена",
+    createToken: "Создать токен",
+    tokenCreated: "Токен создан",
+    tokenRevoked: "Доступ отозван",
+    copyNowTitle: "Скопируйте токен сейчас",
+    copyNowNote: "В целях безопасности токен показывается один раз. Передавайте его в заголовке Authorization: Bearer.",
+    activeConnectionsTitle: "Активные подключения",
+    noTokens: "Пока нет активных MCP-подключений и токенов.",
+    kindToken: "Токен",
+    createdAt: "создан",
+    lastUsedAt: "использован",
+    revoke: "Отозвать",
+    revokeConfirmTitle: "Отозвать доступ MCP?",
+    revokeConfirmText: "Подключение «{{name}}» сразу потеряет доступ к вашей мастерской.",
+  },
 };
 
 function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, string> {
@@ -270,6 +296,7 @@ function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, stri
 }
 
 const ru: Record<string, string> = { ...flatten(ruCommon), ...flatten(ruExtra) };
+export const ruDict: Readonly<Record<string, string>> = ru;
 let enDict: Record<string, string> | null = null;
 let enPromise: Promise<void> | null = null;
 let version = 0;

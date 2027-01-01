@@ -5,10 +5,21 @@ import hashlib
 import io
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
 from PIL import Image
+
+from app.api.routes import ORDER_STATUSES as ROUTE_ORDER_STATUSES
+from app.api.routes import TRASH_MODELS
+from app.mcp.tools_catalog import (
+    MATERIAL_SORTS,
+    MATERIAL_TYPES,
+    ORDER_STATUSES,
+    TRASH_KINDS,
+    UNITS,
+)
 
 
 def _csrf(client: TestClient) -> dict[str, str]:
@@ -66,25 +77,41 @@ def test_mcp_auth_and_discovery(client: TestClient):
     assert "Bearer" in www
     assert "/.well-known/oauth-protected-resource" in www
 
-    # GET /mcp -> 405, DELETE /mcp -> 204
-    assert client.get("/mcp").status_code == 405
+    # GET /mcp unauthenticated -> 401 with RFC 9728 WWW-Authenticate; DELETE /mcp -> 204
+    g_unauth = client.get("/mcp")
+    assert g_unauth.status_code == 401
+    assert "Bearer" in g_unauth.headers.get("www-authenticate", "")
+    assert "/.well-known/oauth-protected-resource" in g_unauth.headers.get("www-authenticate", "")
     assert client.delete("/mcp").status_code == 204
 
-    # Discovery metadata
+    # Authenticated GET /mcp -> 405 with Allow header
+    auth_u = _new_user_client(client.app, "mcp_get_user")
+    tok = _create_token(auth_u)["token"]
+    g_auth = client.get("/mcp", headers={"Authorization": f"Bearer {tok}"})
+    assert g_auth.status_code == 405
+    assert "POST" in g_auth.headers.get("allow", "")
+
+    # Invalid Bearer on GET /mcp -> 401
+    assert client.get("/mcp", headers={"Authorization": "Bearer invalid_tok"}).status_code == 401
+
+    # Discovery metadata (incl. OIDC fallback & CORS Max-Age)
     for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
         pr = client.get(path)
         assert pr.status_code == 200
+        assert pr.headers.get("access-control-max-age") == "600"
         body = pr.json()
         assert body["resource"].endswith("/mcp")
         assert body["authorization_servers"]
-    as_meta = client.get("/.well-known/oauth-authorization-server")
-    assert as_meta.status_code == 200
-    meta = as_meta.json()
-    assert meta["code_challenge_methods_supported"] == ["S256"]
-    assert meta["registration_endpoint"].endswith("/oauth/register")
-    assert meta["authorization_endpoint"].endswith("/oauth/authorize")
-    assert meta["token_endpoint"].endswith("/oauth/token")
-    assert meta["revocation_endpoint"].endswith("/oauth/revoke")
+    for path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
+        as_meta = client.get(path)
+        assert as_meta.status_code == 200
+        assert as_meta.headers.get("access-control-max-age") == "600"
+        meta = as_meta.json()
+        assert meta["code_challenge_methods_supported"] == ["S256"]
+        assert meta["registration_endpoint"].endswith("/oauth/register")
+        assert meta["authorization_endpoint"].endswith("/oauth/authorize")
+        assert meta["token_endpoint"].endswith("/oauth/token")
+        assert meta["revocation_endpoint"].endswith("/oauth/revoke")
 
 
 def test_oauth_full_pkce_flow_and_revocation(client: TestClient):
@@ -103,10 +130,22 @@ def test_oauth_full_pkce_flow_and_revocation(client: TestClient):
     assert reg.status_code == 201, reg.text
     client_id = reg.json()["client_id"]
     verifier, challenge = _pkce_pair()
-
-    # Use a fresh client (no session cookie) to test password login consent + loopback port-agnostic match
     anon = TestClient(client.app)
     cb_with_port = "http://127.0.0.1:54321/callback"
+
+    # RFC 8707 resource mismatch rejected with 400 invalid_target
+    bad_res = anon.get("/oauth/authorize", params={
+        "client_id": client_id,
+        "redirect_uri": cb_with_port,
+        "response_type": "code",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "resource": "https://evil.example/mcp",
+    })
+    assert bad_res.status_code == 400
+    assert bad_res.json()["error"] == "invalid_target"
+
+    # Use a fresh client (no session cookie) to test password login consent + loopback port-agnostic match
     g = anon.get("/oauth/authorize", params={
         "client_id": client_id,
         "redirect_uri": cb_with_port,
@@ -347,7 +386,7 @@ def test_mcp_all_domains_end_to_end(client: TestClient):
     _tool(anon, tok, "manage_stock", {"action": "split_cut", "cut_id": cut["id"], "new_length_mm": 1200, "description": "Рукава"})
     _tool(anon, tok, "manage_stock", {"action": "adjust", "material_id": mid, "qty_delta": 0.5, "unit": "m", "comment": "Перемер"})
     mvs = _tool(anon, tok, "manage_stock", {"action": "list_movements", "material_id": mid})
-    assert len(mvs) >= 3
+    assert mvs["total"] >= 3
     mats_page = _tool(anon, tok, "list_materials", {"q": "Лён", "has_stock": True})
     assert mats_page["total"] == 1
     assert _tool(anon, tok, "get_material", {"material_id": mid})["batches"]
@@ -491,3 +530,178 @@ def test_mcp_all_domains_end_to_end(client: TestClient):
     # Clean error handling for missing resource/tool
     err_msg = _tool(anon, tok, "get_material", {"material_id": "nonexistent-id"}, expect_error=True)
     assert err_msg
+
+
+def test_mcp_audit_fixes_spec_enums_nulls_media_and_filters(client: TestClient):
+    # 1. Enum parity with backend routes
+    assert set(ORDER_STATUSES) == set(ROUTE_ORDER_STATUSES)
+    assert set(TRASH_KINDS) == set(TRASH_MODELS.keys())
+    assert "decorative" in MATERIAL_TYPES and "consumable" in MATERIAL_TYPES
+    assert "qty" in MATERIAL_SORTS and "last_used" in MATERIAL_SORTS and "stock" not in MATERIAL_SORTS
+    assert set(UNITS) == {"m", "cm", "pcs", "g", "kg", "spool", "pack"}
+
+    user_c = _new_user_client(client.app, "audit_mcp_user", "atelier-2027")
+    tok = _create_token(user_c)["token"]
+    anon = TestClient(client.app)
+
+    # 2. Streamable HTTP MCP-Protocol-Version validation/echo & SSE Accept framing
+    bad_ver = anon.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={"Authorization": f"Bearer {tok}", "MCP-Protocol-Version": "1999-01-01"},
+    )
+    assert bad_ver.status_code == 400
+
+    ok_ver = anon.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        headers={"Authorization": f"Bearer {tok}", "MCP-Protocol-Version": "2025-03-26"},
+    )
+    assert ok_ver.status_code == 200
+    assert ok_ver.headers.get("mcp-protocol-version") == "2025-03-26"
+
+    sse = anon.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 3, "method": "ping"},
+        headers={"Authorization": f"Bearer {tok}", "Accept": "text/event-stream"},
+    )
+    assert sse.status_code == 200
+    assert sse.headers["content-type"].startswith("text/event-stream")
+    assert "event: message\ndata: " in sse.text
+    sse_payload = json.loads(sse.text.split("data: ", 1)[1].strip())
+    assert sse_payload["result"] == {}
+
+    # 3. Material creation, sorting (qty / last_used), media upload query-param attachment, clearing nulls
+    cat = _tool(anon, tok, "manage_reference_data", {"entity": "category", "action": "create", "name": "Шерсть"})
+    m1 = _tool(anon, tok, "create_material", {
+        "name": "Твид А", "material_type": "fabric", "unit": "m", "qty": 4,
+        "unit_cost": 5000, "width_mm": 1500, "category_id": cat["id"], "notes": "Временная заметка",
+    })
+    m2 = _tool(anon, tok, "create_material", {
+        "name": "Флизелин Б", "material_type": "consumable", "unit": "m", "qty": 1, "unit_cost": 1000,
+    })
+    assert _tool(anon, tok, "list_materials", {"sort": "qty"})["items"][0]["id"] == m1["id"]
+    assert _tool(anon, tok, "list_materials", {"sort": "last_used"})["total"] == 2
+
+    buf = io.BytesIO()
+    Image.new("RGB", (6, 6), (120, 90, 60)).save(buf, format="PNG")
+    media = _tool(anon, tok, "manage_media", {
+        "action": "upload",
+        "filename": "tweed.png",
+        "mime_type": "image/png",
+        "content_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "owner_type": "material",
+        "owner_id": m1["id"],
+    })
+    mat_after_upload = _tool(anon, tok, "get_material", {"material_id": m1["id"]})["material"]
+    assert mat_after_upload["primary_media_id"] == media["id"]
+    mlist = _tool(anon, tok, "manage_media", {"action": "list", "owner_type": "material", "owner_id": m1["id"]})
+    assert mlist["total"] == 1 and mlist["has_more"] is False and mlist["items"][0]["id"] == media["id"]
+
+    # Clear nullable fields via explicit None
+    m1_cleared = _tool(anon, tok, "update_material", {
+        "material_id": m1["id"], "category_id": None, "width_mm": None, "notes": None,
+    })
+    assert m1_cleared["category_id"] is None
+    assert m1_cleared["width_mm"] is None
+    assert m1_cleared["notes"] == ""
+
+    # 4. Client measurements merge vs delete-key vs replace
+    cli = _tool(anon, tok, "manage_client", {
+        "action": "create", "name": "Мария", "contact": "@maria",
+        "measurements": {"chest": 90, "waist": 70, "hips": 96},
+    })
+    cli_m1 = _tool(anon, tok, "manage_client", {
+        "action": "update", "client_id": cli["id"], "measurements": {"chest": 92},
+    })
+    assert cli_m1["measurements"] == {"chest": 92, "waist": 70, "hips": 96}
+    cli_m2 = _tool(anon, tok, "manage_client", {
+        "action": "update", "client_id": cli["id"], "measurements": {"waist": None},
+    })
+    assert cli_m2["measurements"] == {"chest": 92, "hips": 96}
+    cli_m3 = _tool(anon, tok, "manage_client", {
+        "action": "update", "client_id": cli["id"], "measurements": {"chest": 88}, "merge_measurements": False,
+    })
+    assert cli_m3["measurements"] == {"chest": 88}
+
+    # 5. Project null clear + timer stage_name lookup (case-insensitive) + bad stage_name lists valid ones
+    stage = _tool(anon, tok, "manage_reference_data", {"entity": "work_stage", "action": "create", "name": "Раскрой"})
+    proj = _tool(anon, tok, "create_project", {
+        "name": "Пальто", "status": "in_progress", "planned_deadline": "2027-02-01", "hourly_rate": 4000, "notes": "Тест",
+    })
+    proj_clr = _tool(anon, tok, "update_project", {
+        "project_id": proj["id"], "planned_deadline": None, "hourly_rate": None, "notes": None,
+    })
+    assert proj_clr["planned_deadline"] is None
+    assert proj_clr["hourly_rate"] is None
+    assert proj_clr["notes"] == ""
+
+    bad_stage = _tool(anon, tok, "timer_control", {
+        "action": "start", "project_id": proj["id"], "stage_name": "Неизвестный",
+    }, expect_error=True)
+    assert "Раскрой" in bad_stage
+
+    started = _tool(anon, tok, "timer_control", {
+        "action": "start", "project_id": proj["id"], "stage_name": "раскрой",
+    })
+    assert started["stage_id"] == stage["id"]
+    _tool(anon, tok, "timer_control", {"action": "complete"})
+    ws_page = _tool(anon, tok, "list_work_sessions", {"project_id": proj["id"], "stage_name": "РАСКРОЙ", "limit": 10})
+    assert ws_page["total"] == 1 and ws_page["has_more"] is False
+
+    # 6. Orders: debt, due_soon, overdue, overview excludes issued (not delivered)
+    today = datetime.now(UTC).date()
+    o_soon = _tool(anon, tok, "manage_order", {
+        "action": "create", "client_id": cli["id"], "client_name": "Мария",
+        "status": "confirmed", "deadline": (today + timedelta(days=1)).isoformat(),
+        "total_price": 30000, "prepayment": 10000,
+    })
+    o_over = _tool(anon, tok, "manage_order", {
+        "action": "create", "client_id": cli["id"], "client_name": "Мария",
+        "status": "in_work", "deadline": (today - timedelta(days=2)).isoformat(),
+        "total_price": 20000, "prepayment": 20000,
+    })
+    _tool(anon, tok, "manage_order", {
+        "action": "create", "client_id": cli["id"], "client_name": "Мария",
+        "status": "issued", "deadline": (today - timedelta(days=1)).isoformat(),
+        "total_price": 15000, "prepayment": 0,
+    })
+    soon_res = _tool(anon, tok, "list_orders", {"filter": "due_soon"})
+    assert [x["id"] for x in soon_res["items"]] == [o_soon["id"]]
+    debt_res = _tool(anon, tok, "list_orders", {"filter": "debt"})
+    assert [x["id"] for x in debt_res["items"]] == [o_soon["id"]]
+
+    # Clear order deadline via None
+    o_clr = _tool(anon, tok, "manage_order", {"action": "update", "order_id": o_over["id"], "deadline": None, "notes": None})
+    assert o_clr["deadline"] is None and o_clr["notes"] == ""
+
+    # Overview counts & enrichments
+    ov = _tool(anon, tok, "get_overview")
+    assert ov["active_orders_count"] == 2  # excludes issued
+    assert ov["due_soon_orders_count"] == 1
+    assert ov["overdue_orders_count"] == 0  # cleared o_over deadline
+    assert ov["active_projects_count"] >= 1
+    assert any(p["id"] == proj["id"] for p in ov["active_projects"])
+    assert any(s["name"] == "Раскрой" for s in ov["work_stages"])
+
+    # Stock adjustment idempotency key + movement pagination
+    _tool(anon, tok, "manage_stock", {
+        "action": "adjust", "material_id": m2["id"], "qty_delta": 1, "unit": "m",
+        "comment": "retry-test", "idempotency_key": "idem-adj-1",
+    })
+    dup_err = _tool(anon, tok, "manage_stock", {
+        "action": "adjust", "material_id": m2["id"], "qty_delta": 1, "unit": "m",
+        "comment": "retry-test", "idempotency_key": "idem-adj-1",
+    }, expect_error=True)
+    assert "уже выполнена" in dup_err
+    mvs = _tool(anon, tok, "manage_stock", {"action": "list_movements", "material_id": m2["id"], "page": 1, "page_size": 1})
+    assert isinstance(mvs, dict) and mvs["total"] >= 1 and len(mvs["items"]) == 1
+
+    # Trash pagination preserves counts
+    _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "B1"})
+    b2 = _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "B2"})
+    _tool(anon, tok, "manage_collection", {"action": "delete_board", "collection_id": b2["id"]})
+    boards_paged = _tool(anon, tok, "list_collections", {"mode": "boards", "page": 1, "page_size": 10})
+    assert boards_paged["total"] == 1 and "has_more" in boards_paged
+    trash_paged = _tool(anon, tok, "manage_trash", {"action": "list", "page": 1, "page_size": 10})
+    assert "counts" in trash_paged and trash_paged["total"] >= 1 and "has_more" in trash_paged
