@@ -123,7 +123,7 @@ class SwatchClient:
         self._client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://swatch.internal",
-            headers={"Authorization": f"Bearer {raw_token}"},
+            headers={"Authorization": f"Bearer {raw_token}", "X-No-Accel": "1"},
             timeout=60.0,
         )
 
@@ -420,17 +420,24 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             return _text_result(await _fetch_overview(c))
 
         if name == "get_analytics":
+            date_from, date_to = a.get("from_date"), a.get("to_date")
+            period = a.get("period") or ("custom" if date_from or date_to else "month")
+            if period != "custom":
+                # Разбивка по сессиям должна покрывать тот же период, что и сами цифры
+                today = datetime.now(UTC).date()
+                month = {"month": today.month, "quarter": (today.month - 1) // 3 * 3 + 1, "year": 1}.get(period)
+                date_from, date_to = (today.replace(month=month, day=1).isoformat() if month else None), None
             data = await c.get_json("/analytics", {
-                "period": a.get("period", "month"),
-                "from": a.get("from_date"),
-                "to": a.get("to_date"),
+                "period": period,
+                "from": date_from,
+                "to": date_to,
                 "stale_days": a.get("stale_days"),
             })
             if a.get("include_sessions_breakdown"):
                 sessions = await c.get_json("/work-sessions")
                 stages = await c.get_json("/work-stages")
                 smap = {str(st["id"]): st.get("name", "") for st in stages}
-                filtered = [s for s in sessions if _in_date_range(s.get("created_at"), a.get("from_date"), a.get("to_date"))]
+                filtered = [s for s in sessions if _in_date_range(s.get("created_at"), date_from, date_to)]
                 data["sessions_breakdown"] = _summarize_sessions(filtered, smap)
             return _text_result(data)
 
@@ -441,7 +448,7 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
 
         if name == "update_settings":
             body = _pick_present(a, [
-                "display_name", "email", "currency", "timezone", "hourly_rate", "theme",
+                "display_name", "currency", "timezone", "hourly_rate", "theme",
                 "length_unit", "width_unit", "project_types", "long_session_warn_hours",
             ])
             return _text_result(await c.patch_json("/settings", body))
@@ -457,7 +464,10 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
                     return _text_result(await c.post_json("/categories", _pick(a, ["name", "parent_id", "sort_order"])))
                 cid = _require(a, "id", "получите ID через list_reference_data(kinds=['categories'])")
                 if act == "update":
-                    return _text_result(await c.patch_json(f"/categories/{cid}", _pick_present(a, ["name", "parent_id", "sort_order"])))
+                    body = _pick_present(a, ["name", "parent_id", "sort_order"])
+                    if not body.get("name"):
+                        body["name"] = (await _find_in_list(c, "/categories?include_archived=true", cid))["name"]
+                    return _text_result(await c.patch_json(f"/categories/{cid}", body))
                 if act == "delete":
                     return _text_result(await c.delete_json(f"/categories/{cid}"))
             elif ent == "storage_location":

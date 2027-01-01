@@ -42,7 +42,8 @@ services:
       APP_BASE_URL: https://lapka.blinov.monster
       PINTEREST_CLIENT_ID: ${PINTEREST_CLIENT_ID:-}
       PINTEREST_CLIENT_SECRET: ${PINTEREST_CLIENT_SECRET:-}
-      PINTEREST_REDIRECT_URI: ${PINTEREST_REDIRECT_URI:-}
+      # Этот адрес указан в приложении Pinterest. Менять только вместе с ним, иначе вход не сработает
+      PINTEREST_REDIRECT_URI: ${PINTEREST_REDIRECT_URI:-https://studio.blinov.monster/api/v1/pinterest/oauth/callback}
       SMTP_ENABLED: ${SMTP_ENABLED:-false}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-465}

@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from PIL import Image, ImageDraw
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -34,6 +35,7 @@ from app.database.models import (
     WorkStage,
 )
 from app.services.media import process_upload, thumb_name_for
+from app.services.pinterest import delete_board_links
 
 DEMO_PRICES: dict[str, dict[str, Decimal]] = {
     "KZT": {"fabric": Decimal(4500), "pattern": Decimal(2400), "zipper": Decimal(650), "rate": Decimal(3000)},
@@ -354,6 +356,7 @@ def clear_demo_data(db: Session, user: User) -> dict:
         db.execute(delete(Material).where(Material.user_id == user.id, Material.id == mat_id))
 
     if col_id:
+        delete_board_links(db, user.id, col_id)
         db.execute(delete(CollectionItem).where(CollectionItem.user_id == user.id, CollectionItem.collection_id == col_id))
         db.execute(delete(Collection).where(Collection.user_id == user.id, Collection.id == col_id))
 
@@ -367,8 +370,13 @@ def clear_demo_data(db: Session, user: User) -> dict:
             select(MediaAsset).where(MediaAsset.user_id == user.id, MediaAsset.id == mid)
         ).scalar_one_or_none()
         if asset:
+            try:
+                with db.begin_nested():
+                    db.delete(asset)
+                    db.flush()
+            except IntegrityError:
+                continue  # идею с этим фото перенесли в свою доску: фото остаётся
             assets_to_remove.append(asset)
-            db.delete(asset)
 
     s.demo_ids = None
     s.version += 1

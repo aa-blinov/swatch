@@ -1,6 +1,7 @@
 """Streamable HTTP MCP endpoint (/mcp) implementing JSON-RPC 2.0 (stateless)."""
 
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -14,6 +15,7 @@ from app.mcp.oauth import cors_headers, www_authenticate_header
 from app.mcp.tools_catalog import PROMPTS, RESOURCES, TOOLS, render_prompt
 
 mcp_router = APIRouter()
+logger = logging.getLogger("swatch.mcp")
 
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_VERSION = "2025-06-18"
@@ -94,8 +96,13 @@ async def _handle_message(request: Request, raw_token: str, msg: Any) -> dict[st
             return _rpc_ok(msg_id, {"content": content, "isError": False})
         except McpToolError as exc:
             return _rpc_ok(msg_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
-        except Exception as exc:
-            return _rpc_ok(msg_id, {"content": [{"type": "text", "text": f"Внутренняя ошибка: {exc}"}], "isError": True})
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            logger.warning("MCP %s: %s", tname, exc)
+            return _rpc_ok(msg_id, {"content": [{"type": "text", "text": "Проверьте параметры: неверный формат значения"}], "isError": True})
+        except Exception:
+            # Текст исключения может содержать SQL с данными: он остаётся в журнале
+            logger.exception("MCP %s failed", tname)
+            return _rpc_ok(msg_id, {"content": [{"type": "text", "text": "Внутренняя ошибка сервера"}], "isError": True})
 
     if method == "resources/list":
         return _rpc_ok(msg_id, {"resources": RESOURCES})
@@ -196,6 +203,8 @@ async def mcp_post(request: Request, db: Session = Depends(get_db)):
     authed = authenticate_bearer_token(db, raw_token)
     if not authed:
         return _unauthorized(request, error="invalid_token", desc="Invalid, expired, or revoked token")
+    # Инструменты берут свои соединения: держать ещё одно всё время вызова значит исчерпать пул при параллельных запросах
+    db.close()
 
     hdr_ver = (request.headers.get("mcp-protocol-version") or "").strip()
     if hdr_ver and hdr_ver not in SUPPORTED_VERSIONS:

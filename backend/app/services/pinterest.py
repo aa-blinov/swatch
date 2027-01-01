@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -107,6 +107,17 @@ def resolve_redirect_uri(settings: Settings, request_base_url: str) -> str:
         return settings.pinterest_redirect_uri
     base = (settings.app_base_url or request_base_url).rstrip("/")
     return f"{base}/api/v1/pinterest/oauth/callback"
+
+
+def delete_board_links(db: Session, user_id, collection_id) -> None:
+    """Привязки доски вместе с журналом пинов: сама доска удаляется навсегда."""
+    links = select(PinterestBoardLink.id).where(
+        PinterestBoardLink.user_id == user_id, PinterestBoardLink.collection_id == collection_id)
+    db.execute(delete(PinterestSyncedPin).where(PinterestSyncedPin.link_id.in_(links)),
+               execution_options={"synchronize_session": False})
+    db.execute(delete(PinterestBoardLink).where(
+        PinterestBoardLink.user_id == user_id, PinterestBoardLink.collection_id == collection_id),
+               execution_options={"synchronize_session": False})
 
 
 def sanitize_return_to(raw: str | None) -> str:

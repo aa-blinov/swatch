@@ -131,6 +131,7 @@ from app.services.media import media_path, process_upload, thumb_name_for
 from app.services.pinterest import (
     append_query,
     build_authorize_url,
+    delete_board_links,
     exchange_code_for_tokens,
     fetch_boards,
     fetch_public_board_pins,
@@ -461,7 +462,7 @@ def get_settings_ep(db: Session = Depends(get_db), user: User = Depends(get_curr
 
 
 @router.patch("/settings")
-def patch_settings(body: SettingsPatch, db: Session = Depends(get_db),
+def patch_settings(body: SettingsPatch, request: Request, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     s = user.settings
     data = body.model_dump(exclude_unset=True)
@@ -470,6 +471,8 @@ def patch_settings(body: SettingsPatch, db: Session = Depends(get_db),
     else:
         data.pop("display_name", None)
     if "email" in data:
+        # На почту приходит код сброса пароля: токену её менять нельзя, как и сам пароль
+        require_cookie_session(request)
         new_email = _normalize_email(data.pop("email"))
         if new_email and new_email != user.email:
             exists = db.execute(select(User).where(User.email == new_email)).scalar_one_or_none()
@@ -551,7 +554,8 @@ def patch_category(item_id: str, body: NameIn, db: Session = Depends(get_db),
     c.name = name
     if body.parent_id is not None:
         c.parent_id = parent_id
-    c.sort_order = body.sort_order
+    if "sort_order" in body.model_fields_set:
+        c.sort_order = body.sort_order
     c.version += 1
     db.commit()
     return ser(c)
@@ -1213,6 +1217,15 @@ def split_cut_ep(cut_id: str, body: dict, db: Session = Depends(get_db),
     return ser(new_cut)
 
 
+def _ensure_cut_not_reserved(db: Session, user_id: uuid.UUID, cut: FabricCut) -> None:
+    if db.execute(select(StockReservation.id).where(
+        StockReservation.user_id == user_id,
+        StockReservation.cut_id == cut.id,
+        StockReservation.status == "active",
+    ).limit(1)).first():
+        raise err("cut_reserved", "Отрез зарезервирован под изделие, сначала снимите резерв", 409)
+
+
 @router.patch("/fabric-cuts/{cut_id}")
 def patch_cut(cut_id: str, body: CutPatch, db: Session = Depends(get_db),
               user: User = Depends(get_current_user)):
@@ -1225,17 +1238,21 @@ def patch_cut(cut_id: str, body: CutPatch, db: Session = Depends(get_db),
     if "remaining_length_mm" in updates and updates["remaining_length_mm"] is not None:
         if int(updates["remaining_length_mm"]) < 0:
             raise err("invalid_cut", "Остаток длины не может быть отрицательным", 400)
+        if int(updates["remaining_length_mm"]) > cut.length_mm:
+            raise err("invalid_cut", "Остаток не может быть длиннее самого отреза", 400)
         cut.remaining_length_mm = int(updates["remaining_length_mm"])
     if "is_irregular" in updates and updates["is_irregular"] is not None:
         cut.is_irregular = bool(updates["is_irregular"])
     if "description" in updates:
         cut.description = "" if updates["description"] is None else str(updates["description"])
     if "media_id" in updates:
-        cut.media_id = uq(updates["media_id"])
+        cut.media_id = own(db, MediaAsset, user.id, updates["media_id"], "Фото").id if updates["media_id"] else None
     if "status" in updates and updates["status"] is not None:
         st = str(updates["status"]).strip()
         if st not in ("active", "consumed", "archived"):
             raise err("invalid_cut_status", f"Недопустимый статус отреза: {st}", 400)
+        if st != "active":
+            _ensure_cut_not_reserved(db, user.id, cut)
         cut.status = st
     cut.version += 1
     db.commit()
@@ -1246,13 +1263,7 @@ def patch_cut(cut_id: str, body: CutPatch, db: Session = Depends(get_db),
 def delete_cut(cut_id: str, db: Session = Depends(get_db),
                user: User = Depends(get_current_user)):
     cut = own(db, FabricCut, user.id, cut_id, "Отрез")
-    active_res = db.execute(select(StockReservation).where(
-        StockReservation.user_id == user.id,
-        StockReservation.cut_id == cut.id,
-        StockReservation.status == "active",
-    )).scalars().first()
-    if active_res:
-        raise err("cut_reserved", "Отрез зарезервирован под изделие, сначала снимите резерв", 409)
+    _ensure_cut_not_reserved(db, user.id, cut)
     cut.status = "archived"
     cut.version += 1
     db.commit()
@@ -3182,7 +3193,7 @@ def patch_collection_item(item_id: str, it_id: str, body: CollectionItemPatch, d
     if "url" in updates:
         it.url = "" if updates["url"] is None else str(updates["url"])
     if "media_id" in updates:
-        it.media_id = uq(updates["media_id"])
+        it.media_id = own(db, MediaAsset, user.id, updates["media_id"], "Фото").id if updates["media_id"] else None
     if "sort_order" in updates and updates["sort_order"] is not None:
         it.sort_order = int(updates["sort_order"])
     db.commit()
@@ -3324,7 +3335,8 @@ def pinterest_oauth_callback(request: Request, db: Session = Depends(get_db)):
         sess = db.execute(
             select(UserSession).where(UserSession.token_hash == token_hash(sess_cookie))
         ).scalar_one_or_none()
-        if not sess or inv.aware(sess.expires_at) < datetime.now(UTC) or sess.user_id != target_user_id:
+        # Просроченная cookie не мешает: callback приходит на старый домен, где сессия могла давно кончиться
+        if sess and inv.aware(sess.expires_at) >= datetime.now(UTC) and sess.user_id != target_user_id:
             return RedirectResponse(append_query(return_to, {"pinterest": "error"}), status_code=302)
 
     if oauth_error or not code:
@@ -4046,7 +4058,8 @@ def media_content(item_id: str, request: Request, db: Session = Depends(get_db),
         raise err("not_found", "Файл не найден на диске", 404)
     cache_hdr = {"Cache-Control": "private, max-age=31536000, immutable"}
     accel_prefix = get_settings().media_accel_prefix
-    if accel_prefix:
+    # MCP вызывает маршрут внутри процесса, мимо nginx: ему нужны сами байты
+    if accel_prefix and not request.headers.get("x-no-accel"):
         resolved = path.resolve()
         base = get_settings().media_dir.resolve()
         if not resolved.is_relative_to(base):
@@ -4346,13 +4359,7 @@ def _purge_trash_children(db: Session, user_id: uuid.UUID, kind: str, obj) -> No
             )
         ).scalars().all():
             db.delete(ci)
-        for lk in db.execute(
-            select(PinterestBoardLink).where(
-                PinterestBoardLink.user_id == user_id,
-                PinterestBoardLink.collection_id == obj.id,
-            )
-        ).scalars().all():
-            db.delete(lk)
+        delete_board_links(db, user_id, obj.id)
         db.flush()
     elif kind == "order":
         for op in db.execute(

@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -35,7 +35,8 @@ _LOGIN_MAX_FAILS = 10
 def _login_rate_ok(key: str) -> bool:
     now = time.monotonic()
     hits = [t for t in _LOGIN_FAILURES.get(key, ()) if now - t < _LOGIN_WINDOW_S]
-    _LOGIN_FAILURES[key] = hits
+    if not hits:
+        _LOGIN_FAILURES.pop(key, None)
     return len(hits) < _LOGIN_MAX_FAILS
 
 
@@ -93,7 +94,10 @@ def _is_loopback_host(host: str | None) -> bool:
 def _validate_redirect_uri(uri: str) -> bool:
     if not isinstance(uri, str) or not uri or len(uri) > 1024:
         return False
-    p = urlparse(uri)
+    try:
+        p = urlparse(uri)
+    except ValueError:
+        return False
     if p.fragment:
         return False
     if p.scheme == "https" and p.hostname:
@@ -105,7 +109,10 @@ def _redirect_matches(requested: str, registered_list: list[str]) -> bool:
     """Exact match, plus RFC 8252 §7.3 port-agnostic matching for loopback HTTP."""
     if requested in registered_list:
         return True
-    req_p = urlparse(requested)
+    try:
+        req_p = urlparse(requested)
+    except ValueError:
+        return False
     if req_p.scheme == "http" and _is_loopback_host(req_p.hostname):
         for reg in registered_list:
             reg_p = urlparse(reg)
@@ -167,6 +174,8 @@ def _render_consent_page(
 ) -> str:
     esc = html.escape
     app_label = esc(client_name or "MCP-клиент")
+    # Имя клиент выбирает себе сам, поэтому показываем ещё и адрес, куда уйдёт доступ
+    target = esc(urlparse(redirect_uri).hostname or "")
     err_html = f'<div class="err">{esc(error_msg)}</div>' if error_msg else ""
     if signed_in_user:
         user_label = esc(signed_in_user.display_name or signed_in_user.username)
@@ -295,7 +304,7 @@ def _render_consent_page(
 <body>
   <form class="card" method="post" action="/oauth/authorize">
     <h1>Подключить {app_label}?</h1>
-    <p class="sub">Приложение запрашивает доступ к вашей мастерской «Лапка».</p>
+    <p class="sub">Приложение запрашивает доступ к вашей мастерской «Лапка». Доступ получит <strong>{target}</strong>.</p>
     <div class="scope">
       <strong>Права ({esc(scope)}):</strong> чтение и управление мастерской — материалы, партии и отрезы, изделия, таймеры и учёт времени, заказы, клиенты, выкройки, идеи, покупки и аналитика.
     </div>
@@ -376,10 +385,10 @@ async def oauth_register(request: Request, db: Session = Depends(get_db)):
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "invalid_request"}, status_code=400, headers=cors_headers(request))
-    redirect_uris = body.get("redirect_uris")
-    if not isinstance(redirect_uris, list) or not redirect_uris:
+    redirect_uris = body.get("redirect_uris") if isinstance(body, dict) else None
+    if not isinstance(redirect_uris, list) or not 0 < len(redirect_uris) <= 20:
         return JSONResponse(
-            {"error": "invalid_redirect_uri", "error_description": "redirect_uris must be a non-empty list"},
+            {"error": "invalid_redirect_uri", "error_description": "redirect_uris must be a list of 1 to 20 items"},
             status_code=400,
             headers=cors_headers(request),
         )
@@ -642,7 +651,13 @@ async def oauth_token(request: Request, db: Session = Depends(get_db)):
         if not hmac.compare_digest(computed, row.code_challenge):
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=hdrs)
 
-        row.used_at = now
+        # Код одноразовый и при двух одновременных запросах: отметку ставит только один
+        claimed = db.execute(
+            update(McpOAuthCode).where(McpOAuthCode.id == row.id, McpOAuthCode.used_at.is_(None)).values(used_at=now)
+        )
+        if claimed.rowcount != 1:
+            db.rollback()
+            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=hdrs)
         client = db.execute(
             select(McpOAuthClient).where(McpOAuthClient.client_id == client_id)
         ).scalar_one_or_none()

@@ -101,10 +101,11 @@ export function OnboardingDialog({
         /* noop */
       }
       await qc.invalidateQueries({ queryKey: ["me"] });
-      onClose();
     } catch (e) {
       toastError(e, t("common.error"));
     } finally {
+      // Закрываем и без сети, иначе из окна не выйти
+      onClose();
       setBusy(false);
     }
   };

@@ -130,7 +130,8 @@ export function buildOrderIcs(order: AnyRec, currency = "KZT"): string | null {
     "PRODID:-//Lapka//RU",
     "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
-    `UID:order-${order.id}@lapka.blinov.monster`,
+    // Старый домен намеренно: с другим UID уже добавленные в календарь заказы задвоятся
+    `UID:order-${order.id}@studio.blinov.monster`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${formatIcsDate(dt)}`,
     `DTEND;VALUE=DATE:${formatIcsDate(next)}`,
