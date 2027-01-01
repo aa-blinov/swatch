@@ -985,3 +985,74 @@ def test_broken_link_is_not_found(auth_client):
         res = auth_client.get(f"/api/v1/{path}/no-such")
         assert res.status_code == 404, res.text
         assert res.json()["error"]["code"] == "not_found"
+
+
+def test_bootstrap_and_summary_endpoints(auth_client):
+    from datetime import UTC, datetime, timedelta
+
+    m = make_material(auth_client, name="Шёлк для bootstrap", qty="1", unit_cost="5000")
+    p = make_project(auth_client, "Блуза bootstrap")
+    auth_client.post(f"/api/v1/projects/{p['id']}/materials", json={
+        "material_id": m["id"], "planned_qty": "2.5", "unit": "m",
+    })
+    auth_client.post("/api/v1/shopping", json={"name": "Нитки в тон", "qty": 1, "unit": "spool"})
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Просроченный клиент",
+        "status": "in_work",
+        "deadline": (datetime.now(UTC) - timedelta(days=2)).date().isoformat(),
+        "total_price": 30000,
+    })
+    auth_client.post("/api/v1/orders", json={
+        "client_name": "Активный клиент",
+        "status": "confirmed",
+        "deadline": (datetime.now(UTC) + timedelta(days=5)).date().isoformat(),
+        "total_price": 20000,
+    })
+
+    boot = auth_client.get("/api/v1/bootstrap?include_materials=1")
+    assert boot.status_code == 200, boot.text
+    data = boot.json()
+    assert data["me"]["username"]
+    assert isinstance(data["categories"], list)
+    assert data["materials"]["total"] >= 1
+    assert data["orders_summary"] == auth_client.get("/api/v1/orders/summary").json()
+    assert data["orders_summary"]["active"] >= 2
+    assert data["orders_summary"]["overdue"] >= 1
+    assert data["shopping_summary"] == auth_client.get("/api/v1/shopping/summary").json()
+    assert data["shopping_summary"]["count"] >= 2
+
+    slim = auth_client.get("/api/v1/bootstrap?include_materials=0")
+    assert slim.status_code == 200
+    assert slim.json()["materials"] is None
+
+
+def test_media_x_accel_redirect(auth_client, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from app.core.config import get_settings
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (120, 150, 110)).save(buf, format="PNG")
+    up = auth_client.post(
+        "/api/v1/media/upload",
+        files={"file": ("swatch.png", buf.getvalue(), "image/png")},
+    )
+    assert up.status_code == 200, up.text
+    asset = up.json()
+
+    monkeypatch.setenv("MEDIA_ACCEL_PREFIX", "/internal-media")
+    get_settings.cache_clear()
+    try:
+        res = auth_client.get(f"/api/v1/media/{asset['id']}/content")
+        assert res.status_code == 200, res.text
+        assert res.content == b""
+        accel = res.headers.get("x-accel-redirect", "")
+        assert accel.startswith("/internal-media/")
+        assert accel.endswith(f"/{asset['filename']}")
+        assert res.headers.get("cache-control") == "private, max-age=31536000, immutable"
+        assert res.headers.get("content-type", "").startswith(asset["mime"])
+    finally:
+        monkeypatch.delenv("MEDIA_ACCEL_PREFIX", raising=False)
+        get_settings.cache_clear()

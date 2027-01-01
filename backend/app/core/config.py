@@ -7,6 +7,7 @@ class Settings:
     def __init__(self) -> None:
         self.database_url: str = os.getenv("DATABASE_URL", "sqlite:///./swatch.db")
         self.media_dir: Path = Path(os.getenv("MEDIA_DIR", "./media"))
+        self.media_accel_prefix: str = os.getenv("MEDIA_ACCEL_PREFIX", "").rstrip("/")
         self.cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
         self.session_ttl_days: int = int(os.getenv("SESSION_TTL_DAYS", "30"))
         self.max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))

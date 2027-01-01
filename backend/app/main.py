@@ -35,19 +35,21 @@ async def lifespan(_app: FastAPI):
     indexes = (
         "CREATE INDEX IF NOT EXISTS idx_sm_user_mat_type ON stock_movements (user_id, material_id, type)",
         "CREATE INDEX IF NOT EXISTS idx_sm_user_mat_batch ON stock_movements (user_id, material_id, batch_id)",
-        "CREATE INDEX IF NOT EXISTS idx_sr_user_mat_status ON stock_reservations (user_id, material_id, status)",
-        "CREATE INDEX IF NOT EXISTS idx_sr_user_proj_status ON stock_reservations (user_id, project_id, status)",
         "CREATE INDEX IF NOT EXISTS idx_ws_user_proj ON work_sessions (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_ma_owner ON media_assets (user_id, owner_type, owner_id)",
         "CREATE INDEX IF NOT EXISTS idx_op_user_proj ON order_projects (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_pm_user_proj ON project_materials (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_mc_user_proj ON material_consumptions (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_ci_user_col ON collection_items (user_id, collection_id, sort_order)",
-        "CREATE INDEX IF NOT EXISTS idx_mat_user_arch ON materials (user_id, archived)",
-        "CREATE INDEX IF NOT EXISTS idx_proj_user_arch ON projects (user_id, archived, status)",
-        "CREATE INDEX IF NOT EXISTS idx_orders_user_arch ON orders (user_id, archived, created_at)",
-        "CREATE INDEX IF NOT EXISTS idx_sm_user_created ON stock_movements (user_id, created_at)",
-        "CREATE INDEX IF NOT EXISTS idx_ws_user_status ON work_sessions (user_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_sr_user_mat_active ON stock_reservations (user_id, material_id) WHERE status = 'active'",
+        "CREATE INDEX IF NOT EXISTS idx_sr_user_proj_active ON stock_reservations (user_id, project_id) WHERE status = 'active'",
+        "CREATE INDEX IF NOT EXISTS idx_mat_user_active ON materials (user_id, created_at DESC) WHERE NOT archived",
+        "CREATE INDEX IF NOT EXISTS idx_proj_user_active ON projects (user_id, status, created_at DESC) WHERE NOT archived",
+        "CREATE INDEX IF NOT EXISTS idx_orders_user_active ON orders (user_id, status, deadline) WHERE NOT archived",
+        "CREATE INDEX IF NOT EXISTS idx_ci_feed_active ON collection_items (user_id, collection_id, sort_order) WHERE NOT archived AND kind = 'media'",
+        "CREATE INDEX IF NOT EXISTS idx_sm_user_created_desc ON stock_movements (user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_ws_user_active ON work_sessions (user_id) WHERE status IN ('running', 'paused')",
+        "CREATE INDEX IF NOT EXISTS idx_shop_user_needed ON shopping_items (user_id) WHERE NOT archived AND status != 'purchased'",
     )
     with engine.begin() as conn:
         for ddl in indexes:

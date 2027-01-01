@@ -55,6 +55,8 @@ def projects_cost_bulk(
     preloaded_expenses: list[ProjectExpense] | None = None,
     preloaded_patterns: list[ProjectPattern] | None = None,
     preloaded_materials: dict[uuid.UUID, Material] | None = None,
+    preloaded_reservations: list[StockReservation] | None = None,
+    preloaded_batches: list[MaterialBatch] | None = None,
 ) -> dict[uuid.UUID, dict]:
     if not projects:
         return {}
@@ -106,6 +108,16 @@ def projects_cost_bulk(
         for pp in preloaded_patterns:
             if pp.project_id in proj_set:
                 pat_by_proj[pp.project_id].append(pp)
+    if preloaded_reservations is not None:
+        for res in preloaded_reservations:
+            if res.project_id in proj_set and res.status == "active":
+                res_by_proj[res.project_id].append(res)
+                if res.project_material_id and res.batch_id:
+                    res_by_pm[res.project_material_id].append(res)
+                if res.material_id:
+                    mat_ids.add(res.material_id)
+                if res.batch_id:
+                    batch_ids.add(res.batch_id)
 
     if use_user_scan:
         if preloaded_pms is None:
@@ -134,20 +146,21 @@ def projects_cost_bulk(
             for pp in db.execute(select(ProjectPattern).where(ProjectPattern.user_id == user_id)).scalars().all():
                 if pp.project_id in proj_set:
                     pat_by_proj[pp.project_id].append(pp)
-        for res in db.execute(
-            select(StockReservation).where(
-                StockReservation.user_id == user_id,
-                StockReservation.status == "active",
-            )
-        ).scalars().all():
-            if res.project_id in proj_set:
-                res_by_proj[res.project_id].append(res)
-                if res.project_material_id and res.batch_id:
-                    res_by_pm[res.project_material_id].append(res)
-                if res.material_id:
-                    mat_ids.add(res.material_id)
-                if res.batch_id:
-                    batch_ids.add(res.batch_id)
+        if preloaded_reservations is None:
+            for res in db.execute(
+                select(StockReservation).where(
+                    StockReservation.user_id == user_id,
+                    StockReservation.status == "active",
+                )
+            ).scalars().all():
+                if res.project_id in proj_set:
+                    res_by_proj[res.project_id].append(res)
+                    if res.project_material_id and res.batch_id:
+                        res_by_pm[res.project_material_id].append(res)
+                    if res.material_id:
+                        mat_ids.add(res.material_id)
+                    if res.batch_id:
+                        batch_ids.add(res.batch_id)
     else:
         for chunk in _chunked(proj_ids, 400):
             if preloaded_pms is None:
@@ -171,20 +184,21 @@ def projects_cost_bulk(
             if preloaded_patterns is None:
                 for pp in db.execute(select(ProjectPattern).where(ProjectPattern.project_id.in_(chunk))).scalars().all():
                     pat_by_proj[pp.project_id].append(pp)
-            for res in db.execute(
-                select(StockReservation).where(
-                    StockReservation.user_id == user_id,
-                    StockReservation.project_id.in_(chunk),
-                    StockReservation.status == "active",
-                )
-            ).scalars().all():
-                res_by_proj[res.project_id].append(res)
-                if res.project_material_id and res.batch_id:
-                    res_by_pm[res.project_material_id].append(res)
-                if res.material_id:
-                    mat_ids.add(res.material_id)
-                if res.batch_id:
-                    batch_ids.add(res.batch_id)
+            if preloaded_reservations is None:
+                for res in db.execute(
+                    select(StockReservation).where(
+                        StockReservation.user_id == user_id,
+                        StockReservation.project_id.in_(chunk),
+                        StockReservation.status == "active",
+                    )
+                ).scalars().all():
+                    res_by_proj[res.project_id].append(res)
+                    if res.project_material_id and res.batch_id:
+                        res_by_pm[res.project_material_id].append(res)
+                    if res.material_id:
+                        mat_ids.add(res.material_id)
+                    if res.batch_id:
+                        batch_ids.add(res.batch_id)
 
     mat_map: dict[uuid.UUID, Material] = dict(preloaded_materials) if preloaded_materials else {}
     batch_map: dict[uuid.UUID, MaterialBatch] = {}
@@ -195,15 +209,29 @@ def projects_cost_bulk(
     for chunk in _chunked(missing_mat_ids, 400):
         for m in db.execute(select(Material).where(Material.id.in_(chunk))).scalars().all():
             mat_map[m.id] = m
-    for chunk in _chunked(mat_id_list, 400):
-        for b in db.execute(
-            select(MaterialBatch)
-            .where(MaterialBatch.user_id == user_id, MaterialBatch.material_id.in_(chunk))
-            .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
-        ).scalars().all():
-            batch_map[b.id] = b
-            if b.unit_cost is not None and b.material_id not in fifo_cost_by_mat:
-                fifo_cost_by_mat[b.material_id] = batch_unit_cost(b)
+    if preloaded_batches is not None:
+        sorted_batches = sorted(
+            preloaded_batches,
+            key=lambda b: (
+                b.purchased_at.timestamp() if b.purchased_at else 0.0,
+                b.created_at.timestamp() if b.created_at else 0.0,
+            ),
+        )
+        for b in sorted_batches:
+            if b.material_id in mat_ids or b.id in batch_ids:
+                batch_map[b.id] = b
+                if b.unit_cost is not None and b.material_id not in fifo_cost_by_mat:
+                    fifo_cost_by_mat[b.material_id] = batch_unit_cost(b)
+    else:
+        for chunk in _chunked(mat_id_list, 400):
+            for b in db.execute(
+                select(MaterialBatch)
+                .where(MaterialBatch.user_id == user_id, MaterialBatch.material_id.in_(chunk))
+                .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)
+            ).scalars().all():
+                batch_map[b.id] = b
+                if b.unit_cost is not None and b.material_id not in fifo_cost_by_mat:
+                    fifo_cost_by_mat[b.material_id] = batch_unit_cost(b)
 
     missing_batch_ids = [bid for bid in batch_ids if bid not in batch_map]
     for chunk in _chunked(missing_batch_ids, 400):

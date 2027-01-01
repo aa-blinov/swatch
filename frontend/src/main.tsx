@@ -5,9 +5,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 
-import { prefetchRoute, router } from "./app/router";
+import { prefetchRoute, preloadRouteChunk, router } from "./app/router";
 import { get } from "./lib/api";
 import { offerUpdate } from "./lib/appUpdate";
+import { startBootstrap } from "./lib/bootstrap";
 import i18n from "./lib/i18n";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
@@ -23,36 +24,12 @@ if (hasSessionHint) restoreQueryCache(queryClient);
 keepQueryCache(queryClient);
 if (hasSessionHint && initialPath !== "/login") {
   const initialSearch = new URLSearchParams(window.location.search);
-  void queryClient.prefetchQuery({
-    queryKey: ["me"],
-    queryFn: () => get("/api/v1/auth/me"),
-    staleTime: 5 * 60_000,
-  });
-  void queryClient.prefetchQuery({
-    queryKey: ["active-session"],
-    queryFn: () => get("/api/v1/work-sessions/active"),
-    staleTime: 30_000,
-  });
-  void queryClient.prefetchQuery({
-    queryKey: ["orders", "", "", "", "deadline"],
-    queryFn: () => get("/api/v1/orders?page_size=100&sort=deadline"),
-    staleTime: 60_000,
-  });
+  void startBootstrap(queryClient, initialPath === "/").catch(() => {});
   const matMatch = initialPath.match(/^\/materials\/([^/]+)$/);
   const projMatch = initialPath.match(/^\/projects\/([^/]+)$/);
   const colMatch = initialPath.match(/^\/collections\/([^/]+)$/);
   if (initialPath === "/") {
-    prefetchRoute("/");
-    void queryClient.prefetchQuery({
-      queryKey: ["categories"],
-      queryFn: () => get("/api/v1/categories"),
-      staleTime: 60_000,
-    });
-    void queryClient.prefetchQuery({
-      queryKey: ["shopping"],
-      queryFn: () => get("/api/v1/shopping"),
-      staleTime: 60_000,
-    });
+    preloadRouteChunk("/");
   } else if (matMatch) {
     prefetchRoute("/materials/$id");
     void queryClient.prefetchQuery({

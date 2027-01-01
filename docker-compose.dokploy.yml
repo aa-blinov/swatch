@@ -33,6 +33,7 @@ services:
     environment: &backend-env
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-swatch}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-swatch}
       MEDIA_DIR: /data/media
+      MEDIA_ACCEL_PREFIX: /internal-media
       AUTO_BACKUP_DIR: /data/backups
       OFFSITE_BACKUP_ENABLED: ${OFFSITE_BACKUP_ENABLED:-true}
       OFFSITE_BACKUP_BUCKET: ${OFFSITE_BACKUP_BUCKET:-swatch-backups}
@@ -126,6 +127,7 @@ services:
     volumes:
       - web:/srv/web:ro
       - api-run:/run/api:ro
+      - media:/data/media:ro
     networks:
       - swatch-internal
       - dokploy-network

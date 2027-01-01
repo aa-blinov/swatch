@@ -44,6 +44,7 @@ import { lazyNow } from "../lib/lazyNow";
 import { prefetchRoute, scheduleIdlePrefetch } from "../app/router";
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
 import { get, type AnyRec } from "../lib/api";
+import { coalesceBootstrap } from "../lib/bootstrap";
 import { setCurrency } from "../lib/currency";
 import { clock } from "../lib/format";
 import { toast, toastError, useMe, useStages } from "../lib/hooks";
@@ -258,25 +259,18 @@ export function AppShell() {
   });
 
   const ordersSummary = useQuery({
-    queryKey: ["orders", "", "", "", "deadline"],
-    queryFn: () => get<AnyRec>("/api/v1/orders?page_size=100&sort=deadline"),
+    queryKey: ["orders", "summary"],
+    queryFn: () =>
+      coalesceBootstrap(
+        (d) => d.orders_summary,
+        () => get<{ active: number; overdue: number }>("/api/v1/orders/summary"),
+      ),
     enabled: !!me.data,
     staleTime: 60_000,
   });
 
-  const { activeOrdersCount, overdueOrdersCount } = useMemo(() => {
-    const list: AnyRec[] = ordersSummary.data?.items || [];
-    const active = list.filter(
-      (o) => !o.archived && ["new", "confirmed", "waiting_materials", "in_work", "ready"].includes(o.status),
-    );
-    const overdue = active.filter((o) => {
-      if (!o.deadline) return false;
-      const d = new Date(o.deadline);
-      d.setHours(23, 59, 59, 999);
-      return d.getTime() < Date.now();
-    });
-    return { activeOrdersCount: active.length, overdueOrdersCount: overdue.length };
-  }, [ordersSummary.data]);
+  const activeOrdersCount = ordersSummary.data?.active ?? 0;
+  const overdueOrdersCount = ordersSummary.data?.overdue ?? 0;
 
   const navValue = useMemo(() => {
     if (pathname === "/" || pathname.startsWith("/materials")) return "materials";

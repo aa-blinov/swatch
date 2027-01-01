@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError, get } from "../../lib/api";
+import { coalesceBootstrap } from "../../lib/bootstrap";
 import {
   loadLocalTimer,
   pendingOutboxCount,
@@ -26,7 +27,11 @@ export function useActiveSession() {
   const qc = useQueryClient();
   const server = useQuery({
     queryKey: ["active-session"],
-    queryFn: () => get<TimerSnapshot | null>("/api/v1/work-sessions/active"),
+    queryFn: () =>
+      coalesceBootstrap(
+        (d) => (d.active_session ?? null) as TimerSnapshot | null,
+        () => get<TimerSnapshot | null>("/api/v1/work-sessions/active"),
+      ),
     refetchInterval: 30000,
     retry: false,
   });

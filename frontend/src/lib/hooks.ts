@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { get, type AnyRec } from "./api";
+import { coalesceBootstrap } from "./bootstrap";
 
 export function useMe() {
   return useQuery({
     queryKey: ["me"],
-    queryFn: () => get<AnyRec>("/api/v1/auth/me"),
+    queryFn: () => coalesceBootstrap((d) => d.me, () => get<AnyRec>("/api/v1/auth/me")),
     retry: false,
   });
 }
@@ -14,7 +15,7 @@ export function useMe() {
 export function useCategories() {
   return useQuery({
     queryKey: ["categories"],
-    queryFn: () => get<AnyRec[]>("/api/v1/categories"),
+    queryFn: () => coalesceBootstrap((d) => d.categories, () => get<AnyRec[]>("/api/v1/categories")),
   });
 }
 

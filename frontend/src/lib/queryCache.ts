@@ -14,6 +14,8 @@ const KEEP = new Set([
   '["materials","page_size=48&sort=created_desc"]',
   '["projects","","",false]',
   '["orders","","","","deadline"]',
+  '["orders","summary"]',
+  '["shopping","summary"]',
   '["collections"]',
   '["collections-feed","",""]',
   '["analytics","/api/v1/analytics?period=month"]',

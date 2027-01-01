@@ -47,6 +47,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { get, type AnyRec } from "../../lib/api";
+import { coalesceBootstrap } from "../../lib/bootstrap";
 import { currencySymbol } from "../../lib/currency";
 import { MATERIAL_TYPES, UNITS, money, num, unitFor } from "../../lib/format";
 import { useCategories, usePersistentState } from "../../lib/hooks";
@@ -118,15 +119,26 @@ export function MaterialsPage() {
   const query = useInfiniteQuery({
     queryKey: ["materials", queryParamsStr],
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => get<AnyRec>(`/api/v1/materials?${queryParamsStr}&page=${pageParam}`),
+    queryFn: ({ pageParam }) =>
+      queryParamsStr === "page_size=48&sort=created_desc" && pageParam === 1
+        ? coalesceBootstrap(
+            (d) => (d.materials ?? undefined) as AnyRec | undefined,
+            () => get<AnyRec>(`/api/v1/materials?${queryParamsStr}&page=${pageParam}`),
+            true,
+          )
+        : get<AnyRec>(`/api/v1/materials?${queryParamsStr}&page=${pageParam}`),
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((sum, pg) => sum + ((pg.items || []) as AnyRec[]).length, 0);
       return loaded < Number(lastPage.total || 0) ? Number(lastPage.page || allPages.length) + 1 : undefined;
     },
   });
   const shoppingQuery = useQuery({
-    queryKey: ["shopping"],
-    queryFn: () => get<AnyRec>("/api/v1/shopping"),
+    queryKey: ["shopping", "summary"],
+    queryFn: () =>
+      coalesceBootstrap(
+        (d) => d.shopping_summary,
+        () => get<{ count: number }>("/api/v1/shopping/summary"),
+      ),
   });
 
   const items: AnyRec[] = useMemo(
@@ -139,9 +151,7 @@ export function MaterialsPage() {
     () => (categories.data || []).filter((c: AnyRec) => !c.parent_id),
     [categories.data],
   );
-  const shoppingCount =
-    ((shoppingQuery.data?.deficit || []) as AnyRec[]).length +
-    ((shoppingQuery.data?.items || []) as AnyRec[]).filter((i) => i.status !== "purchased").length;
+  const shoppingCount = shoppingQuery.data?.count ?? 0;
 
   const activeFilterCount =
     (categoryId ? 1 : 0) +

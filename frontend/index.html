@@ -32,7 +32,28 @@
     </style>
   </head>
   <body>
-    <div id="root"><div class="sw-s" role="img" aria-label="Мастерская Анастасии Сомовой"><div class="sw-m"><div class="sw-sp" aria-hidden="true"><svg class="sw-p1" viewBox="0 0 24 24"><path d="M12 2 Q13.5 10.5 22 12 Q13.5 13.5 12 22 Q10.5 13.5 2 12 Q10.5 10.5 12 2 Z" fill="#DFAF45"/></svg><svg class="sw-p2" viewBox="0 0 24 24"><path d="M12 20.3c-.3 0-.6-.1-.8-.3C6.2 15.8 3 12.9 3 9.2 3 6.5 5.1 4.5 7.7 4.5c1.6 0 3.1.8 4.3 2.1 1.2-1.3 2.7-2.1 4.3-2.1 2.6 0 4.7 2 4.7 4.7 0 3.7-3.2 6.6-8.2 10.8-.2.2-.5.3-.8.3z" fill="#C9644A"/></svg><svg class="sw-p3" viewBox="0 0 24 24"><path d="M12 2 Q13.5 10.5 22 12 Q13.5 13.5 12 22 Q10.5 13.5 2 12 Q10.5 10.5 12 2 Z" fill="#B87D36"/></svg></div><div class="sw-c"><div class="sw-r"><img class="sw-b" src="/mascot/cat-body.webp" alt="" /><img class="sw-t" src="/mascot/cat-tail.webp" alt="" /><img class="sw-bl" src="/mascot/cat-blink.webp" alt="" /></div></div></div></div></div>
+    <div id="root"><div class="sw-s" role="img" aria-label="Мастерская Анастасии Сомовой"><div class="sw-m"><div class="sw-sp" aria-hidden="true"><svg class="sw-p1" viewBox="0 0 24 24"><path d="M12 2 Q13.5 10.5 22 12 Q13.5 13.5 12 22 Q10.5 13.5 2 12 Q10.5 10.5 12 2 Z" fill="#DFAF45"/></svg><svg class="sw-p2" viewBox="0 0 24 24"><path d="M12 20.3c-.3 0-.6-.1-.8-.3C6.2 15.8 3 12.9 3 9.2 3 6.5 5.1 4.5 7.7 4.5c1.6 0 3.1.8 4.3 2.1 1.2-1.3 2.7-2.1 4.3-2.1 2.6 0 4.7 2 4.7 4.7 0 3.7-3.2 6.6-8.2 10.8-.2.2-.5.3-.8.3z" fill="#C9644A"/></svg><svg class="sw-p3" viewBox="0 0 24 24"><path d="M12 2 Q13.5 10.5 22 12 Q13.5 13.5 12 22 Q10.5 13.5 2 12 Q10.5 10.5 12 2 Z" fill="#B87D36"/></svg></div><div class="sw-c"><div class="sw-r"><img class="sw-b" data-src="/mascot/cat-body.webp" alt="" /><img class="sw-t" data-src="/mascot/cat-tail.webp" alt="" /><img class="sw-bl" data-src="/mascot/cat-blink.webp" alt="" /></div></div></div></div></div>
+    <script>
+      (function () {
+        try {
+          var s = document.querySelector(".sw-s");
+          var m = localStorage.getItem("swatch-theme-mode");
+          if (s && m === "dark") s.style.background = "#18120D";
+          else if (s && m === "light") s.style.background = "#FEF1E8";
+          var warm =
+            /(?:^|;\s*)swatch_csrf=/.test(document.cookie) &&
+            !!localStorage.getItem("swatch.query-cache") &&
+            location.pathname !== "/login";
+          if (!warm) {
+            document.querySelectorAll("#root img[data-src]").forEach(function (img) {
+              img.setAttribute("src", img.getAttribute("data-src"));
+            });
+          } else if (s) {
+            s.innerHTML = "";
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

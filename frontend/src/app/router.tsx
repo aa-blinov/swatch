@@ -15,6 +15,7 @@ import { AppShell } from "../components/AppShell";
 import { BrandLoader } from "../components/BrandLoader";
 import { LoadFailed } from "../components/LoadFailed";
 import { ApiError, get } from "../lib/api";
+import { coalesceBootstrap } from "../lib/bootstrap";
 import i18n from "../lib/i18n";
 import { preloadImageBatch } from "../lib/imagePreload";
 import { queryClient } from "../lib/query-client";
@@ -29,6 +30,27 @@ const loaders = {
   projectDetail: () => import("../features/projects/ProjectDetailPage"),
   profile: () => import("../features/profile/ProfilePage"),
 };
+
+export function preloadRouteChunk(target: string) {
+  if (target === "/") {
+    void loaders.materials();
+  } else if (target === "/login") {
+    void loaders.login();
+  } else if (target === "/materials/$id") {
+    void loaders.materialDetail();
+  } else if (target === "/collections" || target === "/collections/$id") {
+    void loaders.collections();
+  } else if (target === "/projects") {
+    void loaders.projects();
+  } else if (target === "/projects/$id") {
+    void loaders.projectDetail();
+  } else if (target === "/orders") {
+    void loaders.projects();
+    void loaders.orders();
+  } else if (target === "/profile") {
+    void loaders.profile();
+  }
+}
 
 export function prefetchRoute(target: string) {
   if (target === "/login") {
@@ -147,7 +169,7 @@ async function requireAuth() {
   try {
     await queryClient.fetchQuery({
       queryKey: ["me"],
-      queryFn: () => get("/api/v1/auth/me"),
+      queryFn: () => coalesceBootstrap((d) => d.me, () => get("/api/v1/auth/me")),
       staleTime: AUTH_TTL,
     });
   } catch (e) {
