@@ -449,15 +449,25 @@ export function MaterialsPage() {
                   </Stack>
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+              <Stack
+                direction={{ xs: "column-reverse", sm: "row" }}
+                spacing={1}
+                justifyContent="flex-end"
+                flexWrap="wrap"
+                useFlexGap
+              >
                 <Button
                   variant="outlined"
                   onClick={() => void navigate({ to: "/projects", search: { tab: "orders", add: "order" } as never })}
-                  sx={{ whiteSpace: "nowrap" }}
+                  sx={{ whiteSpace: "nowrap", width: { xs: "100%", sm: "auto" } }}
                 >
                   {t("Принять заказ")}
                 </Button>
-                <Button variant="contained" onClick={() => openAdd.current()} sx={{ whiteSpace: "nowrap" }}>
+                <Button
+                  variant="contained"
+                  onClick={() => openAdd.current()}
+                  sx={{ whiteSpace: "nowrap", width: { xs: "100%", sm: "auto" } }}
+                >
                   {t("Добавить первую ткань")}
                 </Button>
               </Stack>
@@ -583,7 +593,7 @@ export function MaterialsPage() {
                               : "",
                           ]
                             .filter(Boolean)
-                            .join(" · ");
+                            .join(", ");
                           return sub ? (
                             <Typography variant="caption" className="tabular-nums" color="text.secondary" noWrap sx={{ display: "block", mt: 0.25 }}>
                               {sub}

@@ -1671,7 +1671,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     },
                   });
                 }}
-                sx={{ color: "#fff", borderColor: "rgba(255,255,255,0.45)", "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.12)" } }}
+                sx={{
+                  color: "#fff",
+                  bgcolor: "rgba(255,255,255,0.16)",
+                  borderColor: "rgba(255,255,255,0.45)",
+                  "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.24)" },
+                }}
               >
                 {t("Удалить")}
               </Button>

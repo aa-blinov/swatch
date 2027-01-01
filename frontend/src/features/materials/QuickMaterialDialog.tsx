@@ -478,10 +478,10 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                       if (next) setPriceMode(next);
                     }}
                   >
-                    <ToggleButton value="unit" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
+                    <ToggleButton value="unit" sx={{ minHeight: 36, px: 1.5, fontSize: "0.75rem" }}>
                       {t("За единицу")}
                     </ToggleButton>
-                    <ToggleButton value="total" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
+                    <ToggleButton value="total" sx={{ minHeight: 36, px: 1.5, fontSize: "0.75rem" }}>
                       {t("Общая")}
                     </ToggleButton>
                   </ToggleButtonGroup>

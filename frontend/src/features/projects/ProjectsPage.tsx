@@ -476,7 +476,7 @@ export function ProjectsPage() {
                   p.total_work_seconds ? durationRu(p.total_work_seconds) : "",
                 ]
                   .filter(Boolean)
-                  .join(" · ");
+                  .join(", ");
                 const orderDeadlineShort = p.order_deadline
                   ? dateRu(p.order_deadline).replace(/\s*\d{4}\s*г\.?$/, "")
                   : "";
@@ -594,7 +594,7 @@ export function ProjectsPage() {
                           {p.order_client_name && (
                             <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
                               {p.order_client_name}
-                              {orderDeadlineShort ? ` · ${orderDeadlineShort}` : ""}
+                              {orderDeadlineShort ? `, ${orderDeadlineShort}` : ""}
                             </Typography>
                           )}
                         </Stack>

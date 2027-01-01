@@ -757,7 +757,7 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в WhatsApp")}
-                                sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32, my: -0.5, color: theme.md3.success }}
+                                sx={{ width: 36, height: 36, minWidth: 36, minHeight: 36, my: -0.5, color: theme.md3.success }}
                               >
                                 <ChatOutlinedIcon sx={{ fontSize: 17 }} />
                               </IconButton>
@@ -770,7 +770,7 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в Telegram")}
-                                sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32, my: -0.5, color: theme.palette.primary.main }}
+                                sx={{ width: 36, height: 36, minWidth: 36, minHeight: 36, my: -0.5, color: theme.palette.primary.main }}
                               >
                                 <SendOutlinedIcon sx={{ fontSize: 17 }} />
                               </IconButton>
@@ -813,7 +813,7 @@ export function OrdersSection({
                     {isOverdue(o) ? (
                       <Chip
                         size="small"
-                        label={`${t("orders.overdue")}${o.deadline ? ` · ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
+                        label={`${t("orders.overdue")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
                           height: 26,
                           fontSize: "0.75rem",
@@ -826,7 +826,7 @@ export function OrdersSection({
                     ) : isDueSoon(o) ? (
                       <Chip
                         size="small"
-                        label={`${t("orders.dueSoon")}${o.deadline ? ` · ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
+                        label={`${t("orders.dueSoon")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
                           height: 26,
                           fontSize: "0.75rem",
@@ -865,7 +865,7 @@ export function OrdersSection({
                         mt: 0.75,
                         px: 0,
                         py: 0,
-                        minHeight: 32,
+                        minHeight: 36,
                         minWidth: 0,
                         alignSelf: "flex-start",
                         fontSize: "0.8125rem",
@@ -960,7 +960,7 @@ export function OrdersSection({
                             variant="outlined"
                             size="small"
                             onClick={() => openMoney(o)}
-                            sx={{ minHeight: 34, px: 1.75, fontSize: "0.8125rem", flexShrink: 0, whiteSpace: "nowrap" }}
+                            sx={{ minHeight: 36, px: 1.75, fontSize: "0.8125rem", flexShrink: 0, whiteSpace: "nowrap" }}
                           >
                             {t("Оплата")}
                           </Button>

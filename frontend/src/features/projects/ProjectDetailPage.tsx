@@ -2004,7 +2004,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         setEditOpen(true);
                       }}
                       sx={{
-                        minHeight: 34,
+                        minHeight: 36,
                         px: 1.25,
                         fontSize: "0.75rem",
                         whiteSpace: "nowrap",
@@ -3065,16 +3065,20 @@ export function ProjectDetailPage({ id }: { id: string }) {
             .filter((pm: AnyRec) => pm.material_id)
             .map((pm: AnyRec) => {
               const outOfStock = Number(pm.actual_qty || 0) <= 0;
+              const unit = UNITS[pm.unit] || pm.unit;
               return (
                 <TextField
                   key={pm.id}
-                  label={`${pm.material_name}, ${UNITS[pm.unit] || pm.unit}`}
+                  label={`${pm.material_name}, ${unit}`}
                   value={completeQtys[pm.id] || ""}
                   onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })}
                   helperText={
                     outOfStock
                       ? t("Нет в наличии — списание пропущено")
-                      : t("План {{qty}}, уже списано {{used}}", { qty: num(pm.planned_qty), used: num(consumedByPm[pm.id] || 0) })
+                      : t("План {{qty}}, уже списано {{used}}", {
+                          qty: `${num(pm.planned_qty)} ${unit}`,
+                          used: `${num(consumedByPm[pm.id] || 0)} ${unit}`,
+                        })
                   }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
                   fullWidth

@@ -102,8 +102,11 @@ export function OnboardingDialog({
       title={t("onboarding.title")}
       maxWidth="sm"
       footer={
-        <Stack spacing={1}>
-          <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+        <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap>
+          <Button variant="text" size="small" color="inherit" onClick={dismiss} sx={{ minHeight: 36, whiteSpace: "nowrap" }}>
+            {t("onboarding.skip")}
+          </Button>
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" useFlexGap sx={{ ml: "auto" }}>
             <Button
               variant="outlined"
               onClick={() => {
@@ -118,9 +121,6 @@ export function OnboardingDialog({
               {current.cta}
             </Button>
           </Stack>
-          <Button variant="text" size="small" color="inherit" onClick={dismiss} sx={{ alignSelf: "flex-end" }}>
-            {t("onboarding.skip")}
-          </Button>
         </Stack>
       }
     >

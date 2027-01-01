@@ -1461,7 +1461,7 @@ function PatternsTab() {
           {visiblePatterns.map((p) => {
             const pdfUrl = p.pdf_media_url || (p.primary_media_kind === "pdf" ? p.primary_media_content_url : null);
             const hasCover = Boolean(p.primary_media_url && p.primary_media_kind !== "pdf");
-            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" · ");
+            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(", ");
             return (
               <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
                 <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>

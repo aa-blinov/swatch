@@ -198,10 +198,10 @@ export function LoginPage() {
           aria-label={t("settings.language")}
           sx={flatToggleSx}
         >
-          <ToggleButton value="ru" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
+          <ToggleButton value="ru" sx={{ minHeight: 36, px: 1.5, fontSize: "0.75rem" }}>
             RU
           </ToggleButton>
-          <ToggleButton value="en" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
+          <ToggleButton value="en" sx={{ minHeight: 36, px: 1.5, fontSize: "0.75rem" }}>
             EN
           </ToggleButton>
         </ToggleButtonGroup>

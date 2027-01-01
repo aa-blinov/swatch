@@ -1617,7 +1617,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                               title={t("Создать изделие")}
                               disabled={creatingItemId === it.id}
                               onClick={() => void createProjectFromItem(it.id)}
-                              sx={{ minWidth: 34, minHeight: 34 }}
+                              sx={{ minWidth: 36, minHeight: 36 }}
                             >
                               <ContentCutOutlinedIcon fontSize="small" />
                             </IconButton>
@@ -1626,7 +1626,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                             size="small"
                             aria-label={t("Действия с элементом")}
                             onClick={(e) => setItemMenu({ anchor: e.currentTarget, idx, id: it.id, url: it.url, kind: it.kind })}
-                            sx={{ minWidth: 34, minHeight: 34, mr: -0.5 }}
+                            sx={{ minWidth: 36, minHeight: 36, mr: -0.5 }}
                           >
                             <MoreVertIcon fontSize="small" />
                           </IconButton>

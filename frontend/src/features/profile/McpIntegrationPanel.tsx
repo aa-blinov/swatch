@@ -220,7 +220,11 @@ export function McpIntegrationPanel() {
             <Typography variant="body2" sx={{ fontWeight: 600 }}>
               {t("mcp.copyNowTitle")}
             </Typography>
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack
+              direction={{ xs: "column", sm: "row" }}
+              spacing={1}
+              alignItems={{ xs: "stretch", sm: "center" }}
+            >
               <Typography
                 variant="caption"
                 sx={{
@@ -238,7 +242,7 @@ export function McpIntegrationPanel() {
                 variant="outlined"
                 startIcon={<ContentCopyOutlinedIcon sx={{ fontSize: 16 }} />}
                 onClick={() => void copyText(created.token, t("mcp.copied"), t("mcp.copyFailed"))}
-                sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                sx={{ flexShrink: 0, whiteSpace: "nowrap", alignSelf: { xs: "flex-start", sm: "center" } }}
               >
                 {t("mcp.copy")}
               </Button>
@@ -301,8 +305,8 @@ export function McpIntegrationPanel() {
                     color="text.secondary"
                     sx={{ display: "block", mt: 0.25 }}
                   >
-                    {tok.token_prefix}… · {t("mcp.createdAt")} {tok.created_at ? dateRu(tok.created_at) : "—"}
-                    {tok.last_used_at ? ` · ${t("mcp.lastUsedAt")} ${dateRu(tok.last_used_at)}` : ""}
+                    {tok.token_prefix}…, {t("mcp.createdAt")} {tok.created_at ? dateRu(tok.created_at) : "—"}
+                    {tok.last_used_at ? `, ${t("mcp.lastUsedAt")} ${dateRu(tok.last_used_at)}` : ""}
                   </Typography>
                 </Box>
                 <Button

@@ -52,3 +52,12 @@ test("недельной давности не показываем", () => {
   restoreQueryCache(next);
   expect(next.getQueryData(["me"])).toBeUndefined();
 });
+
+test("восстановленный кэш сразу помечен устаревшим для фоновой сверки с сервером", () => {
+  saveQueryCache(filled());
+  const next = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+  restoreQueryCache(next);
+  expect(next.getQueryData(LIST)).toEqual({ pages: [{ items: [1] }], pageParams: [1] });
+  expect(next.getQueryCache().find({ queryKey: LIST })?.isStale()).toBe(true);
+  expect(next.getQueryCache().find({ queryKey: ["me"] })?.isStale()).toBe(true);
+});

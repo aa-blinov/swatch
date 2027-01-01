@@ -598,6 +598,20 @@ def test_category_tree_order_and_movement_names(auth_client):
     assert any(mv["material_id"] == m["id"] and mv["material_name"] == "Вельвет синий" for mv in mvs)
 
 
+def test_category_duplicate_rejected(auth_client):
+    dup = auth_client.post("/api/v1/categories", json={"name": "фурнитура"})
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "category_exists"
+
+    created = auth_client.post("/api/v1/categories", json={"name": "Кожа"})
+    assert created.status_code == 200
+    cid = created.json()["id"]
+
+    # Patching self with same name is allowed; renaming to existing sibling is 409
+    assert auth_client.patch(f"/api/v1/categories/{cid}", json={"name": "Кожа"}).status_code == 200
+    assert auth_client.patch(f"/api/v1/categories/{cid}", json={"name": "Нитки"}).status_code == 409
+
+
 def test_consume_auto_decrements_single_cut_and_analytics_no_fake_profit(auth_client):
     m = make_material(auth_client, name="Твид одного отреза", qty="2", unit_cost="3000")
     p = make_project(auth_client, "Жилет")

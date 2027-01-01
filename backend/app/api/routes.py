@@ -504,10 +504,34 @@ def list_categories(db: Session = Depends(get_db), user: User = Depends(get_curr
     return [ser(r) for r in ordered]
 
 
+def _check_category_duplicate(
+    db: Session,
+    user_id: uuid.UUID,
+    name: str,
+    parent_id: uuid.UUID | None,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    target = name.casefold()
+    stmt = select(Category.id, Category.name).where(
+        Category.user_id == user_id,
+        ~Category.archived,
+        Category.parent_id == parent_id,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Category.id != exclude_id)
+    for _cid, existing_name in db.execute(stmt).all():
+        if existing_name.casefold() == target:
+            raise err("category_exists", "Такая категория уже существует", 409)
+
+
 @router.post("/categories")
 def create_category(body: NameIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    c = Category(user_id=user.id, name=body.name.strip(), parent_id=uq(body.parent_id),
-                 sort_order=body.sort_order)
+    name = body.name.strip()
+    if not name:
+        raise err("invalid_name", "Введите название категории")
+    parent_id = uq(body.parent_id)
+    _check_category_duplicate(db, user.id, name, parent_id)
+    c = Category(user_id=user.id, name=name, parent_id=parent_id, sort_order=body.sort_order)
     db.add(c)
     db.commit()
     return ser(c)
@@ -517,9 +541,12 @@ def create_category(body: NameIn, db: Session = Depends(get_db), user: User = De
 def patch_category(item_id: str, body: NameIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     c = own(db, Category, user.id, item_id, "Категория")
-    c.name = body.name.strip() or c.name
+    name = body.name.strip() or c.name
+    parent_id = uq(body.parent_id) if body.parent_id is not None else c.parent_id
+    _check_category_duplicate(db, user.id, name, parent_id, exclude_id=c.id)
+    c.name = name
     if body.parent_id is not None:
-        c.parent_id = uq(body.parent_id)
+        c.parent_id = parent_id
     c.sort_order = body.sort_order
     c.version += 1
     db.commit()

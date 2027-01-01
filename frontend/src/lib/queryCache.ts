@@ -55,9 +55,13 @@ export function restoreQueryCache(qc: QueryClient) {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (!saved || saved.build !== BUILD) return;
-    const fresh = saved.queries.filter(
-      (q: { state: { dataUpdatedAt: number } }) => Date.now() - q.state.dataUpdatedAt < MAX_AGE,
-    );
+    const fresh = saved.queries
+      .filter((q: { state: { dataUpdatedAt: number } }) => Date.now() - q.state.dataUpdatedAt < MAX_AGE)
+      .map((q: { state: Record<string, unknown> }) => ({
+        ...q,
+        // Показываем сразу кэш с диска, но на свежем запуске всегда подтягиваем актуальное с сервера
+        state: { ...q.state, isInvalidated: true },
+      }));
     hydrate(qc, { queries: fresh, mutations: [] });
   } catch {
     /* повреждённую запись перезапишет следующее сохранение */
