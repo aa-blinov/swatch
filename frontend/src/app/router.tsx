@@ -31,7 +31,9 @@ const loaders = {
 };
 
 export function prefetchRoute(target: string) {
-  if (target === "/") {
+  if (target === "/login") {
+    void loaders.login();
+  } else if (target === "/") {
     void loaders.materials();
     void queryClient
       .prefetchInfiniteQuery({
@@ -100,11 +102,6 @@ export function prefetchRoute(target: string) {
       queryFn: () => get("/api/v1/orders?page_size=100&sort=deadline"),
       staleTime: 60_000,
     });
-    void queryClient.prefetchQuery({
-      queryKey: ["orders-all-links"],
-      queryFn: () => get("/api/v1/orders?page_size=200"),
-      staleTime: 60_000,
-    });
   } else if (target === "/profile") {
     void loaders.profile();
     void queryClient.prefetchQuery({
@@ -118,24 +115,28 @@ export function prefetchRoute(target: string) {
 export function scheduleIdlePrefetch() {
   const run = () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
-    prefetchRoute("/collections");
-    prefetchRoute("/projects");
-    prefetchRoute("/orders");
-    prefetchRoute("/profile");
+    const path = window.location.pathname;
+    const isOrdersTab = path === "/projects" && new URLSearchParams(window.location.search).get("tab") === "orders";
+    if (path !== "/collections") prefetchRoute("/collections");
+    if (path !== "/projects" || isOrdersTab) prefetchRoute("/projects");
+    if (!isOrdersTab) prefetchRoute("/orders");
+    if (path !== "/profile") void loaders.profile();
     window.setTimeout(() => {
       if (!navigator.onLine) return;
-      void loaders.materialDetail();
-      void loaders.projectDetail();
+      if (!path.startsWith("/materials/")) void loaders.materialDetail();
+      if (!path.startsWith("/projects/")) void loaders.projectDetail();
     }, 600);
   };
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
   };
-  if (typeof win.requestIdleCallback === "function") {
-    win.requestIdleCallback(run, { timeout: 1200 });
-  } else {
-    setTimeout(run, 150);
-  }
+  window.setTimeout(() => {
+    if (typeof win.requestIdleCallback === "function") {
+      win.requestIdleCallback(run, { timeout: 2000 });
+    } else {
+      run();
+    }
+  }, 1500);
 }
 
 const AUTH_TTL = 5 * 60 * 1000;

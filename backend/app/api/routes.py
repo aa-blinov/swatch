@@ -1233,30 +1233,38 @@ def adjustment(body: AdjustmentIn, db: Session = Depends(get_db), user: User = D
 
 @router.get("/stock-movements")
 def list_movements(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    stmt = select(StockMovement).where(StockMovement.user_id == user.id)
+    filters = [StockMovement.user_id == user.id]
     if request.query_params.get("material_id"):
-        stmt = stmt.where(StockMovement.material_id == uq(request.query_params["material_id"]))
+        filters.append(StockMovement.material_id == uq(request.query_params["material_id"]))
     if request.query_params.get("project_id"):
-        stmt = stmt.where(StockMovement.project_id == uq(request.query_params["project_id"]))
-    stmt = stmt.order_by(StockMovement.created_at.desc())
-    rows = db.execute(stmt).scalars().all()
+        filters.append(StockMovement.project_id == uq(request.query_params["project_id"]))
     page, size = page_params(request)
-    slice_rows = rows[(page - 1) * size: page * size]
+    total = int(db.execute(select(func.count(StockMovement.id)).where(*filters)).scalar_one())
+    slice_rows = db.execute(
+        select(StockMovement)
+        .where(*filters)
+        .order_by(StockMovement.created_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+    ).scalars().all()
+    mat_ids = list({r.material_id for r in slice_rows if r.material_id})
+    proj_ids = list({r.project_id for r in slice_rows if r.project_id})
     mat_names: dict[uuid.UUID, str] = {}
+    for chunk in _chunked(mat_ids, 400):
+        for mid, mname in db.execute(select(Material.id, Material.name).where(Material.id.in_(chunk))).all():
+            mat_names[mid] = mname or ""
     proj_names: dict[uuid.UUID, str] = {}
-    out = []
-    for r in slice_rows:
-        if r.material_id and r.material_id not in mat_names:
-            mat = db.get(Material, r.material_id)
-            mat_names[r.material_id] = mat.name if mat else ""
-        if r.project_id and r.project_id not in proj_names:
-            proj = db.get(Project, r.project_id)
-            proj_names[r.project_id] = proj.name if proj else ""
-        out.append(ser(r, {
+    for chunk in _chunked(proj_ids, 400):
+        for pid, pname in db.execute(select(Project.id, Project.name).where(Project.id.in_(chunk))).all():
+            proj_names[pid] = pname or ""
+    out = [
+        ser(r, {
             "material_name": mat_names.get(r.material_id, "") if r.material_id else "",
             "project_name": proj_names.get(r.project_id, "") if r.project_id else "",
-        }))
-    return paginate(request, out, len(rows))
+        })
+        for r in slice_rows
+    ]
+    return paginate(request, out, total)
 
 
 @router.post("/reservations")
@@ -1552,7 +1560,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         "materials": materials,
         "consumptions": [ser(c) for c in consumptions],
         "expenses": [ser(e) for e in expenses],
-        "sessions": [session_ser(db, user, s) for s in sessions],
+        "sessions": sessions_ser_bulk(db, user, sessions, preloaded_projects={p.id: p}),
         "journal": [ser(j) for j in journal],
         "pattern_links": pattern_links_out,
         "cost_snapshot": ser(snap) if snap else None,
@@ -1952,6 +1960,7 @@ def orders_extra_bulk(
     preloaded_snaps: dict[uuid.UUID, ProjectCostSnapshot] | None = None,
     preloaded_sessions: list[WorkSession] | None = None,
     preloaded_materials: dict[uuid.UUID, Material] | None = None,
+    include_media: bool = True,
 ) -> dict[uuid.UUID, dict]:
     if not orders:
         return {}
@@ -2014,6 +2023,14 @@ def orders_extra_bulk(
             ).all():
                 client_has_meas_map[cid] = bool(meas and any(str(v).strip() for v in meas.values() if v is not None))
 
+    existing_media: set[uuid.UUID] = set()
+    if include_media and proj_map:
+        media_ids = list({p.primary_media_id for p in proj_map.values() if p.primary_media_id})
+        for chunk in _chunked(media_ids, 400):
+            existing_media.update(
+                db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(chunk), ~MediaAsset.archived)).scalars().all()
+            )
+
     out: dict[uuid.UUID, dict] = {}
     for o in orders:
         extra: dict = {
@@ -2053,7 +2070,11 @@ def orders_extra_bulk(
                 "is_current": bool(link.is_current), "sort_order": link.sort_order,
                 "planned_cost": float(money(planned)), "actual_cost": float(money(actual)),
                 "has_snapshot": snap is not None,
-                "primary_media_url": primary_media_url(db, p.primary_media_id),
+                "primary_media_url": (
+                    f"/api/v1/media/{p.primary_media_id}/content?v=2&variant=thumb"
+                    if include_media and p.primary_media_id and p.primary_media_id in existing_media
+                    else None
+                ),
             })
             if cost["has_unknown_costs"]:
                 extra["has_unknown_costs"] = True
@@ -2494,17 +2515,48 @@ def delete_client(item_id: str, db: Session = Depends(get_db), user: User = Depe
 
 
 # ---------------------------------------------------------------- timer
-def session_ser(db: Session, user: User, s: WorkSession) -> dict:
-    secs = elapsed_seconds(s)
+def sessions_ser_bulk(
+    db: Session,
+    user: User,
+    sessions: list[WorkSession],
+    *,
+    preloaded_projects: dict[uuid.UUID, Project] | None = None,
+) -> list[dict]:
+    if not sessions:
+        return []
     warn_h = user.settings.long_session_warn_hours if user.settings else 8
-    cost = labor_cost(s)
-    return ser(s, {
-        "elapsed_seconds": secs,
-        "labor_cost": float(money(cost)) if cost is not None else None,
-        "is_long_running": s.status == "running" and secs > warn_h * 3600,
-        "project_name": (db.get(Project, s.project_id).name if db.get(Project, s.project_id) else ""),
-        "project_media_url": primary_media_url(db, db.get(Project, s.project_id).primary_media_id) if db.get(Project, s.project_id) else None,
-    })
+    proj_map: dict[uuid.UUID, Project] = dict(preloaded_projects) if preloaded_projects else {}
+    missing_proj_ids = list({s.project_id for s in sessions if s.project_id and s.project_id not in proj_map})
+    for chunk in _chunked(missing_proj_ids, 400):
+        for p in db.execute(select(Project).where(Project.id.in_(chunk))).scalars().all():
+            proj_map[p.id] = p
+    media_ids = list({p.primary_media_id for p in proj_map.values() if p.primary_media_id})
+    existing_media: set[uuid.UUID] = set()
+    for chunk in _chunked(media_ids, 400):
+        existing_media.update(
+            db.execute(select(MediaAsset.id).where(MediaAsset.id.in_(chunk), ~MediaAsset.archived)).scalars().all()
+        )
+    out = []
+    for s in sessions:
+        secs = elapsed_seconds(s)
+        cost = labor_cost(s)
+        proj = proj_map.get(s.project_id) if s.project_id else None
+        out.append(ser(s, {
+            "elapsed_seconds": secs,
+            "labor_cost": float(money(cost)) if cost is not None else None,
+            "is_long_running": s.status == "running" and secs > warn_h * 3600,
+            "project_name": proj.name if proj else "",
+            "project_media_url": (
+                f"/api/v1/media/{proj.primary_media_id}/content?v=2&variant=thumb"
+                if proj and proj.primary_media_id and proj.primary_media_id in existing_media
+                else None
+            ),
+        }))
+    return out
+
+
+def session_ser(db: Session, user: User, s: WorkSession) -> dict:
+    return sessions_ser_bulk(db, user, [s])[0]
 
 
 @router.get("/work-sessions/active")
@@ -2519,7 +2571,7 @@ def list_sessions(request: Request, db: Session = Depends(get_db), user: User = 
     if request.query_params.get("project_id"):
         stmt = stmt.where(WorkSession.project_id == uq(request.query_params["project_id"]))
     rows = db.execute(stmt.order_by(WorkSession.created_at.desc())).scalars().all()
-    return [session_ser(db, user, s) for s in rows]
+    return sessions_ser_bulk(db, user, rows)
 
 
 @router.post("/work-sessions/start")
@@ -4701,7 +4753,24 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         key=lambda p: inv.aware(p.completed_at or p.created_at) or datetime.min.replace(tzinfo=UTC),
         reverse=True,
     )
+    all_sessions = db.execute(select(WorkSession).where(WorkSession.user_id == user.id)).scalars().all()
     completed_projects_summary = []
+    unsnapshotted = [
+        p for p in completed_sorted[:3]
+        if not (snap_by_proj.get(p.id) and isinstance(snap_by_proj[p.id].breakdown, dict))
+    ]
+    bulk_costs = (
+        projects_cost_bulk(
+            db,
+            user.id,
+            unsnapshotted,
+            currency=user.settings.currency if user.settings else "KZT",
+            preloaded_sessions=all_sessions,
+            preloaded_materials={m.id: m for m in materials},
+        )
+        if unsnapshotted
+        else {}
+    )
     for p in completed_sorted[:3]:
         snap = snap_by_proj.get(p.id)
         if snap and isinstance(snap.breakdown, dict):
@@ -4709,7 +4778,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             mat_c = float(money(Decimal(str(snap.breakdown.get("actual_materials", 0)))))
             lab_c = float(money(Decimal(str(snap.breakdown.get("labor_cost", 0)))))
         else:
-            pc = project_cost(db, user.id, p)
+            pc = bulk_costs[p.id]
             total_c = float(money(Decimal(str(pc["actual_total"]))))
             mat_c = float(money(Decimal(str(pc["actual_materials"]))))
             lab_c = float(money(Decimal(str(pc["labor_cost"]))))
@@ -4720,7 +4789,6 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             "material_cost": mat_c,
             "labor_cost": lab_c,
         })
-    all_sessions = db.execute(select(WorkSession).where(WorkSession.user_id == user.id)).scalars().all()
     sessions = [s for s in all_sessions if in_period(s.created_at)]
     total_seconds = sum(elapsed_seconds(s) for s in sessions)
     completed_seconds = sum(elapsed_seconds(s) for s in all_sessions if s.project_id in completed_ids)
@@ -4780,6 +4848,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         preloaded_snaps={s.project_id: s for s in all_snaps},
         preloaded_sessions=all_sessions,
         preloaded_materials={m.id: m for m in materials},
+        include_media=False,
     )
     for o in period_orders:
         ex = order_extras_by_id[o.id]

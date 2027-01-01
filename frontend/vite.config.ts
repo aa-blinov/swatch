@@ -11,7 +11,7 @@ export default defineConfig({
         order: "post",
         handler: (_html, ctx) =>
           Object.keys(ctx.bundle ?? {})
-            .filter((f) => /roboto-.*\.woff2$/.test(f))
+            .filter((f) => /roboto-cyrillic-(400|500)-normal.*\.woff2$/.test(f))
             .map((f) => ({
               tag: "link",
               attrs: { rel: "preload", as: "font", type: "font/woff2", href: `/${f}`, crossorigin: "" },

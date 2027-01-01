@@ -22,11 +22,25 @@ const initialPath = window.location.pathname;
 if (hasSessionHint) restoreQueryCache(queryClient);
 keepQueryCache(queryClient);
 if (hasSessionHint && initialPath !== "/login") {
+  const initialSearch = new URLSearchParams(window.location.search);
   void queryClient.prefetchQuery({
     queryKey: ["me"],
     queryFn: () => get("/api/v1/auth/me"),
     staleTime: 5 * 60_000,
   });
+  void queryClient.prefetchQuery({
+    queryKey: ["active-session"],
+    queryFn: () => get("/api/v1/work-sessions/active"),
+    staleTime: 30_000,
+  });
+  void queryClient.prefetchQuery({
+    queryKey: ["orders", "", "", "", "deadline"],
+    queryFn: () => get("/api/v1/orders?page_size=100&sort=deadline"),
+    staleTime: 60_000,
+  });
+  const matMatch = initialPath.match(/^\/materials\/([^/]+)$/);
+  const projMatch = initialPath.match(/^\/projects\/([^/]+)$/);
+  const colMatch = initialPath.match(/^\/collections\/([^/]+)$/);
   if (initialPath === "/") {
     prefetchRoute("/");
     void queryClient.prefetchQuery({
@@ -34,6 +48,34 @@ if (hasSessionHint && initialPath !== "/login") {
       queryFn: () => get("/api/v1/categories"),
       staleTime: 60_000,
     });
+    void queryClient.prefetchQuery({
+      queryKey: ["shopping"],
+      queryFn: () => get("/api/v1/shopping"),
+      staleTime: 60_000,
+    });
+  } else if (matMatch) {
+    prefetchRoute("/materials/$id");
+    void queryClient.prefetchQuery({
+      queryKey: ["material", matMatch[1]],
+      queryFn: () => get(`/api/v1/materials/${matMatch[1]}`),
+      staleTime: 60_000,
+    });
+  } else if (projMatch) {
+    prefetchRoute("/projects/$id");
+    void queryClient.prefetchQuery({
+      queryKey: ["project", projMatch[1]],
+      queryFn: () => get(`/api/v1/projects/${projMatch[1]}`),
+      staleTime: 60_000,
+    });
+  } else if (colMatch) {
+    prefetchRoute("/collections/$id");
+    void queryClient.prefetchQuery({
+      queryKey: ["collection", colMatch[1]],
+      queryFn: () => get(`/api/v1/collections/${colMatch[1]}`),
+      staleTime: 60_000,
+    });
+  } else if (initialPath === "/projects" && initialSearch.get("tab") === "orders") {
+    prefetchRoute("/orders");
   } else if (
     initialPath === "/collections" ||
     initialPath === "/projects" ||
@@ -43,6 +85,7 @@ if (hasSessionHint && initialPath !== "/login") {
     prefetchRoute(initialPath);
   }
 } else if (!hasSessionHint) {
+  prefetchRoute("/login");
   void queryClient.prefetchQuery({
     queryKey: ["auth-state"],
     queryFn: () => get("/api/v1/auth/state"),
@@ -91,9 +134,16 @@ for (const type of ["error", "load"]) {
   );
 }
 
-// Ждём шрифт под заставкой, иначе первый кадр рисуется запасным и текст перескакивает. Без сети не дольше 400 мс
-const fontsReady = Promise.all([400, 500, 700].map((w) => document.fonts.load(`${w} 16px Roboto`, "Аa")));
-const fonts = Promise.race([fontsReady.catch(() => {}), new Promise((done) => setTimeout(done, 400))]);
+// Ждём только базовое начертание активного языка и не дольше 120 мс — остальные подгружаются фоном
+const fontSample = i18n.language === "en" ? "A" : "А";
+const fontSpec = "400 16px Roboto";
+const fonts =
+  typeof document.fonts?.check === "function" && document.fonts.check(fontSpec, fontSample)
+    ? Promise.resolve()
+    : Promise.race([
+        document.fonts?.load(fontSpec, fontSample).catch(() => {}) ?? Promise.resolve(),
+        new Promise((done) => setTimeout(done, 120)),
+      ]);
 // Экран готовим до первой отрисовки: иначе между заставкой и им мелькает пустой кадр
 void Promise.all([fonts, router.load().catch(() => {})]).then(() => {
   createRoot(document.getElementById("root")!).render(

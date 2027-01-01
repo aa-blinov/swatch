@@ -43,6 +43,11 @@ async def lifespan(_app: FastAPI):
         "CREATE INDEX IF NOT EXISTS idx_pm_user_proj ON project_materials (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_mc_user_proj ON material_consumptions (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_ci_user_col ON collection_items (user_id, collection_id, sort_order)",
+        "CREATE INDEX IF NOT EXISTS idx_mat_user_arch ON materials (user_id, archived)",
+        "CREATE INDEX IF NOT EXISTS idx_proj_user_arch ON projects (user_id, archived, status)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_user_arch ON orders (user_id, archived, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_sm_user_created ON stock_movements (user_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_ws_user_status ON work_sessions (user_id, status)",
     )
     with engine.begin() as conn:
         for ddl in indexes:

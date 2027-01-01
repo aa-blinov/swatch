@@ -39,6 +39,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../lib/i18n";
+import { lazyNow } from "../lib/lazyNow";
 
 import { prefetchRoute, scheduleIdlePrefetch } from "../app/router";
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
@@ -57,11 +58,12 @@ import { useKeepAwake, useWakeLock } from "../lib/wakeLock";
 import { haptic } from "../platform";
 import { useAppTheme, type ThemeMode } from "../theme/ThemeProvider";
 import { Logo } from "./Logo";
-import { OnboardingDialog } from "./OnboardingDialog";
 import { PullToRefresh } from "./PullToRefresh";
 import { ResponsiveSheet } from "./ResponsiveSheet";
 import { ToastHost } from "./ToastHost";
 import { UploadProgressHost } from "./UploadProgressHost";
+
+const OnboardingDialog = lazyNow(() => import("./OnboardingDialog").then((m) => m.OnboardingDialog));
 
 const RAIL_WIDTH = 88;
 
