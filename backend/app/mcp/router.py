@@ -31,6 +31,8 @@ INSTRUCTIONS = (
     "Перед резервом или списанием проверяй свободный остаток через `get_material`. "
     "В `manage_client(update)` мерки по умолчанию объединяются (`merge_measurements=true`); передай "
     "`null` для удаления отдельной мерки. "
+    "Архивирование (`archived=true` в `update_material`/`update_project`) переносит запись в корзину; "
+    "восстановление и окончательное удаление выполняются через `manage_trash`. "
     "Перед необратимым удалением (`manage_trash` с `action=purge` или `empty`) обязательно "
     "запроси подтверждение пользователя. "
     "Always reply in the user's language (Russian by default)."

@@ -705,3 +705,100 @@ def test_mcp_audit_fixes_spec_enums_nulls_media_and_filters(client: TestClient):
     assert boards_paged["total"] == 1 and "has_more" in boards_paged
     trash_paged = _tool(anon, tok, "manage_trash", {"action": "list", "page": 1, "page_size": 10})
     assert "counts" in trash_paged and trash_paged["total"] >= 1 and "has_more" in trash_paged
+
+
+def test_mcp_full_crud_updates_and_cut_lifecycle(client: TestClient):
+    user_c = _new_user_client(client.app, "crud_mcp_user", "atelier-2027")
+    tok = _create_token(user_c)["token"]
+    anon = TestClient(client.app)
+
+    # 1. work_stage update (rename + sort_order)
+    st = _tool(anon, tok, "manage_reference_data", {
+        "entity": "work_stage", "action": "create", "name": "Смётка", "sort_order": 1,
+    })
+    st_upd = _tool(anon, tok, "manage_reference_data", {
+        "entity": "work_stage", "action": "update", "id": st["id"], "name": "Смётка и примерка", "sort_order": 5,
+    })
+    assert st_upd["name"] == "Смётка и примерка" and st_upd["sort_order"] == 5
+
+    # 2. material batch update preserves qty_received
+    mat = _tool(anon, tok, "create_material", {
+        "name": "Кашемир", "material_type": "fabric", "unit": "m", "qty": 3, "unit_cost": 9000,
+    })
+    batches = _tool(anon, tok, "get_material", {"material_id": mat["id"]})["batches"]
+    bid = batches[0]["id"]
+    orig_qty = float(batches[0]["qty_received"])
+    b_upd = _tool(anon, tok, "manage_stock", {
+        "action": "update_batch", "material_id": mat["id"], "batch_id": bid,
+        "supplier": "Италия", "comment": "Партия А", "unit_cost": 9500,
+    })
+    assert b_upd["supplier"] == "Италия"
+    assert b_upd["comment"] == "Партия А"
+    assert float(b_upd["unit_cost"]) == 9500.0
+    assert float(b_upd["qty_received"]) == orig_qty
+
+    # 3. fabric cut update + reservation blocks archive_cut + release allows archive_cut
+    cut = _tool(anon, tok, "manage_stock", {
+        "action": "add_cut", "material_id": mat["id"], "batch_id": bid,
+        "length_mm": 3000, "width_mm": 1500, "description": "Основной отрез",
+    })
+    cut_upd = _tool(anon, tok, "manage_stock", {
+        "action": "update_cut", "cut_id": cut["id"],
+        "width_mm": 1480, "remaining_length_mm": 2800, "description": "Подровнен",
+    })
+    assert cut_upd["width_mm"] == 1480
+    assert cut_upd["remaining_length_mm"] == 2800
+    assert cut_upd["description"] == "Подровнен"
+
+    proj = _tool(anon, tok, "create_project", {"name": "Жакет", "status": "in_progress"})
+    resv = _tool(anon, tok, "manage_reservations", {
+        "action": "create", "project_id": proj["id"], "material_id": mat["id"],
+        "batch_id": bid, "cut_id": cut["id"], "qty": 2, "unit": "m",
+    })
+    blocked = _tool(anon, tok, "manage_stock", {"action": "archive_cut", "cut_id": cut["id"]}, expect_error=True)
+    assert "зарезерв" in blocked.lower()
+    _tool(anon, tok, "manage_reservations", {"action": "release", "reservation_id": resv["id"]})
+    assert _tool(anon, tok, "manage_stock", {"action": "archive_cut", "cut_id": cut["id"]})["ok"] is True
+
+    # 4. project expense update refreshes live cost
+    exp = _tool(anon, tok, "manage_project_expenses", {
+        "action": "add", "project_id": proj["id"], "name": "Подкладка", "amount": 1200, "comment": "План",
+    })
+    exp_upd = _tool(anon, tok, "manage_project_expenses", {
+        "action": "update", "project_id": proj["id"], "expense_id": exp["id"],
+        "name": "Шёлковая подкладка", "amount": 2500, "comment": "Факт",
+    })
+    assert exp_upd["name"] == "Шёлковая подкладка" and float(exp_upd["amount"]) == 2500.0
+    cost = _tool(anon, tok, "get_project", {"project_id": proj["id"]})["cost"]
+    assert float(cost["expenses_total"]) == 2500.0
+
+    # 5. project journal add with stage_name + update text & clear stage_id=None
+    je = _tool(anon, tok, "manage_project_journal", {
+        "action": "add", "project_id": proj["id"], "text": "Начали смётку", "stage_name": "смётка и примерка",
+    })
+    assert je["stage_id"] == st["id"]
+    je_upd = _tool(anon, tok, "manage_project_journal", {
+        "action": "update", "project_id": proj["id"], "entry_id": je["id"],
+        "text": "Смётка готова", "stage_id": None,
+    })
+    assert je_upd["text"] == "Смётка готова" and je_upd["stage_id"] is None
+
+    # 6. collection item update
+    board = _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "Осень"})
+    it = _tool(anon, tok, "manage_collection", {
+        "action": "add_item", "collection_id": board["id"], "kind": "link",
+        "title": "Старое", "text": "Описание", "url": "https://example.com/1",
+    })
+    it_upd = _tool(anon, tok, "manage_collection", {
+        "action": "update_item", "collection_id": board["id"], "item_id": it["id"],
+        "title": "Новое название", "text": "Обновлено", "url": "https://example.com/2",
+    })
+    assert it_upd["title"] == "Новое название"
+    assert it_upd["text"] == "Обновлено"
+    assert it_upd["url"] == "https://example.com/2"
+
+    # 7. archiving a project sets archived_at and appears in trash
+    p_arch = _tool(anon, tok, "update_project", {"project_id": proj["id"], "archived": True})
+    assert p_arch["archived"] is True and p_arch["archived_at"] is not None
+    p_trash = _tool(anon, tok, "manage_trash", {"action": "list", "kind": "project"})
+    assert any(x["id"] == proj["id"] for x in p_trash["items"])

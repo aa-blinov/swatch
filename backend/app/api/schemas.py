@@ -414,3 +414,47 @@ class CurrentProjectIn(BaseModel):
 
 class McpTokenCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+
+
+class WorkStagePatch(BaseModel):
+    name: str | None = None
+    sort_order: int | None = None
+
+
+class BatchPatch(BaseModel):
+    unit_cost: Decimal | None = None
+    currency: str | None = None
+    supplier: str | None = None
+    purchased_at: datetime | None = None
+    comment: str | None = None
+
+
+class CutPatch(BaseModel):
+    width_mm: int | None = None
+    remaining_length_mm: int | None = None
+    is_irregular: bool | None = None
+    description: str | None = None
+    media_id: str | None = None
+    status: str | None = None
+
+
+class ExpensePatch(BaseModel):
+    name: str | None = None
+    amount: Decimal | None = None
+    currency: str | None = None
+    comment: str | None = None
+
+
+class JournalPatch(BaseModel):
+    text: str | None = None
+    kind: str | None = None
+    media_ids: list[str] | None = None
+    stage_id: str | None = None
+
+
+class CollectionItemPatch(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    url: str | None = None
+    media_id: str | None = None
+    sort_order: int | None = None

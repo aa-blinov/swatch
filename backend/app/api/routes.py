@@ -21,6 +21,7 @@ from app.api.deps import get_current_user, require_cookie_session, verify_csrf
 from app.api.schemas import (
     AdjustmentIn,
     BatchIn,
+    BatchPatch,
     ChangePasswordIn,
     ClientIn,
     ClientPatch,
@@ -28,13 +29,17 @@ from app.api.schemas import (
     CollectionIn,
     CollectionItemIn,
     CollectionItemMoveIn,
+    CollectionItemPatch,
     CollectionItemsMoveIn,
     CompleteIn,
     ConsumptionIn,
     CurrentProjectIn,
     CutIn,
+    CutPatch,
     ExpenseIn,
+    ExpensePatch,
     JournalIn,
+    JournalPatch,
     LoginIn,
     MaterialIn,
     McpTokenCreateIn,
@@ -68,6 +73,7 @@ from app.api.schemas import (
     StageChangeIn,
     TestEmailIn,
     TimerEventIn,
+    WorkStagePatch,
 )
 from app.core.config import get_settings
 from app.core.errors import err
@@ -587,6 +593,22 @@ def create_stage(body: NameIn, db: Session = Depends(get_db), user: User = Depen
     return ser(s)
 
 
+@router.patch("/work-stages/{item_id}")
+def patch_stage(item_id: str, body: WorkStagePatch, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user)):
+    s = own(db, WorkStage, user.id, item_id, "Этап")
+    updates = body.model_dump(exclude_unset=True)
+    if "name" in updates:
+        nm = (updates["name"] or "").strip()
+        if not nm:
+            raise err("invalid_stage", "Укажите название этапа", 400)
+        s.name = nm
+    if "sort_order" in updates and updates["sort_order"] is not None:
+        s.sort_order = int(updates["sort_order"])
+    db.commit()
+    return ser(s)
+
+
 @router.delete("/work-stages/{item_id}")
 def delete_stage(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = own(db, WorkStage, user.id, item_id, "Этап")
@@ -1075,6 +1097,28 @@ def list_batches(item_id: str, db: Session = Depends(get_db), user: User = Depen
     return [ser(b) for b in rows]
 
 
+@router.patch("/materials/{item_id}/batches/{batch_id}")
+def patch_batch(item_id: str, batch_id: str, body: BatchPatch, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user)):
+    m = own(db, Material, user.id, item_id, "Материал")
+    b = own(db, MaterialBatch, user.id, batch_id, "Партия")
+    if b.material_id != m.id:
+        raise err("not_found", "Партия не найдена", 404)
+    updates = body.model_dump(exclude_unset=True)
+    if "unit_cost" in updates:
+        b.unit_cost = Decimal(updates["unit_cost"]) if updates["unit_cost"] is not None else None
+    if updates.get("currency"):
+        b.currency = str(updates["currency"]).strip()[:8]
+    if "supplier" in updates:
+        b.supplier = "" if updates["supplier"] is None else str(updates["supplier"])
+    if "comment" in updates:
+        b.comment = "" if updates["comment"] is None else str(updates["comment"])
+    if "purchased_at" in updates and updates["purchased_at"] is not None:
+        b.purchased_at = updates["purchased_at"]
+    db.commit()
+    return ser(b)
+
+
 @router.post("/materials/{item_id}/cuts")
 def add_cut(item_id: str, body: CutIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
@@ -1096,6 +1140,52 @@ def split_cut_ep(cut_id: str, body: dict, db: Session = Depends(get_db),
                             description=body.get("description", ""))
     db.commit()
     return ser(new_cut)
+
+
+@router.patch("/fabric-cuts/{cut_id}")
+def patch_cut(cut_id: str, body: CutPatch, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    cut = own(db, FabricCut, user.id, cut_id, "Отрез")
+    updates = body.model_dump(exclude_unset=True)
+    if "width_mm" in updates and updates["width_mm"] is not None:
+        if int(updates["width_mm"]) <= 0:
+            raise err("invalid_cut", "Ширина отреза должна быть положительной", 400)
+        cut.width_mm = int(updates["width_mm"])
+    if "remaining_length_mm" in updates and updates["remaining_length_mm"] is not None:
+        if int(updates["remaining_length_mm"]) < 0:
+            raise err("invalid_cut", "Остаток длины не может быть отрицательным", 400)
+        cut.remaining_length_mm = int(updates["remaining_length_mm"])
+    if "is_irregular" in updates and updates["is_irregular"] is not None:
+        cut.is_irregular = bool(updates["is_irregular"])
+    if "description" in updates:
+        cut.description = "" if updates["description"] is None else str(updates["description"])
+    if "media_id" in updates:
+        cut.media_id = uq(updates["media_id"])
+    if "status" in updates and updates["status"] is not None:
+        st = str(updates["status"]).strip()
+        if st not in ("active", "consumed", "archived"):
+            raise err("invalid_cut_status", f"Недопустимый статус отреза: {st}", 400)
+        cut.status = st
+    cut.version += 1
+    db.commit()
+    return ser(cut)
+
+
+@router.delete("/fabric-cuts/{cut_id}")
+def delete_cut(cut_id: str, db: Session = Depends(get_db),
+               user: User = Depends(get_current_user)):
+    cut = own(db, FabricCut, user.id, cut_id, "Отрез")
+    active_res = db.execute(select(StockReservation).where(
+        StockReservation.user_id == user.id,
+        StockReservation.cut_id == cut.id,
+        StockReservation.status == "active",
+    )).scalars().first()
+    if active_res:
+        raise err("cut_reserved", "Отрез зарезервирован под изделие, сначала снимите резерв", 409)
+    cut.status = "archived"
+    cut.version += 1
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/stock-movements/adjustment")
@@ -1472,6 +1562,10 @@ def patch_project(item_id: str, body: ProjectPatch, db: Session = Depends(get_db
         if k == "primary_media_id":
             v = uq(v)
         setattr(p, k, v)
+    if p.archived and p.archived_at is None:
+        p.archived_at = datetime.now(UTC)
+    elif not p.archived and p.archived_at is not None:
+        p.archived_at = None
     p.version += 1
     db.flush()
     if "hourly_rate" in updates or "planned_duration_seconds" in updates:
@@ -1657,6 +1751,31 @@ def create_expense(item_id: str, body: ExpenseIn, db: Session = Depends(get_db),
     return ser(e)
 
 
+@router.patch("/projects/{item_id}/expenses/{exp_id}")
+def patch_expense(item_id: str, exp_id: str, body: ExpensePatch, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    p = get_project(db, user.id, uq(item_id))
+    e = own(db, ProjectExpense, user.id, exp_id, "Расход")
+    if e.project_id != p.id or e.archived:
+        raise err("not_found", "Расход не найден", 404)
+    updates = body.model_dump(exclude_unset=True)
+    if "name" in updates:
+        nm = (updates["name"] or "").strip()
+        if not nm:
+            raise err("invalid_expense", "Укажите название расхода", 400)
+        e.name = nm
+    if "amount" in updates and updates["amount"] is not None:
+        e.amount = Decimal(updates["amount"])
+    if updates.get("currency"):
+        e.currency = str(updates["currency"]).strip()[:8]
+    if "comment" in updates:
+        e.comment = "" if updates["comment"] is None else str(updates["comment"])
+    db.flush()
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
+    db.commit()
+    return ser(e)
+
+
 @router.delete("/projects/{item_id}/expenses/{exp_id}")
 def delete_expense(item_id: str, exp_id: str, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
@@ -1708,6 +1827,26 @@ def list_journal(item_id: str, db: Session = Depends(get_db), user: User = Depen
     rows = db.execute(select(JournalEntry).where(JournalEntry.project_id == p.id, ~JournalEntry.archived)
                       .order_by(JournalEntry.created_at)).scalars().all()
     return [ser(r) for r in rows]
+
+
+@router.patch("/projects/{item_id}/journal/{entry_id}")
+def patch_journal(item_id: str, entry_id: str, body: JournalPatch, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    p = get_project(db, user.id, uq(item_id))
+    entry = own(db, JournalEntry, user.id, entry_id, "Запись дневника")
+    if entry.project_id != p.id or entry.archived:
+        raise err("not_found", "Запись дневника не найдена", 404)
+    updates = body.model_dump(exclude_unset=True)
+    if "text" in updates:
+        entry.text = "" if updates["text"] is None else str(updates["text"])
+    if updates.get("kind"):
+        entry.kind = str(updates["kind"]).strip()[:32]
+    if "media_ids" in updates:
+        entry.media_ids = [str(uq(x)) for x in (updates["media_ids"] or []) if uq(x)]
+    if "stage_id" in updates:
+        entry.stage_id = uq(updates["stage_id"])
+    db.commit()
+    return ser(entry)
 
 
 @router.delete("/projects/{item_id}/journal/{entry_id}")
@@ -2851,6 +2990,28 @@ def _move_items(db: Session, user: User, items: list[CollectionItem], body: Coll
         it.sort_order = order
     db.commit()
     return {"id": str(target.id), "name": target.name}
+
+
+@router.patch("/collections/{item_id}/items/{it_id}")
+def patch_collection_item(item_id: str, it_id: str, body: CollectionItemPatch, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    c = own(db, Collection, user.id, item_id, "Подборка")
+    it = own(db, CollectionItem, user.id, it_id, "Элемент")
+    if it.collection_id != c.id or it.archived:
+        raise err("not_found", "Элемент не найден", 404)
+    updates = body.model_dump(exclude_unset=True)
+    if "title" in updates:
+        it.title = "" if updates["title"] is None else str(updates["title"])
+    if "text" in updates:
+        it.text = "" if updates["text"] is None else str(updates["text"])
+    if "url" in updates:
+        it.url = "" if updates["url"] is None else str(updates["url"])
+    if "media_id" in updates:
+        it.media_id = uq(updates["media_id"])
+    if "sort_order" in updates and updates["sort_order"] is not None:
+        it.sort_order = int(updates["sort_order"])
+    db.commit()
+    return ser(it)
 
 
 @router.post("/collections/{item_id}/items/{it_id}/move")

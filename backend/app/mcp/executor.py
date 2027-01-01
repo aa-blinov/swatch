@@ -470,14 +470,12 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
                     return _text_result(await c.delete_json(f"/storage-locations/{lid}"))
             elif ent == "work_stage":
                 if act == "create":
-                    return _text_result(await c.post_json("/work-stages", {"name": _require(a, "name")}))
+                    return _text_result(await c.post_json("/work-stages", _pick(a, ["name", "sort_order"])))
+                sid = _require(a, "id", 'получите ID через list_reference_data(kinds=["work_stages"])')
+                if act == "update":
+                    return _text_result(await c.patch_json(f"/work-stages/{sid}", _pick_present(a, ["name", "sort_order"])))
                 if act == "delete":
-                    return _text_result(
-                        await c.delete_json(
-                            f"/work-stages/{_require(a, 'id', 'получите ID через list_reference_data(kinds=[\"work_stages\"])')}"
-                        )
-                    )
-                raise McpToolError("Этапы работы поддерживают только create и delete")
+                    return _text_result(await c.delete_json(f"/work-stages/{sid}"))
             raise McpToolError(f"Неподдерживаемое действие: {ent}/{act}")
 
         # ---- Timers & work sessions ----
@@ -647,10 +645,24 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
                 mid = _require(a, "material_id", "найдите ID через list_materials")
                 body = _pick(a, ["qty", "unit", "unit_cost", "currency", "supplier", "purchased_at", "comment", "cuts"])
                 return _text_result(await c.post_json(f"/materials/{mid}/batches", body))
+            if act == "update_batch":
+                mid = _require(a, "material_id", "найдите ID через list_materials")
+                bid = _require(a, "batch_id", "получите ID партии через get_material")
+                body = _pick_present(a, ["unit_cost", "currency", "supplier", "purchased_at", "comment"])
+                _normalize_nullable(body, str_keys=("supplier", "comment"))
+                return _text_result(await c.patch_json(f"/materials/{mid}/batches/{bid}", body))
             if act == "add_cut":
                 mid = _require(a, "material_id", "найдите ID через list_materials")
                 body = _pick(a, ["length_mm", "width_mm", "is_irregular", "description", "batch_id"])
                 return _text_result(await c.post_json(f"/materials/{mid}/cuts", body))
+            if act == "update_cut":
+                cid = _require(a, "cut_id", "получите ID отреза через get_material")
+                body = _pick_present(a, ["width_mm", "remaining_length_mm", "is_irregular", "description", "media_id", "status"])
+                _normalize_nullable(body, str_keys=("description",))
+                return _text_result(await c.patch_json(f"/fabric-cuts/{cid}", body))
+            if act == "archive_cut":
+                cid = _require(a, "cut_id", "получите ID отреза через get_material")
+                return _text_result(await c.delete_json(f"/fabric-cuts/{cid}"))
             if act == "split_cut":
                 cid = _require(a, "cut_id", "получите ID отреза через get_material")
                 body = {"new_length_mm": _require(a, "new_length_mm"), "description": a.get("description", "")}
@@ -759,6 +771,11 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             pid = _require(a, "project_id")
             if act == "add":
                 return _text_result(await c.post_json(f"/projects/{pid}/expenses", _pick(a, ["name", "amount", "currency", "comment"])))
+            if act == "update":
+                eid = _require(a, "expense_id", "получите ID расхода через get_project")
+                body = _pick_present(a, ["name", "amount", "currency", "comment"])
+                _normalize_nullable(body, str_keys=("comment",))
+                return _text_result(await c.patch_json(f"/projects/{pid}/expenses/{eid}", body))
             if act == "delete":
                 return _text_result(await c.delete_json(f"/projects/{pid}/expenses/{_require(a, 'expense_id')}"))
             raise McpToolError(f"Неизвестное действие: {act}")
@@ -769,7 +786,19 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             if act == "list":
                 return _text_result(await c.get_json(f"/projects/{pid}/journal"))
             if act == "add":
-                return _text_result(await c.post_json(f"/projects/{pid}/journal", _pick(a, ["text", "kind", "media_ids", "stage_id"])))
+                body = _pick(a, ["text", "kind", "media_ids"])
+                has_stage, stage_id = await _resolve_stage_id(c, a)
+                if has_stage:
+                    body["stage_id"] = stage_id
+                return _text_result(await c.post_json(f"/projects/{pid}/journal", body))
+            if act == "update":
+                eid = _require(a, "entry_id", "получите ID записи через manage_project_journal(action='list')")
+                body = _pick_present(a, ["text", "kind", "media_ids"])
+                _normalize_nullable(body, str_keys=("text",), list_keys=("media_ids",))
+                has_stage, stage_id = await _resolve_stage_id(c, a)
+                if has_stage:
+                    body["stage_id"] = stage_id
+                return _text_result(await c.patch_json(f"/projects/{pid}/journal/{eid}", body))
             if act == "delete":
                 return _text_result(await c.delete_json(f"/projects/{pid}/journal/{_require(a, 'entry_id')}"))
             raise McpToolError(f"Неизвестное действие: {act}")
@@ -935,6 +964,12 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             if act == "add_item":
                 cid = _require(a, "collection_id")
                 return _text_result(await c.post_json(f"/collections/{cid}/items", _pick(a, ["kind", "ref_id", "media_id", "url", "title", "text", "sort_order"])))
+            if act == "update_item":
+                cid = _require(a, "collection_id", "найдите ID доски через list_collections")
+                it_id = _require(a, "item_id", "получите ID элемента через list_collections(mode='board_detail')")
+                body = _pick_present(a, ["title", "text", "url", "media_id", "sort_order"])
+                _normalize_nullable(body, str_keys=("title", "text", "url"))
+                return _text_result(await c.patch_json(f"/collections/{cid}/items/{it_id}", body))
             if act == "delete_item":
                 cid = _require(a, "collection_id")
                 it_id = _require(a, "item_id")
