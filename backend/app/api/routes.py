@@ -4153,6 +4153,31 @@ def restore_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
     return {"ok": True, "kind": kind, "id": str(obj.id)}
 
 
+def _purge_trash_children(db: Session, user_id: uuid.UUID, kind: str, obj) -> None:
+    if kind == "collection":
+        for ci in db.execute(
+            select(CollectionItem).where(
+                CollectionItem.user_id == user_id,
+                CollectionItem.collection_id == obj.id,
+            )
+        ).scalars().all():
+            db.delete(ci)
+        for lk in db.execute(
+            select(PinterestBoardLink).where(
+                PinterestBoardLink.user_id == user_id,
+                PinterestBoardLink.collection_id == obj.id,
+            )
+        ).scalars().all():
+            db.delete(lk)
+        db.flush()
+    elif kind == "order":
+        for op in db.execute(
+            select(OrderProject).where(OrderProject.order_id == obj.id)
+        ).scalars().all():
+            db.delete(op)
+        db.flush()
+
+
 @router.delete("/trash/{kind}/{item_id}")
 def purge_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
@@ -4170,6 +4195,7 @@ def purge_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
     parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
     try:
         with db.begin_nested():
+            _purge_trash_children(db, user.id, kind, obj)
             db.delete(obj)
             db.flush()
     except IntegrityError:
@@ -4195,6 +4221,7 @@ def empty_trash(db: Session = Depends(get_db), user: User = Depends(get_current_
             parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
             try:
                 with db.begin_nested():
+                    _purge_trash_children(db, user.id, kind, obj)
                     db.delete(obj)
                     db.flush()
                 if parent_proj and parent_proj.user_id == user.id:
@@ -4383,8 +4410,8 @@ def create_shopping(body: ShoppingIn, db: Session = Depends(get_db), user: User 
 def patch_shopping(item_id: str, body: ShoppingIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     item = own(db, ShoppingItem, user.id, item_id, "Позиция")
-    for k, v in body.model_dump().items():
-        if v is not None:
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None or k in ("material_id", "project_id", "qty", "estimated_cost"):
             if k in ("material_id", "project_id"):
                 v = uq(v)
             setattr(item, k, v)

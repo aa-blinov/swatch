@@ -335,8 +335,8 @@ async def _fetch_overview(c: SwatchClient) -> dict[str, Any]:
         "active_projects_count": len(active_projects),
         "active_projects": active_projects[:15],
         "work_stages": [{"id": st.get("id"), "name": st.get("name")} for st in stages],
-        "shopping_deficits_count": len(shopping.get("deficits", [])) if isinstance(shopping, dict) else 0,
-        "shopping_deficits": (shopping.get("deficits", []) if isinstance(shopping, dict) else [])[:15],
+        "shopping_deficits_count": len(shopping.get("deficit", [])) if isinstance(shopping, dict) else 0,
+        "shopping_deficits": (shopping.get("deficit", []) if isinstance(shopping, dict) else [])[:15],
         "shopping_manual_items_count": len(shopping.get("items", [])) if isinstance(shopping, dict) else 0,
     }
 

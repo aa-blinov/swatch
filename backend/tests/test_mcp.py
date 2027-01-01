@@ -802,3 +802,97 @@ def test_mcp_full_crud_updates_and_cut_lifecycle(client: TestClient):
     assert p_arch["archived"] is True and p_arch["archived_at"] is not None
     p_trash = _tool(anon, tok, "manage_trash", {"action": "list", "kind": "project"})
     assert any(x["id"] == proj["id"] for x in p_trash["items"])
+
+
+def test_mcp_remaining_actions_full_coverage(client: TestClient):
+    user_c = _new_user_client(client.app, "fullcov_mcp_user", "atelier-2027")
+    tok = _create_token(user_c)["token"]
+    anon = TestClient(client.app)
+
+    # list_projects + reference delete
+    cat = _tool(anon, tok, "manage_reference_data", {"entity": "category", "action": "create", "name": "Врем кат"})
+    _tool(anon, tok, "manage_reference_data", {"entity": "category", "action": "delete", "id": cat["id"]})
+    loc = _tool(anon, tok, "manage_reference_data", {"entity": "storage_location", "action": "create", "name": "Врем полка"})
+    _tool(anon, tok, "manage_reference_data", {"entity": "storage_location", "action": "delete", "id": loc["id"]})
+    st = _tool(anon, tok, "manage_reference_data", {"entity": "work_stage", "action": "create", "name": "Врем этап"})
+    _tool(anon, tok, "manage_reference_data", {"entity": "work_stage", "action": "delete", "id": st["id"]})
+
+    mat = _tool(anon, tok, "create_material", {"name": "Твил", "material_type": "fabric", "unit": "m", "qty": 1, "unit_cost": 3000})
+    proj = _tool(anon, tok, "create_project", {"name": "Юбка", "status": "planned"})
+    proj2 = _tool(anon, tok, "create_project", {"name": "Блуза", "status": "planned"})
+    assert _tool(anon, tok, "list_projects", {"q": "Юбка", "status": "planned"})["total"] == 1
+
+    # manage_project_materials remaining actions: remove_material, list_consumptions, link/update/unlink pattern
+    pm_tmp = _tool(anon, tok, "manage_project_materials", {"action": "add_material", "project_id": proj["id"], "temp_name": "Тесьма", "planned_qty": 1, "unit": "m"})
+    _tool(anon, tok, "manage_project_materials", {"action": "remove_material", "project_id": proj["id"], "pm_id": pm_tmp["id"]})
+    _tool(anon, tok, "manage_project_materials", {"action": "add_material", "project_id": proj["id"], "material_id": mat["id"], "planned_qty": 5, "unit": "m"})
+    _tool(anon, tok, "manage_project_materials", {"action": "add_consumption", "project_id": proj["id"], "material_id": mat["id"], "actual_qty": 0.5, "unit": "m"})
+    assert len(_tool(anon, tok, "manage_project_materials", {"action": "list_consumptions", "project_id": proj["id"]})) == 1
+
+    pat = _tool(anon, tok, "manage_pattern", {"action": "create", "name": "Юбка-трапеция", "purchase_cost": 900})
+    pl = _tool(anon, tok, "manage_project_materials", {"action": "link_pattern", "project_id": proj["id"], "pattern_id": pat["id"], "cost_share": 500})
+    pl_id = pl.get("id") or next(x["id"] for x in _tool(anon, tok, "get_project", {"project_id": proj["id"]})["project"]["patterns"] if x["pattern_id"] == pat["id"])
+    _tool(anon, tok, "manage_project_materials", {"action": "update_pattern_share", "project_id": proj["id"], "link_id": pl_id, "cost_share": 300})
+    _tool(anon, tok, "manage_project_materials", {"action": "unlink_pattern", "project_id": proj["id"], "link_id": pl_id})
+    _tool(anon, tok, "manage_pattern", {"action": "delete", "pattern_id": pat["id"]})
+
+    # Regression: get_overview reads "deficit" (singular) and shopping update clears nullable estimated_cost
+    ov = _tool(anon, tok, "get_overview")
+    assert ov["shopping_deficits_count"] >= 1
+    shop_tmp = _tool(anon, tok, "manage_shopping", {"action": "add", "name": "Пуговица", "qty": 4, "unit": "pcs", "estimated_cost": 500})
+    shop_clr = _tool(anon, tok, "manage_shopping", {"action": "update", "item_id": shop_tmp["id"], "estimated_cost": None})
+    assert shop_clr["estimated_cost"] is None
+    _tool(anon, tok, "manage_shopping", {"action": "delete", "item_id": shop_tmp["id"]})
+    _tool(anon, tok, "manage_shopping", {
+        "action": "purchase_deficit", "material_id": mat["id"], "project_id": proj["id"],
+        "qty": 4.5, "unit": "m", "unit_cost": 3000, "reserve_for_project": True,
+    })
+
+    # manage_order set_current_project + delete, manage_client delete
+    cli = _tool(anon, tok, "manage_client", {"action": "create", "name": "Елена"})
+    ord_ = _tool(anon, tok, "manage_order", {
+        "action": "create", "client_id": cli["id"], "client_name": "Елена",
+        "project_ids": [proj["id"], proj2["id"]], "current_project_id": proj["id"],
+    })
+    assert _tool(anon, tok, "manage_order", {"action": "set_current_project", "order_id": ord_["id"], "project_id": proj2["id"]})["current_project_id"] == proj2["id"]
+    _tool(anon, tok, "manage_order", {"action": "delete", "order_id": ord_["id"]})
+    _tool(anon, tok, "manage_client", {"action": "delete", "client_id": cli["id"]})
+
+    # manage_media reorder
+    buf = io.BytesIO()
+    Image.new("RGB", (6, 6), (200, 150, 90)).save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    im1 = _tool(anon, tok, "manage_media", {"action": "upload", "filename": "a.png", "mime_type": "image/png", "content_base64": b64, "owner_type": "material", "owner_id": mat["id"]})
+    im2 = _tool(anon, tok, "manage_media", {"action": "upload", "filename": "b.png", "mime_type": "image/png", "content_base64": b64, "owner_type": "material", "owner_id": mat["id"], "replace_primary": True})
+    assert _tool(anon, tok, "get_material", {"material_id": mat["id"]})["material"]["primary_media_id"] == im2["id"]
+    _tool(anon, tok, "manage_media", {"action": "reorder", "ids": [im1["id"], im2["id"]]})
+
+    # manage_collection remaining actions: reorder_items, move_item, move_items, board_to_project, delete_item
+    ba = _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "Доска А"})
+    bb = _tool(anon, tok, "manage_collection", {"action": "create_board", "name": "Доска Б"})
+    i1 = _tool(anon, tok, "manage_collection", {"action": "add_item", "collection_id": ba["id"], "kind": "note", "title": "N1"})
+    i2 = _tool(anon, tok, "manage_collection", {"action": "add_item", "collection_id": ba["id"], "kind": "note", "title": "N2"})
+    i3 = _tool(anon, tok, "manage_collection", {"action": "add_item", "collection_id": ba["id"], "kind": "note", "title": "N3"})
+    _tool(anon, tok, "manage_collection", {"action": "reorder_items", "collection_id": ba["id"], "item_ids": [i3["id"], i1["id"], i2["id"]]})
+    _tool(anon, tok, "manage_collection", {"action": "move_item", "collection_id": ba["id"], "item_id": i1["id"], "target_collection_id": bb["id"]})
+    _tool(anon, tok, "manage_collection", {"action": "move_items", "item_ids": [i2["id"]], "target_collection_id": bb["id"]})
+    _tool(anon, tok, "manage_collection", {"action": "board_to_project", "collection_id": bb["id"]})
+    _tool(anon, tok, "manage_collection", {"action": "delete_item", "collection_id": ba["id"], "item_id": i3["id"]})
+    _tool(anon, tok, "manage_collection", {"action": "delete_board", "collection_id": bb["id"]})
+
+    # manage_pinterest local actions & clean validation errors
+    _tool(anon, tok, "manage_pinterest", {"action": "list_boards"}, expect_error=True)
+    _tool(anon, tok, "manage_pinterest", {"action": "link_public_board", "url": "https://evil.example/b"}, expect_error=True)
+    pk = _tool(anon, tok, "manage_pinterest", {
+        "action": "link_board", "board_id": "123456789", "board_name": "Тест", "auto_sync": False,
+    })
+    assert _tool(anon, tok, "manage_pinterest", {"action": "update_link", "link_id": pk["id"], "auto_sync": True})["auto_sync"] is True
+    _tool(anon, tok, "manage_pinterest", {"action": "sync_link", "link_id": pk["id"], "limit": 1, "background": True}, expect_error=True)
+    _tool(anon, tok, "manage_pinterest", {"action": "sync_all", "force": False, "background": True})
+    _tool(anon, tok, "manage_pinterest", {"action": "delete_link", "link_id": pk["id"]})
+    _tool(anon, tok, "manage_pinterest", {"action": "disconnect"})
+
+    # manage_trash purge + empty (including archived collection with child items)
+    _tool(anon, tok, "manage_trash", {"action": "purge", "kind": "pattern", "item_id": pat["id"]})
+    _tool(anon, tok, "manage_trash", {"action": "empty"})
+    assert _tool(anon, tok, "manage_trash", {"action": "list"})["total"] == 0
