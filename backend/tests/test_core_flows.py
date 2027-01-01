@@ -1051,8 +1051,12 @@ def test_media_x_accel_redirect(auth_client, monkeypatch):
         accel = res.headers.get("x-accel-redirect", "")
         assert accel.startswith("/internal-media/")
         assert accel.endswith(f"/{asset['filename']}")
-        assert res.headers.get("cache-control") == "private, max-age=31536000, immutable"
+        assert "cache-control" not in res.headers
         assert res.headers.get("content-type", "").startswith(asset["mime"])
     finally:
         monkeypatch.delenv("MEDIA_ACCEL_PREFIX", raising=False)
         get_settings.cache_clear()
+
+    fallback = auth_client.get(f"/api/v1/media/{asset['id']}/content")
+    assert fallback.status_code == 200, fallback.text
+    assert fallback.headers.get("cache-control") == "private, max-age=31536000, immutable"

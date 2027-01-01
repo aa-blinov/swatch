@@ -4051,7 +4051,7 @@ def media_content(item_id: str, request: Request, db: Session = Depends(get_db),
         return Response(
             status_code=200,
             media_type=asset.mime,
-            headers={"X-Accel-Redirect": f"{accel_prefix}/{rel}", **cache_hdr},
+            headers={"X-Accel-Redirect": f"{accel_prefix}/{rel}"},
         )
     return FileResponse(path, media_type=asset.mime, headers=cache_hdr)
 

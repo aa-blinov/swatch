@@ -709,6 +709,8 @@ export function OrdersSection({
                             cursor: "pointer",
                             minWidth: 0,
                             maxWidth: "100%",
+                            minHeight: 36,
+                            my: -0.5,
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 0.5,
