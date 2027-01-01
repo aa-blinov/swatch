@@ -64,8 +64,8 @@ def test_demo_seed_idempotent_and_safe_cleanup(auth_client):
     assert own_proj.status_code == 200
     own_proj_id = own_proj.json()["id"]
 
-    # Ставим валюту RUB без ставки часа — у демо-проекта должна быть подставная ставка для наглядной сметы
-    assert auth_client.patch("/api/v1/settings", json={"currency": "RUB"}).status_code == 200
+    # Ставим валюту RUB со ставкой часа 800 — демо-проект должен унаследовать ставку без предупреждения о неполном расчёте
+    assert auth_client.patch("/api/v1/settings", json={"currency": "RUB", "hourly_rate": "800"}).status_code == 200
 
     seed1 = auth_client.post("/api/v1/onboarding/demo", json={"lang": "ru"})
     assert seed1.status_code == 200, seed1.text
@@ -85,7 +85,8 @@ def test_demo_seed_idempotent_and_safe_cleanup(auth_client):
     proj = auth_client.get(f"/api/v1/projects/{demo_ids['project_id']}")
     assert proj.status_code == 200
     cost = proj.json()["cost"]
-    assert float(cost["planned_total"]) > 0
+    assert cost["has_unknown_costs"] is False
+    assert float(cost["planned_total"]) == 5875.0
     assert float(cost["actual_total"]) > 0
 
     me = auth_client.get("/api/v1/auth/me").json()

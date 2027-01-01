@@ -227,7 +227,7 @@ def create_demo_data(db: Session, user: User, lang: str = "ru") -> dict:
         size="44",
         status="in_progress",
         planned_duration_seconds=14400,
-        hourly_rate=prices["rate"] if s.hourly_rate is None else None,
+        hourly_rate=s.hourly_rate if s.hourly_rate is not None else prices["rate"],
         notes=(
             "Hidden zipper in the side seam."
             if is_en
