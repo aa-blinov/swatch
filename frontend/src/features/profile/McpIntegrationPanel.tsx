@@ -52,9 +52,9 @@ export function McpIntegrationPanel() {
   const theme = useTheme();
   const qc = useQueryClient();
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://studio.blinov.monster";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://lapka.blinov.monster";
   const mcpUrl = `${origin}/mcp`;
-  const claudeCodeCmd = `claude mcp add --transport http swatch ${mcpUrl}`;
+  const claudeCodeCmd = `claude mcp add --transport http lapka ${mcpUrl}`;
 
   const tokensQuery = useQuery({
     queryKey: ["mcp-tokens"],

@@ -1,3 +1,4 @@
+import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
@@ -37,13 +38,13 @@ import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../lib/i18n";
 import { lazyNow } from "../lib/lazyNow";
 
 import { prefetchRoute, scheduleIdlePrefetch } from "../app/router";
 import { sessionElapsed, useActiveSession, useNowTicking } from "../features/timer/useTimer";
-import { get, type AnyRec } from "../lib/api";
+import { del, get, type AnyRec } from "../lib/api";
 import { coalesceBootstrap } from "../lib/bootstrap";
 import { setCurrency } from "../lib/currency";
 import { clock } from "../lib/format";
@@ -120,6 +121,8 @@ export function AppShell() {
   const [timerProjectId, setTimerProjectId] = useState("");
   const [timerStageId, setTimerStageId] = useState("");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const autoOnboardingShown = useRef(false);
+  const [removingDemo, setRemovingDemo] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<unknown> } | null>(null);
   const [installVisible, setInstallVisible] = useState(false);
 
@@ -128,6 +131,10 @@ export function AppShell() {
   useEffect(() => {
     if (!me.data) return;
     scheduleIdlePrefetch();
+    if (!autoOnboardingShown.current && me.data.settings?.onboarding_done === false) {
+      autoOnboardingShown.current = true;
+      setOnboardingOpen(true);
+    }
   }, [me.data]);
 
   useEffect(() => {
@@ -271,6 +278,21 @@ export function AppShell() {
 
   const activeOrdersCount = ordersSummary.data?.active ?? 0;
   const overdueOrdersCount = ordersSummary.data?.overdue ?? 0;
+  const showOrdersNav = me.data?.settings?.work_mode !== "self" || activeOrdersCount > 0;
+  const demoIds = (me.data?.settings?.demo_ids || null) as { project_id?: string; material_id?: string } | null;
+
+  const handleRemoveDemo = async () => {
+    setRemovingDemo(true);
+    try {
+      await del("/api/v1/onboarding/demo");
+      await qc.invalidateQueries();
+      toast(t("onboarding.demoRemoved"), "success");
+    } catch (e) {
+      toastError(e, t("common.error"));
+    } finally {
+      setRemovingDemo(false);
+    }
+  };
 
   const navValue = useMemo(() => {
     if (pathname === "/" || pathname.startsWith("/materials")) return "materials";
@@ -370,14 +392,18 @@ export function AppShell() {
     { value: "materials", label: t("nav.materials"), icon: <LayersOutlinedIcon />, to: "/" },
     { value: "collections", label: t("nav.collections"), icon: <FolderOutlinedIcon />, to: "/collections" },
     { value: "projects", label: t("nav.projects"), icon: <ContentCutOutlinedIcon />, to: "/projects", search: { tab: "projects" } },
-    {
-      value: "orders",
-      label: t("orders.title"),
-      icon: <ReceiptLongOutlinedIcon />,
-      to: "/projects",
-      search: { tab: "orders" },
-      badge: overdueOrdersCount > 0 ? overdueOrdersCount : undefined,
-    },
+    ...(showOrdersNav
+      ? [
+          {
+            value: "orders",
+            label: t("orders.title"),
+            icon: <ReceiptLongOutlinedIcon />,
+            to: "/projects",
+            search: { tab: "orders" },
+            badge: overdueOrdersCount > 0 ? overdueOrdersCount : undefined,
+          },
+        ]
+      : []),
     { value: "profile", label: t("nav.profile"), icon: <PersonOutlineIcon />, to: "/profile" },
   ];
 
@@ -537,7 +563,7 @@ export function AppShell() {
           >
             {isDesktop && (
               <Typography variant="h4" component="span" sx={{ fontWeight: 600, color: theme.md3.onSurface }}>
-                {t("brand.name")}
+                {(me.data?.display_name || "").trim() || t("brand.name")}
               </Typography>
             )}
 
@@ -673,6 +699,58 @@ export function AppShell() {
             },
           }}
         >
+          {demoIds && (
+            <Paper
+              sx={{
+                mb: 2,
+                px: 1.75,
+                py: 1.25,
+                borderRadius: "14px",
+                bgcolor: theme.md3.primaryContainer,
+                color: theme.md3.onPrimaryContainer,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 1,
+              }}
+            >
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                <AutoAwesomeOutlinedIcon fontSize="small" sx={{ flexShrink: 0 }} />
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {t("onboarding.demoBanner")}
+                </Typography>
+              </Stack>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                {demoIds.project_id && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => void navigate({ to: "/projects/$id", params: { id: demoIds.project_id! } })}
+                    sx={{
+                      minHeight: 36,
+                      whiteSpace: "nowrap",
+                      bgcolor: theme.palette.background.paper,
+                      color: theme.md3.onSurface,
+                      borderColor: "transparent",
+                      "&:hover": { bgcolor: theme.md3.surfaceContainerLow, borderColor: "transparent" },
+                    }}
+                  >
+                    {t("onboarding.demoOpenProject")}
+                  </Button>
+                )}
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={removingDemo}
+                  onClick={() => void handleRemoveDemo()}
+                  sx={{ minHeight: 36, whiteSpace: "nowrap", color: "inherit" }}
+                >
+                  {t("onboarding.demoRemove")}
+                </Button>
+              </Stack>
+            </Paper>
+          )}
           {installVisible && Number(onboardMaterials.data?.total || 0) > 0 && installPrompt && (
             <Paper
               sx={{

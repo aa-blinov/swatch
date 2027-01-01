@@ -499,7 +499,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   helperText={
                     qty.trim() !== "" && !hasPositiveQty
                       ? t("Цена при нулевом остатке не сохраняется — добавьте покупку позже")
-                      : undefined
+                      : t("Фото и цену можно не указывать — их легко добавить потом.")
                   }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
                   fullWidth

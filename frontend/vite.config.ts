@@ -32,9 +32,9 @@ export default defineConfig({
         "mascot/cat-blink.webp",
       ],
       manifest: {
-        name: "Мастерская Анастасии Сомовой",
-        short_name: "Мастерская",
-        description: "Ткани, изделия, время и себестоимость пошива",
+        name: "Лапка — швейная мастерская",
+        short_name: "Лапка",
+        description: "Ткани, идеи, изделия, таймер и себестоимость пошива",
         lang: "ru",
         theme_color: "#FEF1E8",
         background_color: "#FEF1E8",

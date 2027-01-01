@@ -36,6 +36,7 @@ from app.api.schemas import (
     CurrentProjectIn,
     CutIn,
     CutPatch,
+    DemoSeedIn,
     ExpenseIn,
     ExpensePatch,
     JournalIn,
@@ -124,6 +125,7 @@ from app.database.seed import seed_user_defaults
 from app.database.session import get_db
 from app.services import inventory as inv
 from app.services.costing import money, project_cost, projects_cost_bulk
+from app.services.demo import clear_demo_data, create_demo_data
 from app.services.emailer import send_email
 from app.services.media import media_path, process_upload, thumb_name_for
 from app.services.pinterest import (
@@ -373,11 +375,11 @@ def password_reset_request(body: PasswordResetRequestIn, request: Request, db: S
         ))
         db.commit()
         reset_link = f"{settings.app_base_url}/login?reset_token={raw_token}" if settings.app_base_url else ""
-        text_body = f"Код для сброса пароля в «Моей мастерской»: {raw_token}"
+        text_body = f"Код для сброса пароля в «Лапке»: {raw_token}"
         if reset_link:
             text_body += f"\n\nИли откройте ссылку: {reset_link}"
         text_body += "\n\nСрок действия — 30 минут."
-        send_email(user.email, "Сброс пароля — Моя мастерская", text_body)
+        send_email(user.email, "Сброс пароля — Лапка", text_body)
     return {"ok": True}
 
 
@@ -448,8 +450,8 @@ def test_email(body: TestEmailIn, user: User = Depends(get_current_user)):
     """Проверка SMTP владельцем: тестовое письмо на указанный адрес."""
     if "@" not in body.to:
         raise err("invalid_email", "Некорректный адрес электронной почты")
-    send_email(body.to, "Swatch: проверка почты",
-               "Настройки SMTP в Swatch работают: письма отправляются.")
+    send_email(body.to, "Лапка: проверка почты",
+               "Настройки SMTP в «Лапке» работают: письма отправляются.")
     return {"sent": True, "to": body.to}
 
 
@@ -474,6 +476,8 @@ def patch_settings(body: SettingsPatch, db: Session = Depends(get_db),
             if exists and exists.id != user.id:
                 raise err("email_taken", "Этот email уже используется", 409)
         user.email = new_email
+    if "work_mode" in data and data["work_mode"] is not None and data["work_mode"] not in ("self", "orders", "both"):
+        raise err("invalid_work_mode", "Недопустимый режим работы")
     for k, v in data.items():
         if v is not None:
             setattr(s, k, v)
@@ -4581,23 +4585,81 @@ def shopping_summary(db: Session = Depends(get_db), user: User = Depends(get_cur
     return _shopping_badge_summary(db, user)
 
 
+def _onboarding_progress(
+    db: Session,
+    user: User,
+    *,
+    has_materials: bool | None = None,
+) -> dict:
+    if has_materials is None:
+        has_materials = (
+            db.execute(
+                select(Material.id).where(Material.user_id == user.id, ~Material.archived).limit(1)
+            ).first()
+            is not None
+        )
+    has_projects = (
+        db.execute(
+            select(Project.id).where(Project.user_id == user.id, ~Project.archived).limit(1)
+        ).first()
+        is not None
+    )
+    has_collections = (
+        db.execute(
+            select(Collection.id).where(Collection.user_id == user.id, ~Collection.archived).limit(1)
+        ).first()
+        is not None
+    )
+    return {
+        "has_materials": has_materials,
+        "has_projects": has_projects,
+        "has_collections": has_collections,
+        "has_hourly_rate": user.settings.hourly_rate is not None,
+    }
+
+
+@router.get("/onboarding/progress")
+def get_onboarding_progress(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return _onboarding_progress(db, user)
+
+
+@router.post("/onboarding/demo")
+def seed_onboarding_demo(
+    body: DemoSeedIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    lang = body.lang if body else "ru"
+    demo_ids = create_demo_data(db, user, lang=lang)
+    return {"demo_ids": demo_ids, "settings": ser(user.settings)}
+
+
+@router.delete("/onboarding/demo")
+def remove_onboarding_demo(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    res = clear_demo_data(db, user)
+    return {**res, "settings": ser(user.settings)}
+
+
 @router.get("/bootstrap")
 def app_bootstrap(
     include_materials: bool = True,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    materials_page = (
+        _query_materials_page(db, user, page=1, size=48, sort="created_desc")
+        if include_materials
+        else None
+    )
+    has_materials = bool(materials_page and materials_page.get("total")) if include_materials else None
     return {
         "me": me(db=db, user=user),
         "active_session": get_active_session(db=db, user=user),
         "orders_summary": _orders_badge_summary(db, user.id),
         "shopping_summary": _shopping_badge_summary(db, user),
         "categories": list_categories(db=db, user=user, include_archived=False),
-        "materials": (
-            _query_materials_page(db, user, page=1, size=48, sort="created_desc")
-            if include_materials
-            else None
-        ),
+        "materials": materials_page,
+        "onboarding_progress": _onboarding_progress(db, user, has_materials=has_materials),
     }
 
 

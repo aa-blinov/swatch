@@ -1963,6 +1963,39 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Box>
                 </Grid>
               </Grid>
+              {!finished && me.data?.settings?.hourly_rate == null && p.hourly_rate == null && (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                  sx={{
+                    px: 1.25,
+                    py: 0.75,
+                    mb: 1.5,
+                    borderRadius: "12px",
+                    bgcolor: theme.md3.surfaceContainerLow,
+                    border: `1px solid ${theme.md3.outlineVariant}`,
+                  }}
+                >
+                  <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, minWidth: 0 }}>
+                    {t("Ставка часа не указана — ваша работа пока не входит в расчёт.")}
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => void navigate({ to: "/profile", search: { tab: "settings" } as never })}
+                    sx={{ minHeight: 36, px: 1.25, fontSize: "0.75rem", whiteSpace: "nowrap", flexShrink: 0 }}
+                  >
+                    {t("Указать ставку")}
+                  </Button>
+                </Stack>
+              )}
+              {!finished && Number(cost.reserved_materials_value || 0) > 0 && Number(cost.actual_materials || 0) === 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5, lineHeight: 1.35 }}>
+                  {t("Отложено — ткань закреплена за этим изделием; в факт она попадёт после раскроя и списания.")}
+                </Typography>
+              )}
               {!finished && !cost.planned_duration_seconds && (
                 <Stack
                   direction="row"
@@ -3059,7 +3092,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </Alert>
           )}
           <Typography variant="body2" color="text.secondary">
-            {t("Укажите фактический расход. Неиспользованные резервы освободятся, рабочее время зафиксируется, а себестоимость сохранится снимком.")}
+            {t("Укажите, сколько ткани реально ушло. Лишний отложенный метраж вернётся в свободный остаток, а итоговая себестоимость сохранится в истории.")}
           </Typography>
           {(p.materials || [])
             .filter((pm: AnyRec) => pm.material_id)

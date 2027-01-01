@@ -47,6 +47,8 @@ class SettingsPatch(BaseModel):
     width_unit: str | None = None
     project_types: list[str] | None = None
     long_session_warn_hours: int | None = None
+    onboarding_done: bool | None = None
+    work_mode: str | None = None
 
 
 class NameIn(BaseModel):
@@ -458,3 +460,7 @@ class CollectionItemPatch(BaseModel):
     url: str | None = None
     media_id: str | None = None
     sort_order: int | None = None
+
+
+class DemoSeedIn(BaseModel):
+    lang: str = "ru"

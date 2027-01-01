@@ -19,7 +19,7 @@ SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_VERSION = "2025-06-18"
 
 INSTRUCTIONS = (
-    "Swatch — система управления швейной мастерской: материалы, партии и отрезы, изделия и смета, "
+    "Лапка — система управления швейной мастерской: материалы, партии и отрезы, изделия и смета, "
     "живые таймеры и учёт времени, заказы, клиенты и мерки, выкройки, доски идей и Pinterest, "
     "список покупок, медиафайлы, корзина и аналитика. "
     "Начинай с `get_overview` или `list_reference_data`, чтобы получить валюту, ставку часа, "
@@ -73,7 +73,7 @@ async def _handle_message(request: Request, raw_token: str, msg: Any) -> dict[st
                     "resources": {"subscribe": False, "listChanged": False},
                     "prompts": {"listChanged": False},
                 },
-                "serverInfo": {"name": "swatch-mcp", "version": "1.0.0"},
+                "serverInfo": {"name": "lapka-mcp", "version": "1.0.0"},
                 "instructions": INSTRUCTIONS,
             },
         )

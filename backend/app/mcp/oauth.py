@@ -74,7 +74,7 @@ def www_authenticate_header(
 ) -> str:
     base = public_base_url(request)
     parts = [
-        'realm="Swatch MCP"',
+        'realm="Lapka MCP"',
         f'resource_metadata="{base}/.well-known/oauth-protected-resource"',
         f'scope="{SCOPE}"',
     ]
@@ -197,7 +197,7 @@ def _render_consent_page(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Доступ для {app_label} — Swatch</title>
+<title>Доступ для {app_label} — Лапка</title>
 <style>
   :root {{
     color-scheme: light dark;
@@ -295,7 +295,7 @@ def _render_consent_page(
 <body>
   <form class="card" method="post" action="/oauth/authorize">
     <h1>Подключить {app_label}?</h1>
-    <p class="sub">Приложение запрашивает доступ к вашей мастерской Swatch.</p>
+    <p class="sub">Приложение запрашивает доступ к вашей мастерской «Лапка».</p>
     <div class="scope">
       <strong>Права ({esc(scope)}):</strong> чтение и управление мастерской — материалы, партии и отрезы, изделия, таймеры и учёт времени, заказы, клиенты, выкройки, идеи, покупки и аналитика.
     </div>

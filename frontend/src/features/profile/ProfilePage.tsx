@@ -57,6 +57,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
@@ -301,9 +302,46 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
     hours: Math.round((Number(seconds) / 3600) * 100) / 100,
   }));
   const hasOrders = Number(a.orders?.total || 0) > 0;
+  const isAllEmpty =
+    Number(a.materials_total || 0) === 0 &&
+    Number(a.active_projects || 0) === 0 &&
+    Number(a.completed_projects || 0) === 0 &&
+    !hasOrders &&
+    purchases.length === 0 &&
+    stages.length === 0;
   // Без заказов главного блока нет, поэтому остальное сразу раскрыто
   const showRest = showDetails || !hasOrders;
   const maxStageSec = Math.max(1, ...stages.map((s) => s.seconds));
+
+  if (isAllEmpty) {
+    return (
+      <EmptyState
+        title={t("Итоги появятся по мере работы")}
+        text={t("Добавьте первую ткань или откройте учебный пример — здесь сразу появятся стоимость запасов, время работы и себестоимость изделий.")}
+        action={
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="center">
+            <Button
+              variant="outlined"
+              onClick={async () => {
+                try {
+                  await post("/api/v1/onboarding/demo", { lang: i18n.language.startsWith("en") ? "en" : "ru" });
+                  await queryClient.invalidateQueries();
+                  toast(t("onboarding.demoLoaded"), "success");
+                } catch (e) {
+                  toastError(e, t("common.error"));
+                }
+              }}
+            >
+              {t("onboarding.ctaDemo")}
+            </Button>
+            <Button variant="contained" onClick={() => void navigate({ to: "/", search: { add: "material" } as never })}>
+              {t("Добавить первую ткань")}
+            </Button>
+          </Stack>
+        }
+      />
+    );
+  }
 
   return (
     <Stack spacing={2.5}>
@@ -816,7 +854,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
               </Typography>
               {stages.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  {t("Рабочих сессий в периоде нет.")}
+                  {t("Пока нет записей таймера за этот период.")}
                 </Typography>
               ) : (
                 <Stack spacing={1.5}>
@@ -1719,6 +1757,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
   const [email, setEmail] = useState<string | null>(null);
   const [currency, setCurrencyVal] = useState<string | null>(null);
   const [rate, setRate] = useState<string | null>(null);
+  const [workModeVal, setWorkModeVal] = useState<string | null>(null);
   const [themeVal, setThemeVal] = useState<string | null>(null);
   const [tz, setTz] = useState<string | null>(null);
   const [warnH, setWarnH] = useState<string | null>(null);
@@ -1809,126 +1848,6 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
 
   return (
     <Stack spacing={2}>
-      {/* Карточка доверия и резервной копии на первом экране Настроек */}
-      <Card>
-        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
-          <Typography variant="h3" sx={{ mb: 1 }}>
-            {t("Данные и резервная копия")}
-          </Typography>
-          <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }}>
-            {autoFresh || lastBackupAt ? (
-              <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
-            ) : (
-              <InfoOutlinedIcon fontSize="small" color="primary" sx={{ flexShrink: 0 }} />
-            )}
-            <Typography variant="body2">{autoFresh ? autoLine : deviceLine}</Typography>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<ShareOutlinedIcon />}
-                sx={{ whiteSpace: "nowrap", px: 1.75 }}
-                onClick={async () => {
-                  const res = await shareOrDownloadBackup("/api/v1/backup/export", "swatch-backup.zip", true);
-                  if (res === "shared" || res === "downloaded") {
-                    const iso = new Date().toISOString();
-                    setLastBackupAt(iso);
-                    try {
-                      localStorage.setItem("swatch.backup.lastExportedAt", iso);
-                    } catch {
-                      /* noop */
-                    }
-                    toast(res === "shared" ? t("Копия отправлена") : t("Резервная копия скачана (данные + фотографии)"));
-                  }
-                }}
-              >
-                {t("Отправить")}
-              </Button>
-            )}
-            <Button
-              variant="contained"
-              size="small"
-              startIcon={<DownloadOutlinedIcon />}
-              sx={{ whiteSpace: "nowrap", px: 1.75 }}
-              onClick={async () => {
-                const ok = await downloadWithAuth("/api/v1/backup/export", "swatch-backup.zip");
-                if (ok) {
-                  const iso = new Date().toISOString();
-                  setLastBackupAt(iso);
-                  try {
-                    localStorage.setItem("swatch.backup.lastExportedAt", iso);
-                  } catch {
-                    /* noop */
-                  }
-                  toast(t("Резервная копия скачана (данные + фотографии)"));
-                }
-              }}
-            >
-              {t("Скачать копию")}
-            </Button>
-          </Stack>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1, ml: -1 }}>
-            <Button
-              variant="text"
-              size="small"
-              startIcon={<RestoreFromTrashOutlinedIcon />}
-              onClick={() => setTrashOpen(true)}
-              sx={{ whiteSpace: "nowrap", minHeight: 40 }}
-            >
-              {t("Корзина")}{trashSummary.data?.total ? ` (${trashSummary.data.total})` : ""}
-            </Button>
-            <Button component="label" variant="text" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", minHeight: 40 }}>
-              {t("Импортировать")}
-              <input
-                type="file"
-                accept=".zip,application/json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void doImport(f);
-                  e.target.value = "";
-                }}
-              />
-            </Button>
-          </Stack>
-          <DetailsToggle label={t("Как хранятся данные")} open={showTechDetails} onToggle={() => setShowTechDetails((v) => !v)}>
-            <Stack spacing={1}>
-              {[
-                [t("Хранение:"), String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
-                  ? t("settings.storagePlainPostgres")
-                  : t("settings.storagePlain")],
-                [t("Удаление:"), t("всё уходит в «Корзину» — отмена за 5 сек. или восстановление позже.")],
-                [t("Без сети:"), t("settings.offlineQueueDesc")],
-                [t("Копия:"), t("один файл с записями и фото; импорт не стирает.")],
-                ["", autoLine],
-                ...(autoFresh ? [["", deviceLine]] : []),
-              ].map(([label, text]) => (
-                <Typography key={text} variant="caption" color="text.secondary">
-                  {label && <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>{label} </Box>}
-                  {text}
-                </Typography>
-              ))}
-              <Typography variant="caption" color="text.secondary">
-                {backupStatus.data
-                  ? t("settings.storageTechLive", {
-                      engine:
-                        backupStatus.data.storage_engine === "postgresql"
-                          ? "PostgreSQL"
-                          : "SQLite WAL (synchronous=FULL)",
-                      media: backupStatus.data.media_dir || "/data/media",
-                      count: backupStatus.data.backup_count ?? 0,
-                      last: autoAt ? dateRu(autoAt) : t("settings.autoBackupNone"),
-                    })
-                  : t("SQLite WAL, synchronous=FULL (полная запись коммитов), резервная копия ZIP (JSON-таблицы + оригинальные WebP/PDF).")}
-              </Typography>
-            </Stack>
-          </DetailsToggle>
-        </CardContent>
-      </Card>
-      <TrashSheet open={trashOpen} onClose={() => setTrashOpen(false)} />
-
       <Card>
         <CardContent sx={{ p: { xs: 2, md: 3 } }}>
           <Typography variant="h3" sx={{ mb: 2 }}>
@@ -1989,6 +1908,21 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 slotProps={{ htmlInput: { inputMode: "decimal" } }}
                 fullWidth
               />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <FormControl fullWidth>
+                <InputLabel id="set-workmode-label">{t("Режим работы")}</InputLabel>
+                <Select
+                  labelId="set-workmode-label"
+                  label={t("Режим работы")}
+                  value={workModeVal ?? s.work_mode ?? "both"}
+                  onChange={(e) => setWorkModeVal(String(e.target.value))}
+                >
+                  <MenuItem value="self">{t("onboarding.modeSelf")}</MenuItem>
+                  <MenuItem value="orders">{t("onboarding.modeOrders")}</MenuItem>
+                  <MenuItem value="both">{t("onboarding.modeBoth")}</MenuItem>
+                </Select>
+              </FormControl>
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
               <FormControl fullWidth>
@@ -2138,6 +2072,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                     currency: activeCurrency.slice(0, 8),
                     timezone: tz ?? s.timezone,
                     hourly_rate: rate === null ? s.hourly_rate : rate === "" ? null : String(parseDecimal(rate)),
+                    work_mode: workModeVal ?? s.work_mode ?? "both",
                     theme: themeVal ?? s.theme,
                     long_session_warn_hours: parseDecimal(warnH) ?? s.long_session_warn_hours,
                     project_types:
@@ -2163,30 +2098,125 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
         </CardContent>
       </Card>
 
-      <Accordion defaultExpanded={pinterestReturned} slotProps={{ transition: { unmountOnExit: true } }}>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            {t("Интеграция с Pinterest")}
+      {/* Карточка доверия и резервной копии */}
+      <Card>
+        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
+          <Typography variant="h3" sx={{ mb: 1 }}>
+            {t("Данные и резервная копия")}
           </Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <PinterestIntegrationPanel
-            returnTo="/profile?tab=settings"
-            onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
-          />
-        </AccordionDetails>
-      </Accordion>
-
-      <Accordion slotProps={{ transition: { unmountOnExit: true } }}>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            {t("Подключение к Claude (MCP)")}
-          </Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <McpIntegrationPanel />
-        </AccordionDetails>
-      </Accordion>
+          <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }}>
+            {autoFresh || lastBackupAt ? (
+              <CheckCircleOutlineIcon fontSize="small" sx={{ color: theme.md3.success, flexShrink: 0 }} />
+            ) : (
+              <InfoOutlinedIcon fontSize="small" color="primary" sx={{ flexShrink: 0 }} />
+            )}
+            <Typography variant="body2">{autoFresh ? autoLine : deviceLine}</Typography>
+          </Stack>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<ShareOutlinedIcon />}
+                sx={{ whiteSpace: "nowrap", px: 1.75 }}
+                onClick={async () => {
+                  const res = await shareOrDownloadBackup("/api/v1/backup/export", "lapka-backup.zip", true);
+                  if (res === "shared" || res === "downloaded") {
+                    const iso = new Date().toISOString();
+                    setLastBackupAt(iso);
+                    try {
+                      localStorage.setItem("swatch.backup.lastExportedAt", iso);
+                    } catch {
+                      /* noop */
+                    }
+                    toast(res === "shared" ? t("Копия отправлена") : t("Резервная копия скачана (данные + фотографии)"));
+                  }
+                }}
+              >
+                {t("Отправить")}
+              </Button>
+            )}
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<DownloadOutlinedIcon />}
+              sx={{ whiteSpace: "nowrap", px: 1.75 }}
+              onClick={async () => {
+                const ok = await downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip");
+                if (ok) {
+                  const iso = new Date().toISOString();
+                  setLastBackupAt(iso);
+                  try {
+                    localStorage.setItem("swatch.backup.lastExportedAt", iso);
+                  } catch {
+                    /* noop */
+                  }
+                  toast(t("Резервная копия скачана (данные + фотографии)"));
+                }
+              }}
+            >
+              {t("Скачать копию")}
+            </Button>
+          </Stack>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1, ml: -1 }}>
+            <Button
+              variant="text"
+              size="small"
+              startIcon={<RestoreFromTrashOutlinedIcon />}
+              onClick={() => setTrashOpen(true)}
+              sx={{ whiteSpace: "nowrap", minHeight: 40 }}
+            >
+              {t("Корзина")}{trashSummary.data?.total ? ` (${trashSummary.data.total})` : ""}
+            </Button>
+            <Button component="label" variant="text" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", minHeight: 40 }}>
+              {t("Импортировать")}
+              <input
+                type="file"
+                accept=".zip,application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void doImport(f);
+                  e.target.value = "";
+                }}
+              />
+            </Button>
+          </Stack>
+          <DetailsToggle label={t("Как хранятся данные")} open={showTechDetails} onToggle={() => setShowTechDetails((v) => !v)}>
+            <Stack spacing={1}>
+              {[
+                [t("Хранение:"), String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
+                  ? t("settings.storagePlainPostgres")
+                  : t("settings.storagePlain")],
+                [t("Удаление:"), t("всё уходит в «Корзину» — отмена за 5 сек. или восстановление позже.")],
+                [t("Без сети:"), t("settings.offlineQueueDesc")],
+                [t("Копия:"), t("один файл с записями и фото; импорт не стирает.")],
+                ["", autoLine],
+                ...(autoFresh ? [["", deviceLine]] : []),
+              ].map(([label, text]) => (
+                <Typography key={text} variant="caption" color="text.secondary">
+                  {label && <Box component="span" sx={{ fontWeight: 500, color: "text.primary" }}>{label} </Box>}
+                  {text}
+                </Typography>
+              ))}
+              <Typography variant="caption" color="text.secondary">
+                {backupStatus.data
+                  ? t("settings.storageTechLive", {
+                      engine:
+                        backupStatus.data.storage_engine === "postgresql"
+                          ? "PostgreSQL"
+                          : "SQLite WAL (synchronous=FULL)",
+                      media: backupStatus.data.media_dir || "/data/media",
+                      count: backupStatus.data.backup_count ?? 0,
+                      last: autoAt ? dateRu(autoAt) : t("settings.autoBackupNone"),
+                    })
+                  : t("SQLite WAL, synchronous=FULL (полная запись коммитов), резервная копия ZIP (JSON-таблицы + оригинальные WebP/PDF).")}
+              </Typography>
+            </Stack>
+          </DetailsToggle>
+        </CardContent>
+      </Card>
+      <TrashSheet open={trashOpen} onClose={() => setTrashOpen(false)} />
 
       <Accordion>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
@@ -2447,6 +2477,35 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
               {t("Добавить")}
             </Button>
           </Stack>
+        </AccordionDetails>
+      </Accordion>
+
+      <Typography variant="overline" color="text.secondary" sx={{ pt: 1, px: 0.5, letterSpacing: "0.08em" }}>
+        {t("Интеграции и экспорт")}
+      </Typography>
+
+      <Accordion defaultExpanded={pinterestReturned} slotProps={{ transition: { unmountOnExit: true } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Интеграция с Pinterest")}
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <PinterestIntegrationPanel
+            returnTo="/profile?tab=settings"
+            onOpenCollection={(cid) => void navigate({ to: "/collections/$id", params: { id: cid } })}
+          />
+        </AccordionDetails>
+      </Accordion>
+
+      <Accordion slotProps={{ transition: { unmountOnExit: true } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Подключение к Claude (MCP)")}
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <McpIntegrationPanel />
         </AccordionDetails>
       </Accordion>
 

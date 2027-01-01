@@ -3,6 +3,13 @@ import type { QueryClient } from "@tanstack/react-query";
 import { get, type AnyRec } from "./api";
 import { preloadImageBatch } from "./imagePreload";
 
+export interface OnboardingProgress {
+  has_materials: boolean;
+  has_projects: boolean;
+  has_collections: boolean;
+  has_hourly_rate: boolean;
+}
+
 export interface BootstrapPayload {
   me: AnyRec;
   active_session: AnyRec | null;
@@ -15,6 +22,7 @@ export interface BootstrapPayload {
     page?: number;
     page_size?: number;
   } | null;
+  onboarding_progress?: OnboardingProgress;
 }
 
 const DEFAULT_MATERIALS_KEY = ["materials", "page_size=48&sort=created_desc"] as const;
@@ -35,6 +43,9 @@ export function startBootstrap(qc: QueryClient, includeMaterials: boolean): Prom
       qc.setQueryData(["orders", "summary"], data.orders_summary);
       qc.setQueryData(["shopping", "summary"], data.shopping_summary);
       qc.setQueryData(["categories"], data.categories);
+      if (data.onboarding_progress) {
+        qc.setQueryData(["onboarding-progress"], data.onboarding_progress);
+      }
       if (data.materials) {
         qc.setQueryData(DEFAULT_MATERIALS_KEY, {
           pages: [data.materials],

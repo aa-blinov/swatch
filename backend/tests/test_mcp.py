@@ -310,7 +310,7 @@ def test_personal_token_security_isolation_and_protocol(client: TestClient):
     init = _mcp(anon, tok, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
     assert init.status_code == 200
     assert init.json()["result"]["protocolVersion"] == "2025-06-18"
-    assert init.json()["result"]["serverInfo"]["name"] == "swatch-mcp"
+    assert init.json()["result"]["serverInfo"]["name"] == "lapka-mcp"
 
     notif = anon.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers={"Authorization": f"Bearer {tok}"})
     assert notif.status_code == 202

@@ -606,7 +606,7 @@ export function CollectionsPage() {
             text={
               trimmedQ || feedBoardId
                 ? t("Измените поиск или выберите другую доску.")
-                : t("Подключите доску Pinterest или добавьте фото в любую идею.")
+                : t("Сохраняйте фото, заметки и доски из Pinterest — отсюда в один клик можно запустить пошив.")
             }
             action={
               trimmedQ || feedBoardId ? (

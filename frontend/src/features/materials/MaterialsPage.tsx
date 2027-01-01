@@ -1,6 +1,8 @@
 import AddIcon from "@mui/icons-material/Add";
 import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CloseIcon from "@mui/icons-material/Close";
+import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import GridViewOutlinedIcon from "@mui/icons-material/GridViewOutlined";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
@@ -46,11 +48,12 @@ import { prefetchRoute } from "../../app/router";
 import { EmptyState } from "../../components/EmptyState";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
-import { get, type AnyRec } from "../../lib/api";
-import { coalesceBootstrap } from "../../lib/bootstrap";
+import { get, post, type AnyRec } from "../../lib/api";
+import { coalesceBootstrap, type OnboardingProgress } from "../../lib/bootstrap";
 import { currencySymbol } from "../../lib/currency";
 import { MATERIAL_TYPES, UNITS, money, num, unitFor } from "../../lib/format";
-import { useCategories, usePersistentState } from "../../lib/hooks";
+import { toast, toastError, useCategories, useMe, usePersistentState } from "../../lib/hooks";
+import i18n from "../../lib/i18n";
 import { apiUrl } from "../../platform";
 import { CategorySelectPair } from "./CategorySelectPair";
 
@@ -98,6 +101,40 @@ export function MaterialsPage() {
   const [draftArchived, setDraftArchived] = useState(false);
 
   const categories = useCategories();
+  const me = useMe();
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [checklistDismissed, setChecklistDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("lapka-checklist-dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const hasDemo = Boolean(me.data?.settings?.demo_ids);
+  const workMode = String(me.data?.settings?.work_mode || "both");
+  const progressQuery = useQuery({
+    queryKey: ["onboarding-progress"],
+    queryFn: () =>
+      coalesceBootstrap(
+        (d) => d.onboarding_progress,
+        () => get<OnboardingProgress>("/api/v1/onboarding/progress"),
+      ),
+    enabled: !!me.data && !checklistDismissed && !hasDemo,
+    staleTime: 60_000,
+  });
+
+  const handleLoadDemo = async () => {
+    setDemoLoading(true);
+    try {
+      await post("/api/v1/onboarding/demo", { lang: i18n.language.startsWith("en") ? "en" : "ru" });
+      await qc.invalidateQueries();
+      toast(t("onboarding.demoLoaded"), "success");
+    } catch (e) {
+      toastError(e, t("common.error"));
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (search.add === "material") {
@@ -375,6 +412,63 @@ export function MaterialsPage() {
       </Box>
 
       {/* Контент каталога */}
+      {items.length > 0 && !hasDemo && !checklistDismissed && progressQuery.data && (() => {
+        const p = progressQuery.data;
+        const checklist = [
+          { done: p.has_materials, label: t("onboarding.checkMaterial"), onClick: () => openAdd.current() },
+          { done: p.has_hourly_rate, label: t("onboarding.checkRate"), onClick: () => void navigate({ to: "/profile", search: { tab: "settings" } as never }) },
+          { done: p.has_collections, label: t("onboarding.checkIdea"), onClick: () => void navigate({ to: "/collections" }) },
+          { done: p.has_projects, label: t("onboarding.checkProject"), onClick: () => void navigate({ to: "/projects", search: { add: "project" } as never }) },
+        ];
+        if (checklist.every((c) => c.done)) return null;
+        return (
+          <Card sx={{ mb: 2 }}>
+            <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                  {t("onboarding.checklistTitle")}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label={t("onboarding.checklistDismiss")}
+                  onClick={() => {
+                    setChecklistDismissed(true);
+                    try {
+                      localStorage.setItem("lapka-checklist-dismissed", "1");
+                    } catch {
+                      /* noop */
+                    }
+                  }}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                {checklist.map((item) => (
+                  <Chip
+                    key={item.label}
+                    clickable={!item.done}
+                    onClick={item.done ? undefined : item.onClick}
+                    icon={
+                      item.done ? (
+                        <CheckCircleIcon sx={{ fontSize: 16, color: `${theme.md3.success} !important` }} />
+                      ) : (
+                        <RadioButtonUncheckedIcon sx={{ fontSize: 16 }} />
+                      )
+                    }
+                    label={item.label}
+                    variant="outlined"
+                    sx={{
+                      textDecoration: item.done ? "line-through" : "none",
+                      opacity: item.done ? 0.72 : 1,
+                    }}
+                  />
+                ))}
+              </Stack>
+            </CardContent>
+          </Card>
+        );
+      })()}
       {query.isPending ? (
         <Grid container spacing={isDesktop ? 2 : 1.5}>
           {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -421,16 +515,16 @@ export function MaterialsPage() {
           <Card sx={{ maxWidth: 460, mx: "auto", width: "100%" }}>
             <CardContent sx={{ p: { xs: 2.5, sm: 3 } }}>
               <Typography variant="h2" sx={{ mb: 0.5 }}>
-                {t("Добро пожаловать в мастерскую")}
+                {t("Добро пожаловать в Лапку")}
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                {t("Три простых шага для начала.")}
+                {t("Не обязательно вносить весь шкаф сразу — начните с одного отреза или откройте готовый пример.")}
               </Typography>
               <Stack spacing={1.5} sx={{ mb: 2.5 }}>
                 {[
-                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену — займёт меньше минуты.") },
+                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену — или добавьте позже.") },
                   { icon: <ContentCutOutlinedIcon fontSize="small" />, title: t("Создайте изделие"), text: t("Выберите ткань — сразу увидите, хватит ли метража и сколько выйдет себестоимость.") },
-                  { icon: <TimerOutlinedIcon fontSize="small" />, title: t("Шейте с таймером"), text: t("Учитывайте время пошива и при необходимости ведите заказы клиентов.") },
+                  { icon: <TimerOutlinedIcon fontSize="small" />, title: t("Шейте с таймером"), text: t("Отмечайте время работы — стоимость труда посчитается сама.") },
                 ].map((s) => (
                   <Stack key={s.title} direction="row" spacing={1.5} alignItems="flex-start">
                     <Box
@@ -468,10 +562,11 @@ export function MaterialsPage() {
               >
                 <Button
                   variant="outlined"
-                  onClick={() => void navigate({ to: "/projects", search: { tab: "orders", add: "order" } as never })}
+                  disabled={demoLoading}
+                  onClick={() => void handleLoadDemo()}
                   sx={{ whiteSpace: "nowrap", width: { xs: "100%", sm: "auto" } }}
                 >
-                  {t("Принять заказ")}
+                  {t("onboarding.ctaDemo")}
                 </Button>
                 <Button
                   variant="contained"
@@ -481,6 +576,18 @@ export function MaterialsPage() {
                   {t("Добавить первую ткань")}
                 </Button>
               </Stack>
+              {workMode !== "self" && (
+                <Stack alignItems={{ xs: "stretch", sm: "flex-end" }} sx={{ mt: 1 }}>
+                  <Button
+                    variant="text"
+                    size="small"
+                    onClick={() => void navigate({ to: "/projects", search: { tab: "orders", add: "order" } as never })}
+                    sx={{ whiteSpace: "nowrap", minHeight: 36 }}
+                  >
+                    {t("Принять заказ")}
+                  </Button>
+                </Stack>
+              )}
             </CardContent>
           </Card>
         )

@@ -127,10 +127,10 @@ export function buildOrderIcs(order: AnyRec, currency = "KZT"): string | null {
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Swatch Studio//RU",
+    "PRODID:-//Lapka//RU",
     "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
-    `UID:order-${order.id}@studio.blinov.monster`,
+    `UID:order-${order.id}@lapka.blinov.monster`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${formatIcsDate(dt)}`,
     `DTEND;VALUE=DATE:${formatIcsDate(next)}`,

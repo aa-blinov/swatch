@@ -35,7 +35,7 @@ PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
 logger = logging.getLogger("swatch.pinterest")
 PINTEREST_SCOPES = "user_accounts:read,boards:read,boards:read_secret,pins:read,pins:read_secret"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-USER_AGENT = "SwatchAtelier/1.0 (+https://pinterest.com)"
+USER_AGENT = "LapkaStudio/1.0 (+https://pinterest.com)"
 
 PINIMG_HOST_RE = re.compile(r"^[a-z0-9-]+\.pinimg\.com$", re.IGNORECASE)
 PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$", re.IGNORECASE)

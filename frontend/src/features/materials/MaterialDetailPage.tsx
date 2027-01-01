@@ -879,7 +879,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         }}
       >
         {isDesktop ? <Tab label={t("Обзор")} /> : <Tab label={t("Параметры")} />}
-        {!isDesktop && <Tab label={t("Партии и отрезы")} />}
+        {!isDesktop && <Tab label={t("Покупки и отрезы")} />}
         <Tab label={t("История")} />
       </Tabs>
 
@@ -988,7 +988,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             <Card sx={{ flex: 1 }}>
               <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                  <Typography variant="h3">{t("Партии и отрезы")}</Typography>
+                  <Typography variant="h3">{t("Покупки и отрезы")}</Typography>
                   <Button
                     variant="contained"
                     size="small"

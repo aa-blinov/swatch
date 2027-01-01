@@ -59,7 +59,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Swatch API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Lapka API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 _settings = get_settings()

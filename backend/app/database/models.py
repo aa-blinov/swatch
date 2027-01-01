@@ -90,6 +90,9 @@ class UserSettings(Base):
     width_unit: Mapped[str] = mapped_column(String(16), default="cm")
     project_types: Mapped[list] = mapped_column(JSON, default=list)
     long_session_warn_hours: Mapped[int] = mapped_column(Integer, default=8)
+    onboarding_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    work_mode: Mapped[str] = mapped_column(String(16), default="both")  # self|orders|both
+    demo_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
     user: Mapped[User] = relationship(back_populates="settings")
 
