@@ -5,13 +5,12 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
-import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { del, get, post } from "../../lib/api";
@@ -47,6 +46,139 @@ async function copyText(text: string, okMessage: string, errMessage: string) {
   }
 }
 
+function CopyBox({
+  label,
+  value,
+  copyValue,
+  multiline = false,
+  monospace = true,
+  copyLabel,
+  onCopy,
+}: {
+  label?: string;
+  value: string;
+  copyValue?: string;
+  multiline?: boolean;
+  monospace?: boolean;
+  copyLabel: string;
+  onCopy: (text: string) => void;
+}) {
+  const theme = useTheme();
+  const monoFont = "ui-monospace, SFMono-Regular, Menlo, monospace";
+
+  return (
+    <Box
+      sx={{
+        p: 1.25,
+        borderRadius: "12px",
+        bgcolor: theme.md3.surfaceContainerLow,
+        border: `1px solid ${theme.md3.outlineVariant}`,
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      {label && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.75 }}>
+          {label}
+        </Typography>
+      )}
+      <Stack
+        direction={multiline ? "column" : { xs: "column", sm: "row" }}
+        spacing={1}
+        alignItems={multiline ? "stretch" : { xs: "stretch", sm: "center" }}
+        sx={{ minWidth: 0 }}
+      >
+        {multiline ? (
+          <Box
+            component="pre"
+            sx={{
+              m: 0,
+              p: 1,
+              borderRadius: "8px",
+              bgcolor: theme.md3.surfaceContainer,
+              overflowX: "auto",
+              maxWidth: "100%",
+              fontFamily: monospace ? monoFont : "inherit",
+              fontSize: "0.75rem",
+              lineHeight: 1.45,
+            }}
+          >
+            {value}
+          </Box>
+        ) : (
+          <Typography
+            variant="body2"
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              fontFamily: monospace ? monoFont : "inherit",
+              fontSize: monospace ? "0.8125rem" : "0.875rem",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {value}
+          </Typography>
+        )}
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<ContentCopyOutlinedIcon sx={{ fontSize: 16 }} />}
+          onClick={() => onCopy(copyValue ?? value)}
+          sx={{
+            flexShrink: 0,
+            whiteSpace: "nowrap",
+            minHeight: 36,
+            alignSelf: multiline ? "flex-end" : { xs: "flex-start", sm: "center" },
+          }}
+        >
+          {copyLabel}
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
+function StepRow({
+  number,
+  title,
+  children,
+}: {
+  number: number;
+  title: string;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
+
+  return (
+    <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ minWidth: 0 }}>
+      <Box
+        sx={{
+          width: 24,
+          height: 24,
+          borderRadius: "999px",
+          bgcolor: theme.md3.primaryContainer,
+          color: theme.md3.onPrimaryContainer,
+          fontWeight: 700,
+          fontSize: "0.75rem",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+          mt: 0.15,
+        }}
+      >
+        {number}
+      </Box>
+      <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+          {title}
+        </Typography>
+        {children}
+      </Stack>
+    </Stack>
+  );
+}
+
 export function McpIntegrationPanel() {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -61,15 +193,20 @@ export function McpIntegrationPanel() {
     queryFn: () => get<McpTokenRow[]>("/api/v1/mcp/tokens"),
   });
 
+  const [mode, setMode] = useState<"claude" | "advanced">("claude");
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<McpTokenRow | null>(null);
   const [revoking, setRevoking] = useState(false);
 
+  const handleCopy = (text: string) => {
+    void copyText(text, t("mcp.copied"), t("mcp.copyFailed"));
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const label = name.trim() || "Claude Code";
+    const label = name.trim() || "Cursor / Codex";
     setCreating(true);
     try {
       const res = await post<CreatedToken>("/api/v1/mcp/tokens", { name: label });
@@ -101,161 +238,207 @@ export function McpIntegrationPanel() {
   };
 
   const rows = tokensQuery.data || [];
+  const tokenCliCmd = created
+    ? `claude mcp add --transport http lapka ${mcpUrl} --header "Authorization: Bearer ${created.token}"`
+    : "";
+  const tokenJsonConfig = created
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            lapka: {
+              type: "http",
+              url: mcpUrl,
+              headers: {
+                Authorization: `Bearer ${created.token}`,
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : "";
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Typography variant="body2" color="text.secondary">
         {t("mcp.intro")}
       </Typography>
 
-      {/* URL сервера */}
+      {/* Переключатель сценариев */}
       <Box
+        role="group"
         sx={{
-          p: 1.5,
-          borderRadius: "12px",
-          bgcolor: theme.md3.surfaceContainerLow,
-          border: `1px solid ${theme.md3.outlineVariant}`,
+          bgcolor: theme.md3.surfaceContainer,
+          p: 0.5,
+          borderRadius: "14px",
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 0.5,
         }}
       >
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
-          {t("mcp.serverUrlLabel")}
-        </Typography>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography
-            variant="body2"
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: "0.8125rem",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {mcpUrl}
-          </Typography>
-          <IconButton
-            size="small"
-            aria-label={t("mcp.copyUrl")}
-            onClick={() => void copyText(mcpUrl, t("mcp.copied"), t("mcp.copyFailed"))}
-          >
-            <ContentCopyOutlinedIcon fontSize="small" />
-          </IconButton>
-        </Stack>
+        {(
+          [
+            ["claude", t("mcp.tabClaude")],
+            ["advanced", t("mcp.tabAdvanced")],
+          ] as const
+        ).map(([key, label]) => {
+          const active = mode === key;
+          return (
+            <Button
+              key={key}
+              type="button"
+              size="small"
+              aria-pressed={active}
+              onClick={() => setMode(key)}
+              sx={{
+                minHeight: 40,
+                borderRadius: "10px",
+                px: 1,
+                fontWeight: active ? 600 : 500,
+                fontSize: "0.8125rem",
+                lineHeight: 1.2,
+                textTransform: "none",
+                bgcolor: active ? theme.palette.background.paper : "transparent",
+                color: active ? "text.primary" : "text.secondary",
+                boxShadow: active ? theme.shadows[1] : "none",
+                "&:hover": {
+                  bgcolor: active ? theme.palette.background.paper : theme.md3.surfaceContainerHigh,
+                },
+              }}
+            >
+              {label}
+            </Button>
+          );
+        })}
       </Box>
 
-      {/* Подсказки по подключению */}
-      <Stack spacing={1}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {t("mcp.connectTitle")}
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          <strong>Claude.ai / Claude Desktop / Mobile:</strong> {t("mcp.claudeAppHint")}
-        </Typography>
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderRadius: "12px",
-            bgcolor: theme.md3.surfaceContainer,
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-          }}
-        >
-          <Typography
-            variant="caption"
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: "0.75rem",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {claudeCodeCmd}
-          </Typography>
-          <IconButton
-            size="small"
-            aria-label={t("mcp.copyCommand")}
-            onClick={() => void copyText(claudeCodeCmd, t("mcp.copied"), t("mcp.copyFailed"))}
-          >
-            <ContentCopyOutlinedIcon sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
-      </Stack>
+      {mode === "claude" ? (
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          <Alert severity="info" sx={{ borderRadius: "12px" }}>
+            {t("mcp.oauthNoTokenNote")}
+          </Alert>
+
+          <StepRow number={1} title={t("mcp.step1Title")}>
+            <CopyBox value={mcpUrl} copyLabel={t("mcp.copy")} onCopy={handleCopy} />
+          </StepRow>
+
+          <StepRow number={2} title={t("mcp.step2Title")}>
+            <Typography variant="body2" color="text.secondary">
+              {t("mcp.step2Body")}
+            </Typography>
+          </StepRow>
+
+          <StepRow number={3} title={t("mcp.step3Title")}>
+            <Typography variant="body2" color="text.secondary">
+              {t("mcp.step3Body")}
+            </Typography>
+          </StepRow>
+
+          <CopyBox
+            label={t("mcp.tryTitle")}
+            value={t("mcp.tryPromptDisplay")}
+            copyValue={t("mcp.tryPromptCopy")}
+            monospace={false}
+            copyLabel={t("mcp.copy")}
+            onCopy={handleCopy}
+          />
+        </Stack>
+      ) : (
+        <Stack spacing={2} sx={{ minWidth: 0 }}>
+          <CopyBox
+            label={t("mcp.serverUrlLabel")}
+            value={mcpUrl}
+            copyLabel={t("mcp.copy")}
+            onCopy={handleCopy}
+          />
+
+          <Stack spacing={1} sx={{ minWidth: 0 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              {t("mcp.claudeCodeTitle")}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t("mcp.claudeCodeHint")}
+            </Typography>
+            <CopyBox value={claudeCodeCmd} copyLabel={t("mcp.copy")} onCopy={handleCopy} />
+          </Stack>
+
+          <Divider />
+
+          {/* Выпуск личного токена */}
+          <Stack component="form" spacing={1.25} onSubmit={handleCreate} sx={{ minWidth: 0 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              {t("mcp.personalTokenTitle")}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t("mcp.personalTokenHint")}
+            </Typography>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                label={t("mcp.tokenNameLabel")}
+                placeholder="Cursor / Codex"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <Button
+                type="submit"
+                variant="contained"
+                disabled={creating}
+                sx={{ flexShrink: 0, whiteSpace: "nowrap", minHeight: 40 }}
+              >
+                {t("mcp.createToken")}
+              </Button>
+            </Stack>
+          </Stack>
+
+          {created && (
+            <Alert
+              severity="warning"
+              sx={{
+                borderRadius: "12px",
+                "& .MuiAlert-message": { width: "100%", minWidth: 0 },
+              }}
+            >
+              <Stack spacing={1.25} sx={{ minWidth: 0 }}>
+                <Box>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {t("mcp.copyNowTitle")}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t("mcp.copyNowNote")}
+                  </Typography>
+                </Box>
+                <CopyBox
+                  label={t("mcp.snippetToken")}
+                  value={created.token}
+                  copyLabel={t("mcp.copy")}
+                  onCopy={handleCopy}
+                />
+                <CopyBox
+                  label={t("mcp.snippetCli")}
+                  value={tokenCliCmd}
+                  copyLabel={t("mcp.copy")}
+                  onCopy={handleCopy}
+                />
+                <CopyBox
+                  label={t("mcp.snippetJson")}
+                  value={tokenJsonConfig}
+                  multiline
+                  copyLabel={t("mcp.copy")}
+                  onCopy={handleCopy}
+                />
+              </Stack>
+            </Alert>
+          )}
+        </Stack>
+      )}
 
       <Divider />
 
-      {/* Выпуск личного токена */}
-      <Stack component="form" spacing={1.25} onSubmit={handleCreate}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {t("mcp.personalTokenTitle")}
-        </Typography>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-          <TextField
-            size="small"
-            fullWidth
-            label={t("mcp.tokenNameLabel")}
-            placeholder="Claude Code"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={creating}
-            sx={{ flexShrink: 0, whiteSpace: "nowrap", minHeight: 40 }}
-          >
-            {t("mcp.createToken")}
-          </Button>
-        </Stack>
-      </Stack>
-
-      {created && (
-        <Alert
-          severity="warning"
-          sx={{ borderRadius: "12px", "& .MuiAlert-message": { width: "100%", minWidth: 0 } }}
-        >
-          <Stack spacing={0.75}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              {t("mcp.copyNowTitle")}
-            </Typography>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={1}
-              alignItems={{ xs: "stretch", sm: "center" }}
-            >
-              <Typography
-                variant="caption"
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                  fontSize: "0.75rem",
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {created.token}
-              </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<ContentCopyOutlinedIcon sx={{ fontSize: 16 }} />}
-                onClick={() => void copyText(created.token, t("mcp.copied"), t("mcp.copyFailed"))}
-                sx={{ flexShrink: 0, whiteSpace: "nowrap", alignSelf: { xs: "flex-start", sm: "center" } }}
-              >
-                {t("mcp.copy")}
-              </Button>
-            </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {t("mcp.copyNowNote")}
-            </Typography>
-          </Stack>
-        </Alert>
-      )}
-
       {/* Активные подключения и токены */}
-      <Stack spacing={1}>
+      <Stack spacing={1} sx={{ minWidth: 0 }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
           {t("mcp.activeConnectionsTitle")}
         </Typography>

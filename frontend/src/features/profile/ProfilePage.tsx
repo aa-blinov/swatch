@@ -2501,7 +2501,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
       <Accordion slotProps={{ transition: { unmountOnExit: true } }}>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            {t("Подключение к Claude (MCP)")}
+            {t("Подключение ИИ (Claude / MCP)")}
           </Typography>
         </AccordionSummary>
         <AccordionDetails>
