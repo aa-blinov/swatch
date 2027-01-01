@@ -78,6 +78,12 @@ export function ProjectsPage() {
     "swatch.projects.tab",
     search.tab === "orders" ? "orders" : "projects",
   );
+  const activeTab: "projects" | "orders" =
+    search.tab === "orders" || search.add === "order" || search.orderId || search.filter
+      ? "orders"
+      : search.tab === "projects" || search.add === "project"
+        ? "projects"
+        : tab;
   const [status, setStatus] = usePersistentState("swatch.projects.status", "");
   const [archived, setArchived] = usePersistentState("swatch.projects.archived", false);
   const [q, setQ] = usePersistentState("swatch.projects.q", "");
@@ -138,7 +144,7 @@ export function ProjectsPage() {
   const query = useQuery({
     queryKey: ["projects", status, q, archived],
     queryFn: () => get<AnyRec>(`/api/v1/projects?${listParams}`),
-    enabled: tab === "projects",
+    enabled: activeTab === "projects",
   });
   const { isPending: isArchivePending, scheduleDelete } = useUndoDelete();
   const items: AnyRec[] = (query.data?.items || []).filter((p: AnyRec) => !isArchivePending(`arch:${p.id}`));
@@ -213,19 +219,19 @@ export function ProjectsPage() {
   return (
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
-        <Typography variant="h1">{tab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
+        <Typography variant="h1">{activeTab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
 
         <Button
           variant="contained"
           size={isDesktop ? "medium" : "small"}
           startIcon={<AddIcon fontSize="small" />}
           onClick={() => {
-            if (tab === "orders") setOpenOrderAdd(true);
+            if (activeTab === "orders") setOpenOrderAdd(true);
             else setAddOpen(true);
           }}
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
         >
-          {tab === "orders"
+          {activeTab === "orders"
             ? isDesktop
               ? t("orders.newOrder")
               : t("Заказ")
@@ -235,7 +241,7 @@ export function ProjectsPage() {
         </Button>
       </Stack>
 
-      {tab === "orders" ? (
+      {activeTab === "orders" ? (
         <OrdersSection
           autoOpenAdd={openOrderAdd}
           preselectProjectId={preselectProjectId}
@@ -277,12 +283,14 @@ export function ProjectsPage() {
           <Box
             sx={{
               display: "flex",
-              gap: { xs: 0.5, sm: 0.75 },
-              flexWrap: "wrap",
+              width: "100%",
+              gap: 0.75,
+              flexWrap: { xs: "nowrap", sm: "wrap" },
               pb: 0.25,
               "& .MuiChip-root": {
                 height: 36,
                 fontSize: { xs: "0.75rem", sm: "0.8125rem" },
+                flex: { xs: "1 0 auto", sm: "0 0 auto" },
               },
               "& .MuiChip-label": {
                 px: { xs: 1, sm: 1.5 },
@@ -298,7 +306,7 @@ export function ProjectsPage() {
                 setStatus("");
                 setArchived(false);
               }}
-              sx={{ flexShrink: 0 }}
+              sx={{ flexShrink: { sm: 0 } }}
             />
             {isSmUp ? (
               <>
@@ -339,7 +347,6 @@ export function ProjectsPage() {
                     setArchived(false);
                     setStatus(status === "in_progress" ? "" : "in_progress");
                   }}
-                  sx={{ flexShrink: 0 }}
                 />
                 <Chip
                   label={PROJECT_STATUSES.completed}
@@ -350,7 +357,6 @@ export function ProjectsPage() {
                     setArchived(false);
                     setStatus(status === "completed" ? "" : "completed");
                   }}
-                  sx={{ flexShrink: 0 }}
                 />
                 <Chip
                   label={
@@ -374,7 +380,12 @@ export function ProjectsPage() {
                   onClick={() => setFilterStatusOpen(true)}
                   onDelete={() => setFilterStatusOpen(true)}
                   deleteIcon={<ExpandMoreIcon fontSize="small" />}
-                  sx={{ flexShrink: 0, "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16 } }}
+                  sx={{
+                    flex: "1 1 auto !important",
+                    minWidth: 0,
+                    "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis", pr: 0.75 },
+                    "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16, flexShrink: 0 },
+                  }}
                 />
               </>
             )}
@@ -383,14 +394,8 @@ export function ProjectsPage() {
           {query.isPending ? (
             <Grid container spacing={1.5}>
               {[0, 1, 2, 3].map((i) => (
-                <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
-                  <Card>
-                    <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 3", width: "100%", height: "auto" }} />
-                    <CardContent sx={{ p: 1.5 }}>
-                      <Skeleton width="75%" />
-                      <Skeleton width="50%" />
-                    </CardContent>
-                  </Card>
+                <Grid key={i} size={{ xs: 12, md: 6 }}>
+                  <Skeleton variant="rounded" height={100} sx={{ borderRadius: "16px" }} />
                 </Grid>
               ))}
             </Grid>
@@ -455,7 +460,7 @@ export function ProjectsPage() {
                           ? theme.md3.successContainer
                           : p.status === "in_progress"
                             ? theme.md3.primaryContainer
-                            : theme.md3.surfaceContainerLow,
+                            : theme.md3.surfaceContainer,
                       color:
                         p.status === "completed"
                           ? theme.md3.onSuccessContainer
@@ -471,7 +476,7 @@ export function ProjectsPage() {
                   p.total_work_seconds ? durationRu(p.total_work_seconds) : "",
                 ]
                   .filter(Boolean)
-                  .join(", ");
+                  .join(" · ");
                 const orderDeadlineShort = p.order_deadline
                   ? dateRu(p.order_deadline).replace(/\s*\d{4}\s*г\.?$/, "")
                   : "";
@@ -517,7 +522,7 @@ export function ProjectsPage() {
                             sx={{
                               width: 88,
                               contain: "size", // высота не зависит от того, загрузилось ли фото
-                              minHeight: 110,
+                              minHeight: 100,
                               objectFit: "cover",
                               display: "block",
                             }}
@@ -526,7 +531,7 @@ export function ProjectsPage() {
                           <Box
                             sx={{
                               width: 88,
-                              minHeight: 88,
+                              minHeight: 100,
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
@@ -550,37 +555,49 @@ export function ProjectsPage() {
                           gap: 0.25,
                         }}
                       >
-                        <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
+                        <Stack direction="row" alignItems="flex-start" spacing={0.5} sx={{ minWidth: 0 }}>
                           <Typography
                             variant="subtitle1"
-                            noWrap
                             onClick={() => void navigate({ to: "/projects/$id", params: { id: p.id } })}
-                            sx={{ fontWeight: 600, flex: 1, minWidth: 0, cursor: "pointer", lineHeight: 1.25 }}
+                            sx={{
+                              fontWeight: 600,
+                              flex: 1,
+                              minWidth: 0,
+                              cursor: "pointer",
+                              lineHeight: 1.25,
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden",
+                            }}
                           >
                             {p.name}
                           </Typography>
-                          {statusChip}
                           <IconButton
                             size="small"
                             aria-label={t("Действия")}
                             onClick={(e) => {
                               setCardMenu({ anchor: e.currentTarget, project: p });
                             }}
+                            sx={{ mt: -0.5, mr: -0.5, flexShrink: 0 }}
                           >
                             <MoreVertIcon fontSize="small" />
                           </IconButton>
                         </Stack>
                         {metaText && (
-                          <Typography variant="caption" color="text.secondary" sx={{ display: "block", pr: 1 }}>
+                          <Typography variant="caption" className="tabular-nums" color="text.secondary" noWrap sx={{ display: "block", mt: 0.25, pr: 1 }}>
                             {metaText}
                           </Typography>
                         )}
-                        {p.order_client_name && (
-                          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", pr: 1 }}>
-                            {t("Заказ")}: {p.order_client_name}
-                            {orderDeadlineShort ? `, ${t("срок")} ${orderDeadlineShort}` : ""}
-                          </Typography>
-                        )}
+                        <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mt: 0.75, minWidth: 0, pr: 1 }}>
+                          {statusChip}
+                          {p.order_client_name && (
+                            <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
+                              {p.order_client_name}
+                              {orderDeadlineShort ? ` · ${orderDeadlineShort}` : ""}
+                            </Typography>
+                          )}
+                        </Stack>
                       </Box>
                     </Card>
                   </Grid>
@@ -724,7 +741,7 @@ export function ProjectsPage() {
             <Box
               sx={{
                 p: 1.5,
-                borderRadius: 3,
+                borderRadius: "12px",
                 bgcolor: theme.md3.surfaceContainerLow,
               }}
             >
@@ -795,7 +812,7 @@ export function ProjectsPage() {
                     }
                     setFilterStatusOpen(false);
                   }}
-                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: "12px" }}
                 >
                   {opt.label}
                 </Button>
@@ -842,7 +859,7 @@ export function ProjectsPage() {
                     toastError(e, t("common.error"));
                   }
                 }}
-                sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: "12px" }}
               >
                 {PROJECT_STATUSES[nextStatus] || nextStatus}
               </Button>

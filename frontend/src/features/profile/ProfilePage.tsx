@@ -307,7 +307,15 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   return (
     <Stack spacing={2.5}>
       <Stack spacing={1.5}>
-        <Box className="no-scrollbar" sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}>
+        <Box
+          sx={{
+            display: "flex",
+            width: "100%",
+            gap: 0.75,
+            flexWrap: { xs: "nowrap", sm: "wrap" },
+            pb: 0.25,
+          }}
+        >
           {PERIODS.map(([k, label]) => (
             <Chip
               key={k}
@@ -316,7 +324,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
               color={period === k ? "primary" : "default"}
               variant={period === k ? "filled" : "outlined"}
               onClick={() => setPeriod(k)}
-              sx={{ flexShrink: 0 }}
+              sx={{
+                flex: { xs: "1 1 auto", sm: "0 0 auto" },
+                minWidth: 0,
+                "& .MuiChip-label": { px: { xs: 0.75, sm: 1.5 } },
+              }}
             />
           ))}
         </Box>
@@ -354,15 +366,15 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             ? money(a.orders.profit_fact, a.currency)
             : hasPlan
               ? money(a.orders.profit_planned, a.currency)
-              : "-";
+              : "—";
           const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
           const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
           const unplanned = Number(a.orders.unplanned_active_orders || 0);
           const activeOrderLabel = isRu
-            ? pluralRu(Number(a.orders.active || 0), "активный заказ", "активных заказа", "активных заказов")
+            ? pluralRu(Number(a.orders.active || 0), "Активный заказ", "Активных заказа", "Активных заказов")
             : Number(a.orders.active) === 1
-              ? "active order"
-              : "active orders";
+              ? "Active order"
+              : "Active orders";
           return (
             <Grid size={{ xs: 12 }}>
               <Card>
@@ -440,11 +452,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             </Box>
                             {ord.deadline && (
                               <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                                {" - "}{dateRu(ord.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
+                                {" — "}{dateRu(ord.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
                               </Box>
                             )}
                             {ord.balance_due != null && Number(ord.balance_due) > 0 && (
-                              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                              <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
                                 {", "}{t("долг")}{"\u00A0"}{money(ord.balance_due, a.currency)}
                               </Box>
                             )}
@@ -457,7 +469,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   <DetailsToggle label={t("Подробнее")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
                     <Stack spacing={1}>
                       <Typography variant="caption" color="text.secondary">
-                        {t("Прибыль по факту - только по завершённым заказам, за вычетом материалов и работы")}
+                        {t("Прибыль по факту — только по завершённым заказам, за вычетом материалов и работы")}
                       </Typography>
                       {[
                         [t("Заказы за период"), money(a.orders.revenue, a.currency)],
@@ -564,8 +576,8 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             </Box>
                             {ord.total_price != null && (
                               <>
-                                {" - "}
-                                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                {" — "}
+                                <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
                                   {money(ord.total_price, a.currency)}
                                 </Box>
                               </>
@@ -573,7 +585,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             {ord.profit != null && (
                               <>
                                 {","}{" "}
-                                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                                <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
                                   {t("прибыль")}{"\u00A0"}{money(ord.profit, a.currency)}
                                 </Box>
                               </>
@@ -705,7 +717,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <Grid size={{ xs: 6 }}>
                   <KpiItem
                     label={t("Средняя себестоимость")}
-                    value={a.avg_project_cost != null ? money(a.avg_project_cost, a.currency) : "-"}
+                    value={a.avg_project_cost != null ? money(a.avg_project_cost, a.currency) : "—"}
                     sub={
                       Number(a.completed_projects || 0) > 0
                         ? isRu
@@ -761,8 +773,8 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                           <Box component="span" sx={{ color: "text.primary", fontWeight: 500 }}>
                             {pr.name}
                           </Box>{" "}
-                          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                            {" - "}{money(pr.total_cost, a.currency)}
+                          <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
+                            {" — "}{money(pr.total_cost, a.currency)}
                           </Box>{" "}
                           <Box component="span" sx={{ display: "inline-block", whiteSpace: "nowrap" }}>
                             ({t("ткань")}{"\u00A0"}{money(pr.material_cost, a.currency)}, {t("работа")}{"\u00A0"}{money(pr.labor_cost, a.currency)})
@@ -1098,7 +1110,8 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
               const setSt = (p: Partial<DeficitState>) => setBuyState({ ...buyState, [d.auto_key]: { ...st, ...p } });
               const showWidth = st.materialType === "fabric" && d.unit === "m";
               const expanded = Boolean(expandedDeficits[d.auto_key]);
-              const hasCustom = Boolean(st.cost !== defaultDeficitState(d).cost || st.file || st.qty !== String(d.qty));
+              const defSt = defaultDeficitState(d);
+              const hasCustom = Boolean(st.cost !== defSt.cost || st.file || st.qty !== defSt.qty);
               return (
                 <Card key={d.auto_key}>
                   <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
@@ -1108,7 +1121,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           {d.name}
                         </Typography>
                         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
-                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+                          <Typography variant="caption" className="tabular-nums" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                             {num(st.qty || d.qty)} {unitFor(st.qty || d.qty, d.unit)}
                             {parseDecimal(st.cost) !== null &&
                               ` ${t("по {{price}}/{{unit}}", { price: money(parseDecimal(st.cost) ?? 0), unit: UNITS[d.unit] || d.unit })}`}
@@ -1153,9 +1166,10 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           <EditOutlinedIcon fontSize="small" />
                         </IconButton>
                         <Button
+                          className="tap"
                           size="small"
                           variant="contained"
-                          sx={{ minHeight: 40, px: 1.75, whiteSpace: "nowrap" }}
+                          sx={{ minHeight: 36, px: 1.75, whiteSpace: "nowrap" }}
                           onClick={() => void buyWithPrice(d.name, d.unit, st.cost, (cost) => buyDeficit(d, st, cost))}
                         >
                           {t("Куплено")}
@@ -1446,7 +1460,7 @@ function PatternsTab() {
           {visiblePatterns.map((p) => {
             const pdfUrl = p.pdf_media_url || (p.primary_media_kind === "pdf" ? p.primary_media_content_url : null);
             const hasCover = Boolean(p.primary_media_url && p.primary_media_kind !== "pdf");
-            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" - ");
+            const specs = [p.sizes ? `${t("Разм.")} ${p.sizes}` : "", p.recommended_usage || ""].filter(Boolean).join(" · ");
             return (
               <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3 }}>
                 <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
@@ -1490,13 +1504,14 @@ function PatternsTab() {
                             height: 22,
                             fontSize: "0.6875rem",
                             fontWeight: 600,
-                            bgcolor: theme.md3.primaryContainer,
-                            color: theme.md3.onPrimaryContainer,
+                            fontVariantNumeric: "tabular-nums",
+                            bgcolor: theme.palette.background.paper,
+                            color: theme.md3.onSurface,
                           }}
                         />
                       )}
                     </Box>
-                    <Box sx={{ p: 1.25, pb: 0.5 }}>
+                    <Box sx={{ p: 1.25, pb: 0.5, flex: 1, display: "flex", flexDirection: "column" }}>
                       <Typography
                         variant="subtitle2"
                         sx={{
@@ -1510,14 +1525,26 @@ function PatternsTab() {
                       >
                         {p.name}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
-                        {specs || p.project_type || p.author || t("Нажмите для просмотра")}
-                      </Typography>
-                      {p.purchase_cost != null && (
-                        <Typography variant="caption" sx={{ display: "block", fontWeight: 600, mt: 0.25 }}>
-                          {money(p.purchase_cost)}
+                      <Stack
+                        direction="row"
+                        alignItems="baseline"
+                        justifyContent="space-between"
+                        spacing={0.75}
+                        sx={{ mt: "auto", pt: 0.5, minWidth: 0 }}
+                      >
+                        <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
+                          {specs || p.project_type || p.author || t("Нажмите для просмотра")}
                         </Typography>
-                      )}
+                        {p.purchase_cost != null && (
+                          <Typography
+                            variant="caption"
+                            className="tabular-nums"
+                            sx={{ fontWeight: 600, flexShrink: 0, whiteSpace: "nowrap" }}
+                          >
+                            {money(p.purchase_cost)}
+                          </Typography>
+                        )}
+                      </Stack>
                     </Box>
                   </CardActionArea>
                   <Stack direction="row" spacing={0.25} sx={{ px: 0.75, pb: 0.75 }} alignItems="center">
@@ -1773,11 +1800,11 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
     : `${t("Автокопия:")} ${
         backupStatus.data?.auto_backup_enabled
           ? t("включена на сервере (база и фото, раз в сутки); первой копии на сервере пока нет.")
-          : t("не подключена на сервере - сохраняйте копию кнопкой выше.")
+          : t("не подключена на сервере — сохраняйте копию кнопкой выше.")
       }`;
   const deviceLine = lastBackupAt
     ? `${t("Последняя копия:")} ${dateRu(lastBackupAt)} (${relativeDaysLabel(lastBackupAt)})`
-    : t("Копии на устройстве ещё нет - сохраняйте раз в неделю для защиты от сбоя сервера.");
+    : t("Копии на устройстве ещё нет — сохраняйте раз в неделю для защиты от сбоя сервера.");
 
   return (
     <Stack spacing={2}>
@@ -1871,7 +1898,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 [t("Хранение:"), String(backupStatus.data?.storage_engine || "").toLowerCase().includes("postgres")
                   ? t("settings.storagePlainPostgres")
                   : t("settings.storagePlain")],
-                [t("Удаление:"), t("всё уходит в «Корзину» - отмена за 5 сек. или восстановление позже.")],
+                [t("Удаление:"), t("всё уходит в «Корзину» — отмена за 5 сек. или восстановление позже.")],
                 [t("Без сети:"), t("settings.offlineQueueDesc")],
                 [t("Копия:"), t("один файл с записями и фото; импорт не стирает.")],
                 ["", autoLine],
@@ -1939,12 +1966,12 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   }}
                 >
                   {[
-                    ["KZT", "KZT - Тенге (₸)"],
-                    ["RUB", "RUB - Рубль (₽)"],
-                    ["USD", "USD - Доллар ($)"],
-                    ["EUR", "EUR - Евро (€)"],
-                    ["UZS", "UZS - Сум"],
-                    ["KGS", "KGS - Сом"],
+                    ["KZT", "KZT — Тенге (₸)"],
+                    ["RUB", "RUB — Рубль (₽)"],
+                    ["USD", "USD — Доллар ($)"],
+                    ["EUR", "EUR — Евро (€)"],
+                    ["UZS", "UZS — Сум"],
+                    ["KGS", "KGS — Сом"],
                   ].map(([c, label]) => (
                     <MenuItem key={c} value={c}>
                       {label}
@@ -2491,7 +2518,7 @@ export function ProfilePage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h1">{t("Профиль")}</Typography>
-          <Typography variant="body2" color="text.secondary" noWrap>
+          <Typography variant="body2" className="tabular-nums" color="text.secondary" noWrap>
             {me.data?.display_name || me.data?.username || t("Владелец мастерской")}
             {me.data?.settings?.hourly_rate ? `, ${t("ставка")} ${money(me.data.settings.hourly_rate)}${t("/ч")}` : ""}
           </Typography>

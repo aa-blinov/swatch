@@ -219,7 +219,7 @@ export function TrashSheet({ open, onClose }: { open: boolean; onClose: () => vo
                     </Typography>
                     <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
                       {it.subtitle}
-                      {it.archived_at ? ` - ${dateRu(it.archived_at)}` : ""}
+                      {it.archived_at ? ` — ${dateRu(it.archived_at)}` : ""}
                     </Typography>
                   </Box>
                   <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
@@ -229,7 +229,7 @@ export function TrashSheet({ open, onClose }: { open: boolean; onClose: () => vo
                       disabled={restoreMut.isPending}
                       onClick={() => restoreMut.mutate(it)}
                       sx={{
-                        minHeight: 34,
+                        minHeight: 36,
                         whiteSpace: "nowrap",
                         border: "none",
                         bgcolor: theme.md3.primaryContainer,

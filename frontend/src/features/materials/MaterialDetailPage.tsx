@@ -41,7 +41,7 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -316,9 +316,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
     Number(m.max_free_piece) > 0 &&
     Number(m.max_free_piece) < Number(m.free_qty || 0);
   const priceLabel = hasPriceRange
-    ? `${num(m.min_unit_cost)}–${money(m.max_unit_cost)} / ${unitLabel}`
+    ? `${num(m.min_unit_cost)}–${money(m.max_unit_cost)}/${unitLabel}`
     : m.unit_cost != null
-      ? `${money(m.unit_cost)} / ${unitLabel}`
+      ? `${money(m.unit_cost)}/${unitLabel}`
       : null;
 
   const handleToggleArchive = async (archived: boolean, withUndo = false) => {
@@ -368,8 +368,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
           >
             {t("Изменить")}
           </Button>
-          <IconButton aria-label={t("Действия")} onClick={(e) => setMenuAnchor(e.currentTarget)}>
-            <MoreVertIcon />
+          <IconButton size="small" aria-label={t("Действия")} onClick={(e) => setMenuAnchor(e.currentTarget)}>
+            <MoreVertIcon fontSize="small" />
           </IconButton>
           <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
             <MenuItem
@@ -577,7 +577,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   display: "grid",
                   gridTemplateColumns: "1fr 1fr 1fr",
                   py: 1,
-                  borderRadius: "14px",
+                  borderRadius: "12px",
                   bgcolor: theme.md3.surfaceContainerLow,
                 }}
               >
@@ -603,6 +603,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     {idx === 2 && showMaxFreePiece && (
                       <Typography
                         variant="caption"
+                        className="tabular-nums"
                         color="text.secondary"
                         sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
                       >
@@ -626,8 +627,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
               )}
             </Stack>
           ) : (
-            <Grid container spacing={{ sm: 2, md: 2.5 }} alignItems="center">
-              <Grid size={{ sm: 2.5 }}>
+            <Stack direction="row" spacing={3} alignItems="flex-start">
+              <Box sx={{ width: 152, flexShrink: 0 }}>
                 <Box
                   onPointerDown={() => {
                     const target = (m.media || []).find((x: AnyRec) => x.id === m.primary_media_id) || m.media?.[0];
@@ -754,10 +755,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     />
                   </IconButton>
                 </Stack>
-              </Grid>
+              </Box>
 
-              <Grid size={{ sm: 9.5 }}>
-                <Stack spacing={1}>
+              <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }}>
                   <Box>
                     <Typography variant="h1">{m.name}</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -786,10 +786,13 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         <Box
                           sx={{
                             p: 1.25,
-                            borderRadius: "14px",
+                            borderRadius: "12px",
                             bgcolor: theme.md3.surfaceContainerLow,
                             textAlign: "center",
                             height: "100%",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "center",
                           }}
                         >
                           <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700 }}>
@@ -801,6 +804,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                           {idx === 2 && showMaxFreePiece && (
                             <Typography
                               variant="caption"
+                              className="tabular-nums"
                               color="text.secondary"
                               sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
                             >
@@ -854,8 +858,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     </Button>
                   </Stack>
                 </Stack>
-              </Grid>
-            </Grid>
+            </Stack>
           )}
         </CardContent>
       </Card>
@@ -900,7 +903,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="body2" sx={{ fontWeight: 500 }}>
                   {batchCutCount === 1 ? t("Целый отрез") : t("Отрез")}{" "}
-                  <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                  <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
                     {num(Number((c.remaining_length_mm / 1000).toFixed(2)))}{"\u00A0"}{t("м")}
                     {c.width_mm ? `\u00A0×\u00A0${mmToCm(c.width_mm)}\u00A0${t("см")}` : ""}
                   </Box>
@@ -910,8 +913,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   {c.status !== "active" ? `, ${t("Завершено")}` : ""}
                 </Typography>
                 {c.status === "active" && batchResQty > 0 && batchCutCount === 1 && (
-                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
-                    {t("из него отложено {{qty}} {{unit}} - отрежьте при раскрое", {
+                  <Typography variant="caption" className="tabular-nums" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+                    {t("из него отложено {{qty}} {{unit}} — отрежьте при раскрое", {
                       qty: num(batchResQty),
                       unit: cutUnit,
                     })}
@@ -928,7 +931,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     whiteSpace: "nowrap",
                     bgcolor: theme.palette.background.paper,
                     color: theme.md3.onSurface,
-                    boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
+                    boxShadow: `0 1px 2px ${alpha(theme.md3.onSurface, 0.08)}`,
                     "&:hover": {
                       bgcolor: theme.md3.surfaceContainer,
                     },
@@ -1026,7 +1029,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                               <Box sx={{ minWidth: 0 }}>
                                 <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                                  <Typography variant="body1" sx={{ fontWeight: 700 }}>
+                                  <Typography variant="body1" className="tabular-nums" sx={{ fontWeight: 700 }}>
                                     {remQty > 0 ? `${t("Свободно")} ${num(freeQty)} ${bUnit}` : t("Израсходована")}
                                   </Typography>
                                   {isFifoNext && (
@@ -1043,7 +1046,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                                     />
                                   )}
                                 </Stack>
-                                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                                <Typography variant="body2" className="tabular-nums" color="text.secondary" sx={{ mt: 0.25 }}>
                                   {resProjs.length > 0 ? (
                                     <>
                                       {t("Отложено")} {num(resQty)} {bUnit} {t("под")}{" "}
@@ -1051,6 +1054,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                                         <Box component="span" key={rp.project_id}>
                                           {idx > 0 ? ", " : ""}
                                           <Link
+                                            className="tap"
                                             component="button"
                                             type="button"
                                             underline="hover"
@@ -1189,7 +1193,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 {m.usage.map((u: AnyRec, i: number) => (
                   <ListItem key={u.id} divider={i < m.usage.length - 1} disableGutters>
                     <ListItemText
-                      primary={`${dateRu(u.created_at)} - ${u.comment || t("Списание")}`}
+                      primary={`${dateRu(u.created_at)} — ${u.comment || t("Списание")}`}
                     />
                     <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
                       {num(u.qty)} {unitFor(u.qty, u.unit)}

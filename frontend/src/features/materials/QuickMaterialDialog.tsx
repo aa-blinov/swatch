@@ -318,7 +318,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
             <ToggleButton value="bulk">{t("Списком")}</ToggleButton>
           </ToggleButtonGroup>
 
-          <Box className="no-scrollbar" sx={{ display: "flex", gap: 1, overflowX: "auto", pb: 0.25 }}>
+          <Box sx={{ display: "flex", width: "100%", gap: 0.75, pb: 0.25 }}>
             {QUICK_TYPES.map(([k, defaultUnit, catName, label]) => (
               <Chip
                 key={k}
@@ -327,7 +327,10 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                 color={type === k ? "primary" : "default"}
                 variant={type === k ? "filled" : "outlined"}
                 onClick={() => selectType(k, defaultUnit, catName)}
-                sx={{ flexShrink: 0 }}
+                sx={{
+                  flex: "1 0 auto",
+                  "& .MuiChip-label": { px: { xs: 1, sm: 1.5 } },
+                }}
               />
             ))}
           </Box>
@@ -351,7 +354,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                       component="img"
                       src={preview}
                       alt={t("Фото ткани")}
-                      sx={{ width: 56, height: 56, borderRadius: 2, objectFit: "cover" }}
+                      sx={{ width: 56, height: 56, borderRadius: "12px", objectFit: "cover" }}
                     />
                     <IconButton
                       type="button"
@@ -384,7 +387,11 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                     variant="outlined"
                     size="small"
                     startIcon={<PhotoCameraOutlinedIcon />}
-                    sx={{ flex: 1 }}
+                    sx={{
+                      flex: 1,
+                      bgcolor: theme.palette.mode === "light" ? theme.palette.background.paper : undefined,
+                      border: `1px solid ${theme.md3.outlineVariant}`,
+                    }}
                   >
                     {t("Камера")}
                     <input type="file" accept="image/*" capture="environment" hidden onChange={handlePhoto} />
@@ -394,7 +401,11 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                     variant="outlined"
                     size="small"
                     startIcon={<PhotoLibraryOutlinedIcon />}
-                    sx={{ flex: 1 }}
+                    sx={{
+                      flex: 1,
+                      bgcolor: theme.palette.mode === "light" ? theme.palette.background.paper : undefined,
+                      border: `1px solid ${theme.md3.outlineVariant}`,
+                    }}
                   >
                     {t("Галерея")}
                     <input type="file" accept="image/*" hidden onChange={handlePhoto} />
@@ -467,10 +478,10 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                       if (next) setPriceMode(next);
                     }}
                   >
-                    <ToggleButton value="unit" sx={{ minHeight: 30, px: 1.5, fontSize: "0.75rem" }}>
+                    <ToggleButton value="unit" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
                       {t("За единицу")}
                     </ToggleButton>
-                    <ToggleButton value="total" sx={{ minHeight: 30, px: 1.5, fontSize: "0.75rem" }}>
+                    <ToggleButton value="total" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
                       {t("Общая")}
                     </ToggleButton>
                   </ToggleButtonGroup>
@@ -487,7 +498,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   disabled={!hasPositiveQty && qty.trim() !== ""}
                   helperText={
                     qty.trim() !== "" && !hasPositiveQty
-                      ? t("Цена при нулевом остатке не сохраняется - добавьте покупку позже")
+                      ? t("Цена при нулевом остатке не сохраняется — добавьте покупку позже")
                       : undefined
                   }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
@@ -565,7 +576,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                         component="img"
                         src={row.preview}
                         alt=""
-                        sx={{ width: 36, height: 36, borderRadius: 1.5, objectFit: "cover" }}
+                        sx={{ width: 36, height: 36, borderRadius: "8px", objectFit: "cover" }}
                       />
                     )}
                     <Button
@@ -600,7 +611,14 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
             </Stack>
           )}
 
-          <Accordion>
+          <Accordion
+            sx={{
+              bgcolor: theme.md3.surfaceContainerLow,
+              borderRadius: "12px !important",
+              boxShadow: "none",
+              "&::before": { display: "none" },
+            }}
+          >
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Typography variant="body2" sx={{ fontWeight: 500 }}>
                 {t("Ещё: категория и тип")}

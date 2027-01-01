@@ -252,7 +252,7 @@ export function PinterestIntegrationPanel({
           lastErrorMessage =
             e instanceof Error && e.message
               ? e.message
-              : t("Не удалось подключить доску - проверьте, что она публичная и ссылка верная.");
+              : t("Не удалось подключить доску — проверьте, что она публичная и ссылка верная.");
         }
       }
       if (createdList.length > 0) {
@@ -263,10 +263,10 @@ export function PinterestIntegrationPanel({
         ]);
         toast(
           createdList.length === 1
-            ? t("Доска «{{name}}» добавлена - пины загружаются в фоне", {
+            ? t("Доска «{{name}}» добавлена — пины загружаются в фоне", {
                 name: createdList[0].board_name,
               })
-            : t("Добавлено досок: {{count}} - пины загружаются в фоне", {
+            : t("Добавлено досок: {{count}} — пины загружаются в фоне", {
                 count: createdList.length,
               }),
         );
@@ -399,7 +399,7 @@ export function PinterestIntegrationPanel({
         qc.invalidateQueries({ queryKey: ["collections-feed"] }),
         qc.invalidateQueries({ queryKey: ["collection", created.collection_id] }),
       ]);
-      toast(t("Доска «{{name}}» добавлена - пины загружаются в фоне", { name: board.name }));
+      toast(t("Доска «{{name}}» добавлена — пины загружаются в фоне", { name: board.name }));
     } catch (e) {
       toastError(e, t("Не удалось подключить доску"));
     } finally {
@@ -442,7 +442,7 @@ export function PinterestIntegrationPanel({
     return (
       <Stack spacing={1.5}>
         <Skeleton height={28} width="55%" />
-        <Skeleton variant="rectangular" height={64} sx={{ borderRadius: 3 }} />
+        <Skeleton variant="rectangular" height={64} sx={{ borderRadius: "12px" }} />
       </Stack>
     );
   }
@@ -488,7 +488,7 @@ export function PinterestIntegrationPanel({
           error={Boolean(publicError)}
           helperText={
             publicError ||
-            t("Вставьте одну или несколько ссылок (каждую с новой строки) - доски сразу появятся в «Идеях», а пины загрузятся в фоне.")
+            t("Вставьте одну или несколько ссылок (каждую с новой строки) — доски сразу появятся в «Идеях», а пины загрузятся в фоне.")
           }
           size="small"
           fullWidth
@@ -563,7 +563,7 @@ export function PinterestIntegrationPanel({
                 key={lk.id}
                 sx={{
                   p: 1.5,
-                  borderRadius: "14px",
+                  borderRadius: "12px",
                   bgcolor: theme.md3.surfaceContainerLow,
                 }}
               >
@@ -745,7 +745,7 @@ export function PinterestIntegrationPanel({
             {boardsQ.isPending ? (
               <Stack spacing={1}>
                 {[0, 1, 2].map((i) => (
-                  <Skeleton key={i} variant="rectangular" height={58} sx={{ borderRadius: 3 }} />
+                  <Skeleton key={i} variant="rectangular" height={58} sx={{ borderRadius: "12px" }} />
                 ))}
               </Stack>
             ) : boardsQ.isError ? (
@@ -796,7 +796,7 @@ export function PinterestIntegrationPanel({
                         key={board.id}
                         sx={{
                           p: 1.25,
-                          borderRadius: "14px",
+                          borderRadius: "12px",
                           bgcolor: theme.md3.surfaceContainerLow,
                         }}
                       >

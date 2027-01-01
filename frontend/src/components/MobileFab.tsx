@@ -1,6 +1,6 @@
 import AddIcon from "@mui/icons-material/Add";
 import Fab from "@mui/material/Fab";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery } from "@tanstack/react-query";
 
@@ -51,7 +51,7 @@ export function MobileFab({
         boxShadow:
           theme.palette.mode === "dark"
             ? "0 4px 14px rgba(0,0,0,0.5)"
-            : "0 4px 14px rgba(35, 28, 29, 0.22)",
+            : `0 4px 14px ${alpha(theme.md3.onSurface, 0.22)}`,
       }}
     >
       <AddIcon fontSize="small" />

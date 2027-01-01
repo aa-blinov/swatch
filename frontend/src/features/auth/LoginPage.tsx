@@ -11,7 +11,7 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -185,7 +185,7 @@ export function LoginPage() {
         position: "relative",
       }}
     >
-      <Box sx={{ position: "absolute", top: 16, right: 16 }}>
+      <Box sx={{ position: "absolute", top: "calc(16px + env(safe-area-inset-top))", right: 16 }}>
         <ToggleButtonGroup
           exclusive
           size="small"
@@ -198,10 +198,10 @@ export function LoginPage() {
           aria-label={t("settings.language")}
           sx={flatToggleSx}
         >
-          <ToggleButton value="ru" sx={{ minHeight: 32, px: 1.5, fontSize: "0.75rem" }}>
+          <ToggleButton value="ru" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
             RU
           </ToggleButton>
-          <ToggleButton value="en" sx={{ minHeight: 32, px: 1.5, fontSize: "0.75rem" }}>
+          <ToggleButton value="en" sx={{ minHeight: 34, px: 1.5, fontSize: "0.75rem" }}>
             EN
           </ToggleButton>
         </ToggleButtonGroup>
@@ -236,8 +236,8 @@ export function LoginPage() {
             sx={{ flex: { xs: 1, sm: "0 0 auto" }, minHeight: 248 }}
           >
             <Skeleton variant="rounded" height={40} sx={{ borderRadius: 999 }} />
-            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "14px" }} />
-            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "14px" }} />
+            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "12px" }} />
+            <Skeleton variant="rounded" height={54} sx={{ borderRadius: "12px" }} />
             <Skeleton
               variant="rounded"
               height={50}
@@ -254,13 +254,13 @@ export function LoginPage() {
             display: "flex",
             flexDirection: "column",
             "& .MuiOutlinedInput-root": {
-              borderRadius: "14px",
-              backgroundColor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerLow,
+              borderRadius: "12px",
+              backgroundColor: isLight ? theme.palette.background.paper : theme.md3.surfaceContainerLow,
               "& .MuiOutlinedInput-notchedOutline": {
-                borderColor: isLight ? "rgba(62, 95, 70, 0.14)" : theme.md3.outlineVariant,
+                borderColor: isLight ? alpha(theme.md3.outline, 0.32) : theme.md3.outlineVariant,
               },
               "&:hover .MuiOutlinedInput-notchedOutline": {
-                borderColor: isLight ? "rgba(62, 95, 70, 0.3)" : theme.md3.outline,
+                borderColor: theme.md3.outline,
               },
             },
           }}

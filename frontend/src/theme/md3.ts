@@ -1,4 +1,4 @@
-import { createTheme, type Theme } from "@mui/material/styles";
+import { alpha, createTheme, type Theme } from "@mui/material/styles";
 
 import type { Md3Palette, Md3Tokens } from "./dynamicPalette";
 import { PRESET_PALETTES } from "./presetPalettes";
@@ -86,8 +86,16 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       MuiAlert: {
         styleOverrides: {
           // По умолчанию MUI прижимает значок и крестик к верху, и они не на одной линии с текстом
-          root: { alignItems: "center" },
+          root: { alignItems: "center", borderRadius: 12 },
           action: { alignItems: "center", paddingTop: 0 },
+        },
+      },
+      MuiBadge: {
+        styleOverrides: {
+          badge: {
+            boxShadow: `0 0 0 2px ${paperBg}`,
+            fontWeight: 600,
+          },
         },
       },
       MuiCssBaseline: {
@@ -120,8 +128,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             borderRadius: 16,
             backgroundColor: paperBg,
             ...(light
-              ? { border: "none", boxShadow: "0 1px 3px rgba(35, 28, 29, 0.05)" }
-              : { border: `1px solid ${md3.outlineVariant}` }),
+              ? { border: "none", boxShadow: `0 1px 3px ${alpha(md3.onSurface, 0.05)}` }
+              : { border: `1px solid ${alpha(md3.outlineVariant, 0.55)}` }),
           },
         },
       },
@@ -135,7 +143,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             paddingRight: 20,
             fontWeight: 500,
             "&.Mui-disabled": {
-              color: light ? "rgba(28, 27, 31, 0.38)" : "rgba(230, 225, 229, 0.45)",
+              color: alpha(md3.onSurface, light ? 0.38 : 0.42),
               borderColor: light ? "transparent" : md3.outlineVariant,
             },
           },
@@ -156,7 +164,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
                 "&.Mui-disabled": {
                   borderColor: "transparent",
                   backgroundColor: md3.surfaceContainer,
-                  color: "rgba(35, 28, 29, 0.46)",
+                  color: alpha(md3.onSurface, 0.42),
                 },
               }
             : {
@@ -164,6 +172,24 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
                 "&:hover": {
                   borderColor: md3.outline,
                   backgroundColor: md3.surfaceContainerLow,
+                },
+              },
+          outlinedError: light
+            ? {
+                borderColor: "transparent",
+                backgroundColor: alpha(errorMain, 0.08),
+                color: errorMain,
+                "&:hover": {
+                  borderColor: "transparent",
+                  backgroundColor: alpha(errorMain, 0.14),
+                },
+              }
+            : {
+                borderColor: alpha(errorMain, 0.48),
+                color: errorMain,
+                "&:hover": {
+                  borderColor: errorMain,
+                  backgroundColor: alpha(errorMain, 0.12),
                 },
               },
         },
@@ -197,6 +223,20 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
               transform: "translateY(-50%)",
             },
           },
+          filled: ({ ownerState }) =>
+            ownerState.color === "default"
+              ? {
+                  backgroundColor: md3.surfaceContainer,
+                  color: md3.onSurface,
+                  ...(ownerState.clickable
+                    ? {
+                        "&:hover": {
+                          filter: light ? "brightness(0.96)" : "brightness(1.12)",
+                        },
+                      }
+                    : {}),
+                }
+              : {},
           outlined: light
             ? {
                 borderColor: "transparent",
@@ -231,7 +271,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             borderRadius: 12,
             backgroundColor: paperBg,
             "& .MuiOutlinedInput-notchedOutline": {
-              borderColor: light ? "rgba(137, 120, 123, 0.28)" : md3.outlineVariant,
+              borderColor: light ? alpha(md3.outline, 0.32) : md3.outlineVariant,
             },
             "&:hover .MuiOutlinedInput-notchedOutline": {
               borderColor: md3.outline,
@@ -260,7 +300,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           root: {
             backgroundColor: canvasBg,
             color: md3.onSurface,
-            borderBottom: `1px solid ${light ? "rgba(35, 28, 29, 0.06)" : md3.outlineVariant}`,
+            borderBottom: `1px solid ${light ? alpha(md3.onSurface, 0.07) : md3.outlineVariant}`,
           },
         },
       },
@@ -342,8 +382,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             borderRadius: "16px !important",
             backgroundColor: paperBg,
             ...(light
-              ? { border: "none", boxShadow: "0 1px 3px rgba(35, 28, 29, 0.05)" }
-              : { border: `1px solid ${md3.outlineVariant}` }),
+              ? { border: "none", boxShadow: `0 1px 3px ${alpha(md3.onSurface, 0.05)}` }
+              : { border: `1px solid ${alpha(md3.outlineVariant, 0.55)}` }),
             "&::before": { display: "none" },
           },
         },
@@ -353,7 +393,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           root: {
             height: 76,
             backgroundColor: paperBg,
-            borderTop: `1px solid ${light ? "rgba(35, 28, 29, 0.06)" : md3.outlineVariant}`,
+            borderTop: `1px solid ${light ? alpha(md3.onSurface, 0.07) : md3.outlineVariant}`,
           },
         },
       },

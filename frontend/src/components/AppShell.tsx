@@ -33,7 +33,7 @@ import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -84,7 +84,7 @@ function LongSessionNotice({ session }: { session: AnyRec }) {
         bgcolor: theme.md3.warningContainer,
         px: 1.25,
         py: 0.75,
-        borderRadius: 2,
+        borderRadius: "10px",
       }}
     >
       {t("timer.longRunning", { hours })}
@@ -429,7 +429,7 @@ export function AppShell() {
                   type="button"
                   title={
                     dest.value === "orders" && overdueOrdersCount > 0
-                      ? `${t("orders.title")} - ${t("orders.overdue")}: ${overdueOrdersCount}`
+                      ? `${t("orders.title")} — ${t("orders.overdue")}: ${overdueOrdersCount}`
                       : undefined
                   }
                   aria-label={
@@ -452,6 +452,11 @@ export function AppShell() {
                     gap: 0.5,
                     py: 0.75,
                     color: active ? theme.md3.onSurface : theme.md3.onSurfaceVariant,
+                    "&:focus-visible": {
+                      outline: `2px solid ${theme.palette.primary.main}`,
+                      outlineOffset: -2,
+                      borderRadius: "12px",
+                    },
                     "&:hover .rail-pill": {
                       bgcolor: active ? theme.md3.primaryContainer : theme.md3.surfaceContainer,
                     },
@@ -544,7 +549,7 @@ export function AppShell() {
               <Chip
                 size="small"
                 icon={<WifiOffIcon />}
-                label={isDesktop && localPending ? `${t("Нет сети")} - ${t("timer.offlineSuffix")}` : t("Нет сети")}
+                label={isDesktop && localPending ? `${t("Нет сети")} — ${t("timer.offlineSuffix")}` : t("Нет сети")}
                 sx={{
                   bgcolor: theme.md3.warningContainer,
                   color: theme.md3.onWarningContainer,
@@ -610,7 +615,7 @@ export function AppShell() {
           onClose={() => setTimerPopoverAnchor(null)}
           anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
           transformOrigin={{ vertical: "top", horizontal: "right" }}
-          PaperProps={{ sx: { width: 300, p: 2, borderRadius: 3, mt: 1, border: `1px solid ${theme.md3.outlineVariant}` } }}
+          PaperProps={{ sx: { width: 320, p: 2, borderRadius: "16px", mt: 1, border: `1px solid ${theme.md3.outlineVariant}` } }}
         >
           {session && (
             <Stack spacing={1.5}>
@@ -626,7 +631,7 @@ export function AppShell() {
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {session.stage_name || t("timer.workNoStage")}
-                  {localPending ? ` - ${t("timer.offlineSuffix")}` : ""}
+                  {localPending ? ` — ${t("timer.offlineSuffix")}` : ""}
                 </Typography>
               </Box>
               <Typography variant="h2" className="tabular-nums">
@@ -638,9 +643,9 @@ export function AppShell() {
                 <Button
                   variant="contained"
                   size="small"
-                  fullWidth
                   startIcon={session.status === "running" ? <PauseIcon /> : <PlayArrowIcon />}
                   onClick={() => void pauseOrResume()}
+                  sx={{ flex: 1, whiteSpace: "nowrap", flexShrink: 0 }}
                 >
                   {session.status === "running" ? t("timer.pauseTitle") : t("timer.resumeTitle")}
                 </Button>
@@ -650,8 +655,9 @@ export function AppShell() {
                   size="small"
                   startIcon={<StopIcon />}
                   onClick={() => void stopSession()}
+                  sx={{ flex: 1, whiteSpace: "nowrap", flexShrink: 0 }}
                 >
-                  {t("common.close")}
+                  {t("Завершить")}
                 </Button>
               </Stack>
             </Stack>
@@ -676,7 +682,7 @@ export function AppShell() {
               sx={{
                 mb: 2,
                 p: 2,
-                borderRadius: 3,
+                borderRadius: "16px",
                 border: `1px solid ${theme.md3.outlineVariant}`,
                 display: "flex",
                 alignItems: "center",
@@ -782,7 +788,7 @@ export function AppShell() {
               </Typography>
               <Typography variant="caption" sx={{ opacity: 0.75, display: "block" }} noWrap>
                 {session.stage_name || t("timer.workNoStage")}
-                {localPending ? ` - ${t("timer.offlineSuffix")}` : ""}
+                {localPending ? ` — ${t("timer.offlineSuffix")}` : ""}
               </Typography>
             </Box>
             <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700, flexShrink: 0 }}>
@@ -807,7 +813,7 @@ export function AppShell() {
             size="small"
             sx={{
               color: theme.palette.background.paper,
-              border: "1px solid rgba(255,255,255,0.35)",
+              border: `1px solid ${alpha(theme.palette.background.paper, 0.35)}`,
             }}
           >
             <StopIcon fontSize="small" />
@@ -913,7 +919,7 @@ export function AppShell() {
                   {pickableProjects.map((p) => (
                     <MenuItem key={p.id} value={p.id}>
                       {p.name}
-                      {p.status === "in_progress" ? ` - ${t("timer.inWork")}` : ""}
+                      {p.status === "in_progress" ? ` — ${t("timer.inWork")}` : ""}
                     </MenuItem>
                   ))}
                 </Select>

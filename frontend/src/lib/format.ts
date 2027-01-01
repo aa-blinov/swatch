@@ -11,10 +11,14 @@ function numberFormat(): Intl.NumberFormat {
   return new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
 }
 
+function parseNum(v: number | string | null | undefined): number {
+  if (v === null || v === undefined || v === "") return NaN;
+  return typeof v === "string" ? Number(v.trim().replace(/\s+/g, "").replace(",", ".")) : v;
+}
+
 export function num(v: number | string | null | undefined): string {
-  if (v === null || v === undefined || v === "") return "-";
-  const n = typeof v === "string" ? Number(v) : v;
-  if (!Number.isFinite(n)) return "-";
+  const n = parseNum(v);
+  if (!Number.isFinite(n)) return "—";
   return numberFormat().format(n);
 }
 
@@ -23,8 +27,7 @@ export function num(v: number | string | null | undefined): string {
  * либо в текущей валюте настроек, если валюта записи не задана.
  */
 export function money(v: number | string | null | undefined, currency?: string | null): string {
-  if (v === null || v === undefined || v === "") return i18n.t("format.priceUnknown");
-  const n = typeof v === "string" ? Number(v) : v;
+  const n = parseNum(v);
   if (!Number.isFinite(n)) return i18n.t("format.priceUnknown");
   const sym = currency ? symbolOf(currency) : currencySymbol();
   return `${numberFormat().format(n)}\u00A0${sym}`;
@@ -49,7 +52,7 @@ export function clock(seconds: number): string {
 }
 
 export function dateRu(iso: string | null | undefined): string {
-  if (!iso) return "-";
+  if (!iso) return "—";
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
@@ -79,7 +82,7 @@ export function pluralRu(n: number, one: string, few: string, many: string): str
 
 /** Возвращает локализованную единицу с учётом русского склонения для целых катушек/упаковок. */
 export function unitFor(qty: number | string | null | undefined, unit: string): string {
-  const n = typeof qty === "string" ? Number(qty) : Number(qty ?? 0);
+  const n = parseNum(qty);
   const isRu = (i18n.language || "ru").toLowerCase().startsWith("ru");
   if (isRu && Number.isFinite(n) && Number.isInteger(n)) {
     if (unit === "spool") return pluralRu(n, "катушка", "катушки", "катушек");

@@ -8,6 +8,13 @@ a,
   -webkit-tap-highlight-color: transparent;
 }
 
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* Долгое нажатие на кнопку не выделяет её подпись и не зовёт меню iOS */
 button,
 [role="button"] {

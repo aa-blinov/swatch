@@ -1,6 +1,6 @@
 import CircularProgress from "@mui/material/CircularProgress";
 import Box from "@mui/material/Box";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import { useRef, useState, type ReactNode } from "react";
 
 const THRESHOLD = 56;
@@ -108,7 +108,7 @@ export function PullToRefresh({
             alignItems: "center",
             justifyContent: "center",
             bgcolor: theme.palette.background.paper,
-            boxShadow: "0 4px 12px rgba(35, 28, 29, 0.16)",
+            boxShadow: `0 4px 12px ${alpha(theme.md3.onSurface, 0.16)}`,
             opacity: refreshing ? 1 : Math.min(1, pull / THRESHOLD),
             transition: activeRef.current ? "none" : "opacity 160ms ease, top 160ms ease",
             pointerEvents: "none",

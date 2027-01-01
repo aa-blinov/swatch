@@ -86,7 +86,7 @@ export function UploadProgressHost({ bottomOffset = 88 }: { bottomOffset?: numbe
                 </Box>
                 <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
                   <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between">
-                    <Typography variant="caption" noWrap sx={{ fontWeight: 600, minWidth: 0 }}>
+                    <Typography variant="caption" className="tabular-nums" noWrap sx={{ fontWeight: 600, minWidth: 0 }}>
                       {statusText}
                     </Typography>
                     {item.phase === "done" && (

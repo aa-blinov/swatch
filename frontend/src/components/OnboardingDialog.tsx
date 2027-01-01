@@ -130,7 +130,7 @@ export function OnboardingDialog({
             <Typography variant="body2" color="text.secondary">
               {t("onboarding.subtitle")}
             </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+            <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
               {t("onboarding.stepOf", { current: step + 1, total: steps.length })}
             </Typography>
           </Stack>

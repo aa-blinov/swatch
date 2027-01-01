@@ -154,8 +154,8 @@ export function ClientSheet({
     >
       {loading || !client ? (
         <Stack spacing={1.5}>
-          <Skeleton variant="rectangular" height={42} sx={{ borderRadius: 2 }} />
-          <Skeleton variant="rectangular" height={140} sx={{ borderRadius: 3 }} />
+          <Skeleton variant="rectangular" height={42} sx={{ borderRadius: "12px" }} />
+          <Skeleton variant="rectangular" height={140} sx={{ borderRadius: "16px" }} />
         </Stack>
       ) : (
         <Stack spacing={2} sx={{ pt: 1 }}>

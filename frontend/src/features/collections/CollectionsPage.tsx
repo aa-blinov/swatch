@@ -188,7 +188,7 @@ export function CollectionsPage() {
     const pinState = params.get("pinterest");
     if (!pinState) return;
     if (pinState === "connected") {
-      toast(t("Аккаунт Pinterest подключён - выберите доску"));
+      toast(t("Аккаунт Pinterest подключён — выберите доску"));
       setPinterestOpen(true);
       void qc.invalidateQueries({ queryKey: ["pinterest-status"] });
       void qc.invalidateQueries({ queryKey: ["pinterest-boards"] });
@@ -443,13 +443,23 @@ export function CollectionsPage() {
           )}
           {!isDesktop && (
             <IconButton
+              className="tap"
+              size="small"
               aria-label={t("Поиск…")}
               aria-expanded={showSearch}
               onClick={() => {
                 setQ("");
                 setSearchOpen(!showSearch);
               }}
-              sx={{ ml: viewMode === "boards" || feedItems.length < 2 || selection.picked ? "auto !important" : undefined }}
+              sx={{
+                ml: viewMode === "boards" || feedItems.length < 2 || selection.picked ? "auto !important" : undefined,
+                width: 36,
+                height: 36,
+                minWidth: 36,
+                minHeight: 36,
+                border: `1px solid ${theme.md3.outlineVariant}`,
+                bgcolor: theme.palette.background.paper,
+              }}
             >
               {showSearch ? <CloseIcon fontSize="small" /> : <SearchIcon fontSize="small" />}
             </IconButton>
@@ -459,7 +469,15 @@ export function CollectionsPage() {
         {viewMode === "feed" && (query.data || []).length > 0 && (
           <Box
             className="no-scrollbar"
-            sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}
+            sx={{
+              display: "flex",
+              gap: 0.75,
+              overflowX: "auto",
+              pb: 0.25,
+              pr: { xs: 2.5, md: 0 },
+              WebkitMaskImage: { xs: "linear-gradient(to right, #000 92%, transparent 100%)", md: "none" },
+              maskImage: { xs: "linear-gradient(to right, #000 92%, transparent 100%)", md: "none" },
+            }}
           >
             <Chip
               label={t("Все")}
@@ -668,7 +686,17 @@ export function CollectionsPage() {
                         {(showTitle || showBoard) && (
                           <Box sx={{ px: 1.25, py: 0.75 }}>
                             {showTitle && (
-                              <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 600,
+                                  lineHeight: 1.3,
+                                  display: "-webkit-box",
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: "vertical",
+                                  overflow: "hidden",
+                                }}
+                              >
                                 {item.title}
                               </Typography>
                             )}
@@ -822,7 +850,7 @@ export function CollectionsPage() {
                     ) : (
                       <Box
                         sx={{
-                          width: 64,
+                          width: 96,
                           minHeight: 88,
                           flexShrink: 0,
                           display: "flex",
@@ -1823,6 +1851,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           priority={mIdx < 3 ? "high" : mIdx < 8 ? "eager" : false}
                         />
                         <IconButton
+                          className="tap"
                           size="small"
                           aria-label={t("Действия с элементом")}
                           onClick={(e) => {
@@ -1835,17 +1864,27 @@ export function CollectionDetailPage({ id }: { id: string }) {
                             right: 8,
                             zIndex: 2,
                             color: "#fff",
-                            bgcolor: "rgba(18, 22, 18, 0.52)",
-                            "&:hover": { bgcolor: "rgba(18, 22, 18, 0.72)" },
-                            minWidth: 32,
-                            minHeight: 32,
+                            bgcolor: "rgba(20, 16, 12, 0.56)",
+                            "&:hover": { bgcolor: "rgba(20, 16, 12, 0.76)" },
+                            minWidth: 36,
+                            minHeight: 36,
                           }}
                         >
                           <MoreVertIcon fontSize="small" />
                         </IconButton>
                         {label && (
                           <Box sx={{ px: 1.25, py: 0.75 }}>
-                            <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }} noWrap>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 600,
+                                lineHeight: 1.3,
+                                display: "-webkit-box",
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                              }}
+                            >
                               {label}
                             </Typography>
                           </Box>
@@ -2202,7 +2241,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 {filteredPatterns.length === 0 && (
                   <Grid size={{ xs: 12 }}>
                     <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center", py: 3 }}>
-                      {(patternsQuery.data || []).length === 0 ? t("Выкроек пока нет - добавьте их в Профиле.") : t("Ничего не найдено")}
+                      {(patternsQuery.data || []).length === 0 ? t("Выкроек пока нет — добавьте их в Профиле.") : t("Ничего не найдено")}
                     </Typography>
                   </Grid>
                 )}

@@ -239,7 +239,7 @@ export function MaterialsPage() {
               color={onlyStock ? "primary" : "default"}
               variant={onlyStock ? "filled" : "outlined"}
               onClick={() => setOnlyStock((v) => !v)}
-              sx={{ flexShrink: 0 }}
+              sx={{ flexShrink: 0, height: 40 }}
             />
             <Chip
               icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
@@ -248,14 +248,19 @@ export function MaterialsPage() {
               color={archived ? "primary" : "default"}
               variant={archived ? "filled" : "outlined"}
               onClick={() => setArchived((v) => !v)}
-              sx={{ flexShrink: 0 }}
+              sx={{ flexShrink: 0, height: 40 }}
             />
           </Stack>
         )}
         <IconButton
+          className="tap"
           aria-label={t("Список покупок")}
           onClick={() => void navigate({ to: "/profile", search: { tab: "shopping" } as never })}
           sx={{
+            width: 40,
+            height: 40,
+            minWidth: 40,
+            minHeight: 40,
             border: `1px solid ${theme.md3.outlineVariant}`,
             bgcolor: theme.palette.background.paper,
           }}
@@ -265,9 +270,14 @@ export function MaterialsPage() {
           </Badge>
         </IconButton>
         <IconButton
+          className="tap"
           aria-label={t("Фильтры")}
           onClick={openFilters}
           sx={{
+            width: 40,
+            height: 40,
+            minWidth: 40,
+            minHeight: 40,
             border: `1px solid ${theme.md3.outlineVariant}`,
             bgcolor: theme.palette.background.paper,
           }}
@@ -277,9 +287,14 @@ export function MaterialsPage() {
           </Badge>
         </IconButton>
         <IconButton
+          className="tap"
           aria-label={t("Переключить вид")}
           onClick={() => setView(view === "grid" ? "list" : "grid")}
           sx={{
+            width: 40,
+            height: 40,
+            minWidth: 40,
+            minHeight: 40,
             border: `1px solid ${theme.md3.outlineVariant}`,
             bgcolor: theme.palette.background.paper,
           }}
@@ -351,10 +366,10 @@ export function MaterialsPage() {
 
       {/* Контент каталога */}
       {query.isPending ? (
-        <Grid container spacing={1.5}>
+        <Grid container spacing={isDesktop ? 2 : 1.5}>
           {[0, 1, 2, 3, 4, 5].map((i) => (
-            <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
-              <Skeleton variant="rounded" height={116} />
+            <Grid key={i} size={{ xs: 6, sm: 4, md: 4 }}>
+              <Skeleton variant="rounded" height={isDesktop ? 108 : 196} sx={{ borderRadius: "16px" }} />
             </Grid>
           ))}
         </Grid>
@@ -383,6 +398,7 @@ export function MaterialsPage() {
                   setOnlyStock(false);
                   setPriceFrom("");
                   setPriceTo("");
+                  setMinFreePiece("");
                   setSort("created_desc");
                   setArchived(false);
                 }}
@@ -402,8 +418,8 @@ export function MaterialsPage() {
               </Typography>
               <Stack spacing={1.5} sx={{ mb: 2.5 }}>
                 {[
-                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену - займёт меньше минуты.") },
-                  { icon: <ContentCutOutlinedIcon fontSize="small" />, title: t("Создайте изделие"), text: t("Выберите ткань - сразу увидите, хватит ли метража и сколько выйдет себестоимость.") },
+                  { icon: <PhotoCameraOutlinedIcon fontSize="small" />, title: t("Добавьте первую ткань"), text: t("Сфотографируйте отрез, укажите метраж и цену — займёт меньше минуты.") },
+                  { icon: <ContentCutOutlinedIcon fontSize="small" />, title: t("Создайте изделие"), text: t("Выберите ткань — сразу увидите, хватит ли метража и сколько выйдет себестоимость.") },
                   { icon: <TimerOutlinedIcon fontSize="small" />, title: t("Шейте с таймером"), text: t("Учитывайте время пошива и при необходимости ведите заказы клиентов.") },
                 ].map((s) => (
                   <Stack key={s.title} direction="row" spacing={1.5} alignItems="flex-start">
@@ -501,7 +517,7 @@ export function MaterialsPage() {
                     ) : (
                       <Box
                         sx={{
-                          width: 64,
+                          width: 96,
                           minHeight: 108,
                           flexShrink: 0,
                           display: "flex",
@@ -522,74 +538,89 @@ export function MaterialsPage() {
                         minWidth: 0,
                         display: "flex",
                         flexDirection: "column",
-                        justifyContent: "flex-start",
-                        gap: 0.5,
+                        justifyContent: "space-between",
+                        gap: 0.75,
                       }}
                     >
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          variant="subtitle2"
-                          sx={{
-                            fontWeight: 600,
-                            lineHeight: 1.3,
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            overflow: "hidden",
-                          }}
-                        >
-                          {m.name}
-                        </Typography>
-                        {!m.primary_media_url && (
-                          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", mt: 0.25 }}>
-                            {MATERIAL_TYPES[m.material_type] || m.material_type}
+                        <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={0.75} sx={{ minWidth: 0 }}>
+                          <Typography
+                            variant="subtitle2"
+                            sx={{
+                              fontWeight: 600,
+                              lineHeight: 1.3,
+                              flex: 1,
+                              minWidth: 0,
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden",
+                            }}
+                          >
+                            {m.name}
                           </Typography>
-                        )}
+                          {(m.archived || hasReserved) && (
+                            <Chip
+                              size="small"
+                              label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
+                              sx={{
+                                height: 20,
+                                fontSize: "0.6875rem",
+                                fontWeight: 600,
+                                fontVariantNumeric: "tabular-nums",
+                                flexShrink: 0,
+                                bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
+                                color: m.archived ? theme.md3.onSurface : theme.md3.onWarningContainer,
+                              }}
+                            />
+                          )}
+                        </Stack>
+                        {(() => {
+                          const sub = [
+                            !m.primary_media_url ? MATERIAL_TYPES[m.material_type] || m.material_type : "",
+                            !outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01
+                              ? t("до {{len}} м куском", { len: num(m.max_free_piece) })
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return sub ? (
+                            <Typography variant="caption" className="tabular-nums" color="text.secondary" noWrap sx={{ display: "block", mt: 0.25 }}>
+                              {sub}
+                            </Typography>
+                          ) : null;
+                        })()}
                       </Box>
-                      <Box sx={{ minWidth: 0 }}>
+                      <Stack
+                        direction="row"
+                        alignItems="baseline"
+                        justifyContent="space-between"
+                        flexWrap="wrap"
+                        useFlexGap
+                        sx={{ mt: "auto", columnGap: 1, rowGap: 0.25, minWidth: 0 }}
+                      >
                         <Typography
                           variant="body2"
+                          className="tabular-nums"
                           color={outOfStock ? "text.secondary" : "text.primary"}
-                          sx={{ display: "block", fontWeight: outOfStock ? 400 : 500 }}
+                          sx={{ fontWeight: outOfStock ? 400 : 500 }}
                         >
                           {outOfStock
                             ? t("Нет в наличии")
                             : hasReserved
-                              ? `${t("Свободно")} ${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
+                              ? `${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
                               : `${num(m.actual_qty)} ${unitLabel}`}
                         </Typography>
-                        {!outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01 && (
-                          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                            {t("до {{len}} м куском", { len: num(m.max_free_piece) })}
+                        {hasPriceRange ? (
+                          <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
+                            {num(m.min_unit_cost)}–{money(m.max_unit_cost)}/{rawUnit}
                           </Typography>
-                        )}
-                        {(hasPriceRange || m.unit_cost || m.archived || hasReserved) && (
-                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
-                            {hasPriceRange ? (
-                              <Typography variant="caption" color="text.secondary" className="tabular-nums">
-                                {num(m.min_unit_cost)}–{money(m.max_unit_cost)}/{rawUnit}
-                              </Typography>
-                            ) : m.unit_cost ? (
-                              <Typography variant="caption" color="text.secondary" className="tabular-nums">
-                                {money(m.unit_cost)}/{rawUnit}
-                              </Typography>
-                            ) : null}
-                            {(m.archived || hasReserved) && (
-                              <Chip
-                                size="small"
-                                label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
-                                sx={{
-                                  height: 20,
-                                  fontSize: "0.6875rem",
-                                  fontWeight: 600,
-                                  bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
-                                  color: m.archived ? theme.md3.onSurface : theme.md3.onWarningContainer,
-                                }}
-                              />
-                            )}
-                          </Stack>
-                        )}
-                      </Box>
+                        ) : m.unit_cost ? (
+                          <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
+                            {money(m.unit_cost)}/{rawUnit}
+                          </Typography>
+                        ) : null}
+                      </Stack>
                     </CardContent>
                   </CardActionArea>
                 </Card>
@@ -648,9 +679,12 @@ export function MaterialsPage() {
                             }
                             sx={{
                               position: "absolute",
-                              top: 8,
-                              left: 8,
+                              top: 6,
+                              left: 6,
+                              height: 22,
+                              fontSize: "0.6875rem",
                               fontWeight: 600,
+                              fontVariantNumeric: "tabular-nums",
                               bgcolor: m.archived
                                 ? theme.palette.background.paper
                                 : theme.md3.warningContainer,
@@ -661,41 +695,38 @@ export function MaterialsPage() {
                           />
                         )}
                       </Box>
-                    ) : (
-                      <Box
-                        sx={{
-                          height: 36,
-                          px: 1.25,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 0.75,
-                          bgcolor: theme.md3.surfaceContainerLow,
-                        }}
-                      >
-                        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-                          <TextureOutlinedIcon sx={{ fontSize: 15, color: theme.md3.onSurfaceVariant, flexShrink: 0 }} />
-                          <Typography variant="caption" color="text.secondary" noWrap sx={{ fontWeight: 500 }}>
+                    ) : null}
+                    <CardContent
+                      sx={{
+                        p: { xs: 1.375, sm: 1.5 },
+                        "&:last-child": { pb: { xs: 1.375, sm: 1.5 } },
+                        flex: 1,
+                        display: "flex",
+                        flexDirection: "column",
+                      }}
+                    >
+                      {!m.primary_media_url && (
+                        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={0.5} sx={{ mb: 0.4 }}>
+                          <Typography variant="caption" color="text.secondary" noWrap>
                             {MATERIAL_TYPES[m.material_type] || m.material_type}
                           </Typography>
+                          {(m.archived || hasReserved) && (
+                            <Chip
+                              size="small"
+                              label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
+                              sx={{
+                                height: 20,
+                                fontSize: "0.6875rem",
+                                fontWeight: 600,
+                                fontVariantNumeric: "tabular-nums",
+                                flexShrink: 0,
+                                bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
+                                color: m.archived ? theme.md3.onSurface : theme.md3.onWarningContainer,
+                              }}
+                            />
+                          )}
                         </Stack>
-                        {(m.archived || hasReserved) && (
-                          <Chip
-                            size="small"
-                            label={m.archived ? t("В архиве") : `${t("Отложено")} ${num(m.reserved_qty)} ${rawUnit}`}
-                            sx={{
-                              height: 20,
-                              fontSize: "0.6875rem",
-                              fontWeight: 600,
-                              flexShrink: 0,
-                              bgcolor: m.archived ? theme.palette.background.paper : theme.md3.warningContainer,
-                              color: m.archived ? theme.md3.onSurface : theme.md3.onWarningContainer,
-                            }}
-                          />
-                        )}
-                      </Box>
-                    )}
-                    <CardContent sx={{ p: { xs: 1.25, sm: 1.5 }, flex: 1 }}>
+                      )}
                       <Typography
                         variant="subtitle2"
                         sx={{
@@ -709,31 +740,34 @@ export function MaterialsPage() {
                       >
                         {m.name}
                       </Typography>
-                      <Typography
-                        variant="body2"
-                        color={outOfStock ? "text.secondary" : "text.primary"}
-                        sx={{ display: "block", mt: 0.5, fontWeight: outOfStock ? 400 : 500 }}
-                      >
-                        {outOfStock
-                          ? t("Нет в наличии")
-                          : hasReserved
-                            ? `${t("Свободно")} ${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
-                            : `${num(m.actual_qty)} ${unitLabel}`}
-                      </Typography>
-                      {!outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01 && (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                          {t("до {{len}} м куском", { len: num(m.max_free_piece) })}
+                      <Box sx={{ mt: "auto", pt: 0.75 }}>
+                        <Typography
+                          variant="body2"
+                          className="tabular-nums"
+                          color={outOfStock ? "text.secondary" : "text.primary"}
+                          sx={{ display: "block", fontWeight: outOfStock ? 400 : 500 }}
+                        >
+                          {outOfStock
+                            ? t("Нет в наличии")
+                            : hasReserved
+                              ? `${num(m.free_qty)} ${t("из")} ${num(m.actual_qty)} ${unitLabel}`
+                              : `${num(m.actual_qty)} ${unitLabel}`}
                         </Typography>
-                      )}
-                      {hasPriceRange ? (
-                        <Typography variant="caption" color="text.secondary" className="tabular-nums">
-                          {num(m.min_unit_cost)}–{money(m.max_unit_cost)}/{rawUnit}
-                        </Typography>
-                      ) : m.unit_cost ? (
-                        <Typography variant="caption" color="text.secondary" className="tabular-nums">
-                          {money(m.unit_cost)}/{rawUnit}
-                        </Typography>
-                      ) : null}
+                        {!outOfStock && m.base_unit === "m" && Number(m.pieces_count) > 1 && Number(m.max_free_piece) > 0 && Number(m.max_free_piece) < Number(m.free_qty) - 0.01 && (
+                          <Typography variant="caption" className="tabular-nums" color="text.secondary" sx={{ display: "block" }}>
+                            {t("до {{len}} м куском", { len: num(m.max_free_piece) })}
+                          </Typography>
+                        )}
+                        {hasPriceRange ? (
+                          <Typography variant="caption" color="text.secondary" className="tabular-nums">
+                            {num(m.min_unit_cost)}–{money(m.max_unit_cost)}/{rawUnit}
+                          </Typography>
+                        ) : m.unit_cost ? (
+                          <Typography variant="caption" color="text.secondary" className="tabular-nums">
+                            {money(m.unit_cost)}/{rawUnit}
+                          </Typography>
+                        ) : null}
+                      </Box>
                     </CardContent>
                   </CardActionArea>
                 </Card>
@@ -795,7 +829,7 @@ export function MaterialsPage() {
             onClick={() => void query.fetchNextPage()}
           >
             {query.isFetchingNextPage
-              ? t("Загрузка...")
+              ? t("Загрузка…")
               : t("Показать ещё ({{shown}} из {{total}})", { shown: items.length, total: totalCount })}
           </Button>
         </Box>
@@ -866,7 +900,7 @@ export function MaterialsPage() {
                       color={active ? "primary" : "default"}
                       variant={active ? "filled" : "outlined"}
                       onClick={() => setDraftMinPiece(active ? "" : v)}
-                      sx={!active ? { bgcolor: theme.md3.surfaceContainerLow } : undefined}
+                      sx={{ fontVariantNumeric: "tabular-nums", ...(!active ? { bgcolor: theme.md3.surfaceContainerLow } : {}) }}
                     />
                   );
                 })}

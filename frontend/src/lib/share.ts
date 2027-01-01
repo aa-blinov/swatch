@@ -83,7 +83,7 @@ export function buildShoppingShareText(deficits: AnyRec[], manualItems: AnyRec[]
       const unit = UNITS[d.unit] || d.unit || "";
       const projNames = ((d.project_links || []) as AnyRec[]).map((p) => p.name).filter(Boolean);
       const projSuffix = projNames.length ? ` (${projNames.join(", ")})` : "";
-      lines.push(`☐ ${d.name} - ${num(d.qty)} ${unit}${projSuffix}`);
+      lines.push(`☐ ${d.name} — ${num(d.qty)} ${unit}${projSuffix}`);
     }
   }
   const activeManual = manualItems.filter((i) => i.status !== "purchased");
@@ -92,7 +92,7 @@ export function buildShoppingShareText(deficits: AnyRec[], manualItems: AnyRec[]
     lines.push(`${i18n.t("Свой список")}:`);
     for (const m of activeManual) {
       const unit = m.unit ? UNITS[m.unit] || m.unit : "";
-      const qtyPart = m.qty != null ? ` - ${num(m.qty)} ${unit}`.trimEnd() : "";
+      const qtyPart = m.qty != null ? ` — ${num(m.qty)} ${unit}`.trimEnd() : "";
       lines.push(`☐ ${m.name}${qtyPart}`);
     }
   }

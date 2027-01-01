@@ -50,7 +50,7 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -315,9 +315,9 @@ function AddMaterialDialog({
                   {selected.name}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {t("Фактически:")} {num(selected.actual_qty)} {UNITS[selected.base_unit]} - {t("свободно:")}{" "}
+                  {t("Фактически:")} {num(selected.actual_qty)} {UNITS[selected.base_unit]} — {t("свободно:")}{" "}
                   {num(selected.free_qty)} {UNITS[selected.base_unit]}
-                  {selected.unit_cost ? ` - ${money(selected.unit_cost)}/${UNITS[selected.base_unit]}` : ""}
+                  {selected.unit_cost ? ` — ${money(selected.unit_cost)}/${UNITS[selected.base_unit]}` : ""}
                 </Typography>
               </Box>
               <TextField
@@ -330,7 +330,7 @@ function AddMaterialDialog({
               />
               {noFreeStock && (
                 <Alert severity="warning">
-                  {t("Нет свободного остатка - позиция попадёт в список покупок как дефицит")}
+                  {t("Нет свободного остатка — позиция попадёт в список покупок как дефицит")}
                 </Alert>
               )}
               <FormControlLabel
@@ -714,10 +714,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
     setRowCutId("");
   };
   const mainActionSx = {
-    minHeight: 40,
+    minHeight: 36,
     px: 2,
     flexShrink: 0,
     whiteSpace: "nowrap",
+    fontVariantNumeric: "tabular-nums",
     border: "none",
     bgcolor: theme.md3.primaryContainer,
     color: theme.md3.onPrimaryContainer,
@@ -796,13 +797,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
     const unitLabel = UNITS[pm.unit] || pm.unit;
     const label = pm.material_name || pm.temp_name || t("Материал");
     const message = done > 0
-      ? t("{{name}} убран - {{qty}} {{unit}} вернутся на склад", {
+      ? t("{{name}} убран — {{qty}} {{unit}} вернутся на склад", {
           name: label,
           qty: num(done),
           unit: unitLabel,
         })
       : reservedVal > 0
-        ? t("{{name}} убран - отложенное вернётся на склад", { name: label })
+        ? t("{{name}} убран — отложенное вернётся на склад", { name: label })
         : t("{{name}} убран из изделия", { name: label });
     scheduleDelete({
       key: `mat:${pmId}`,
@@ -1072,14 +1073,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 alt={p.name}
                 aspectRatio={isDesktop ? "4 / 5" : "1 / 1"}
                 compact
-                borderRadius="14px"
+                borderRadius="12px"
               />
               {coverUpload && (
                 <Box
                   sx={{
                     position: "absolute",
                     inset: 0,
-                    borderRadius: "14px",
+                    borderRadius: "12px",
                     overflow: "hidden",
                     zIndex: 2,
                   }}
@@ -1296,7 +1297,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 mt: { xs: 1, md: 1.5 },
                 width: "100%",
                 border: 0,
-                borderRadius: "14px",
+                borderRadius: "12px",
                 py: { xs: 0.75, md: 1 },
                 px: { xs: 1.25, md: 1.5 },
                 bgcolor: theme.md3.surfaceContainerLow,
@@ -1382,7 +1383,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Stack>
               {finished && (
                 <Typography variant="caption" color="text.secondary">
-                  {t("Можно добавлять и убирать материалы (свайп влево) - остатки и себестоимость пересчитаются.")}
+                  {t("Можно добавлять и убирать материалы (свайп влево) — остатки и себестоимость пересчитаются.")}
                 </Typography>
               )}
             </Stack>
@@ -1493,6 +1494,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   sx={{
                                     height: 24,
                                     fontWeight: 600,
+                                    fontVariantNumeric: "tabular-nums",
                                     bgcolor: theme.md3.warningContainer,
                                     color: theme.md3.onWarningContainer,
                                   }}
@@ -1625,7 +1627,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     const specs = [
                       l.sizes || patMeta?.sizes ? `${t("Разм.")} ${l.sizes || patMeta?.sizes}` : "",
                       l.recommended_usage || patMeta?.recommended_usage || "",
-                      l.cost_share != null ? `${t("в себестоимости")} ${money(l.cost_share)}` : "",
+                      l.cost_share != null ? `${t("в себестоимости").replace(" ", "\u00A0")}\u00A0${money(l.cost_share)}` : "",
                     ]
                       .filter(Boolean)
                       .join(", ");
@@ -1646,7 +1648,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             {patName}
                           </Typography>
                           {specs && (
-                            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                            <Typography variant="caption" className="tabular-nums" color="text.secondary" sx={{ display: "block" }}>
                               {specs}
                             </Typography>
                           )}
@@ -1658,7 +1660,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               variant="outlined"
                               startIcon={<PictureAsPdfOutlinedIcon fontSize="small" />}
                               onClick={() => openExternal(apiUrl(pdfUrl))}
-                              sx={{ minHeight: 34, whiteSpace: "nowrap" }}
+                              sx={{ minHeight: 36, whiteSpace: "nowrap" }}
                             >
                               PDF
                             </Button>
@@ -1723,7 +1725,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Stack>
 
               {!mine ? (
-                <Box sx={{ p: 2, mb: finished ? 0 : 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                <Box sx={{ p: 2, mb: finished ? 0 : 2, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
                   <Typography variant="h2" className="tabular-nums">
                     {durationRu(p.total_work_seconds || 0)}
                   </Typography>
@@ -1734,7 +1736,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               ) : (
                 <Grid container spacing={1.5} sx={{ mb: 2 }}>
                   <Grid size={{ xs: 6 }}>
-                    <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                    <Box sx={{ p: 2, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
                       <Typography variant="h2" className="tabular-nums">
                         {clock(elapsedNow)}
                       </Typography>
@@ -1744,7 +1746,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     </Box>
                   </Grid>
                   <Grid size={{ xs: 6 }}>
-                    <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
+                    <Box sx={{ p: 2, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, textAlign: "center" }}>
                       <Typography variant="h2" className="tabular-nums">
                         {durationRu(p.total_work_seconds || 0)}
                       </Typography>
@@ -1903,7 +1905,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Typography>
               <Grid container spacing={1.25} sx={{ mb: 1.75 }}>
                 <Grid size={{ xs: 6 }}>
-                  <Box sx={{ p: 1.25, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, height: "100%" }}>
+                  <Box sx={{ p: 1.25, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, height: "100%" }}>
                     <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                       {t("По плану")}
                     </Typography>
@@ -1938,7 +1940,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Box>
                 </Grid>
                 <Grid size={{ xs: 6 }}>
-                  <Box sx={{ p: 1.25, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow, height: "100%" }}>
+                  <Box sx={{ p: 1.25, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, height: "100%" }}>
                     <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                       {t("По факту")}
                     </Typography>
@@ -1953,7 +1955,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       ) : (
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
                           {Number(cost.planned_materials || 0) > 0
-                            ? t("пока без ткани - учтётся после расхода")
+                            ? t("пока без ткани — учтётся после расхода")
                             : t("работа, расходы и выкройка")}
                         </Typography>
                       )
@@ -1978,13 +1980,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 >
                   <Typography variant="caption" sx={{ display: "block", fontWeight: 500, lineHeight: 1.35, minWidth: 0 }}>
                     {Number(cost.actual_duration_seconds || 0) > 0
-                      ? t("План часов не задан - в плане учтены только отработанные {{dur}}", {
+                      ? t("План часов не задан — в плане учтены только отработанные {{dur}}", {
                           dur: durationRu(cost.actual_duration_seconds),
                         })
-                      : t("План часов не задан - задайте плановые часы в параметрах изделия")}
+                      : t("План часов не задан — задайте плановые часы в параметрах изделия")}
                   </Typography>
                   {canEdit && (
                     <Button
+                      className="tap"
                       size="small"
                       variant="outlined"
                       onClick={() => {
@@ -2001,8 +2004,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         setEditOpen(true);
                       }}
                       sx={{
-                        height: 30,
-                        minHeight: 30,
+                        minHeight: 34,
                         px: 1.25,
                         fontSize: "0.75rem",
                         whiteSpace: "nowrap",
@@ -2010,7 +2012,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         border: "none",
                         bgcolor: theme.palette.background.paper,
                         color: theme.md3.onSurface,
-                        boxShadow: "0 1px 2px rgba(35, 28, 29, 0.08)",
+                        boxShadow: `0 1px 2px ${alpha(theme.md3.onSurface, 0.08)}`,
                         "&:hover": { bgcolor: theme.md3.surfaceContainer },
                       }}
                     >
@@ -2036,7 +2038,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                     </Typography>
                     <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 500, flexShrink: 0 }}>
-                      {l.total !== null ? money(l.total, cost.currency) : "-"}
+                      {l.total !== null ? money(l.total, cost.currency) : "—"}
                     </Typography>
                   </Stack>
                 ))}
@@ -2078,7 +2080,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
                         </Typography>
                         <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
-                          {l.total !== null ? money(l.total, cost.currency) : "-"}
+                          {l.total !== null ? money(l.total, cost.currency) : "—"}
                         </Typography>
                       </Stack>
                     ))}
@@ -2176,7 +2178,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         ) : null
                       }
                     >
-                      <ListItemText primary={ex.name} secondary={money(ex.amount, ex.currency)} />
+                      <ListItemText
+                        primary={ex.name}
+                        secondary={money(ex.amount, ex.currency)}
+                        slotProps={{ secondary: { className: "tabular-nums" } }}
+                      />
                     </ListItem>
                   ))}
                 </List>
@@ -2392,7 +2398,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               ) : (
                 <Stack spacing={1.25}>
                   {visibleJournal.map((j: AnyRec) => (
-                    <Box key={j.id} sx={{ p: 1.5, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow }}>
+                    <Box key={j.id} sx={{ p: 1.5, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow }}>
                       <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                         <Typography variant="caption" color="text.secondary">
                           {dateRu(j.created_at)}
@@ -2720,7 +2726,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <MenuItem value="">{t("Автоматически")}</MenuItem>
                       {activeCutsForConsume.map((c) => (
                         <MenuItem key={c.id} value={c.id}>
-                          {num(c.remaining_length_mm / 1000)} {t("м")} - {mmToCm(c.width_mm)} {t("см")}
+                          {num(c.remaining_length_mm / 1000)} {t("м")} × {mmToCm(c.width_mm)} {t("см")}
                         </MenuItem>
                       ))}
                     </Select>
@@ -3067,7 +3073,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })}
                   helperText={
                     outOfStock
-                      ? t("Нет в наличии - списание пропущено")
+                      ? t("Нет в наличии — списание пропущено")
                       : t("План {{qty}}, уже списано {{used}}", { qty: num(pm.planned_qty), used: num(consumedByPm[pm.id] || 0) })
                   }
                   slotProps={{ htmlInput: { inputMode: "decimal" } }}
@@ -3075,7 +3081,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 />
               );
             })}
-          <Box sx={{ p: 2, borderRadius: "14px", bgcolor: theme.md3.surfaceContainerLow }}>
+          <Box sx={{ p: 2, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow }}>
             <Stack spacing={0.75}>
               <Stack direction="row" justifyContent="space-between">
                 <Typography variant="body2" color="text.secondary">{t("Зафиксированное время")}</Typography>
@@ -3246,7 +3252,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           }
         >
           {activeOrdersForLinkQuery.isPending ? (
-            <Skeleton variant="rectangular" height={120} sx={{ borderRadius: 3 }} />
+            <Skeleton variant="rectangular" height={120} sx={{ borderRadius: "16px" }} />
           ) : (() => {
             const list = ((activeOrdersForLinkQuery.data?.items || []) as AnyRec[]).filter(
               (o) => !o.archived && !["issued", "cancelled"].includes(o.status),
@@ -3452,7 +3458,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       >
         {(patternsQuery.data || []).length === 0 ? (
           <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-            {t("Выкроек пока нет - создайте первую прямо сейчас.")}
+            {t("Выкроек пока нет — создайте первую прямо сейчас.")}
           </Typography>
         ) : (
           <Stack spacing={0.75}>

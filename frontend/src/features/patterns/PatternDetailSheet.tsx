@@ -102,7 +102,7 @@ export function PatternDetailSheet({
     >
       {q.isPending || !p ? (
         <Stack spacing={1.5}>
-          <Skeleton variant="rectangular" height={160} sx={{ borderRadius: 3 }} />
+          <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />
           <Skeleton width="60%" />
           <Skeleton width="40%" />
         </Stack>
@@ -129,7 +129,7 @@ export function PatternDetailSheet({
                   <Chip size="small" label={`${t("Шир.")} ${Math.round(p.recommended_width_mm / 10)} ${t("см")}`} sx={{ bgcolor: theme.md3.surfaceContainer }} />
                 )}
                 {p.purchase_cost != null && (
-                  <Chip size="small" label={money(p.purchase_cost)} sx={{ bgcolor: theme.md3.primaryContainer, color: theme.md3.onPrimaryContainer, fontWeight: 600 }} />
+                  <Chip size="small" label={money(p.purchase_cost)} sx={{ bgcolor: theme.md3.primaryContainer, color: theme.md3.onPrimaryContainer, fontWeight: 600, fontVariantNumeric: "tabular-nums" }} />
                 )}
               </Stack>
               {p.author && (
@@ -221,7 +221,7 @@ export function PatternDetailSheet({
                             {m.name}
                           </Typography>
                           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                            <Typography variant="caption" color="text.secondary">
+                            <Typography variant="caption" color="text.secondary" className="tabular-nums">
                               {t("Свободно")} {num(m.free_qty)} {t("м")}
                             </Typography>
                             <Typography

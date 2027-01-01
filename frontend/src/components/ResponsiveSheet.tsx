@@ -104,7 +104,7 @@ export function ResponsiveSheet({
         PaperProps={{
           sx: {
             width: "100%",
-            maxWidth: maxWidth === "md" ? 760 : 620,
+            maxWidth: maxWidth === "md" ? 760 : maxWidth === "xs" ? 440 : 620,
           },
         }}
         aria-labelledby={titleId}

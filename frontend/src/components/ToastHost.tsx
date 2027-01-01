@@ -3,7 +3,7 @@ import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Snackbar from "@mui/material/Snackbar";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useEffect, useRef, useState } from "react";
 
@@ -148,7 +148,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
                 minWidth: "auto",
                 px: 1,
                 flexShrink: 0,
-                "&:hover": { bgcolor: "rgba(255,255,255,0.08)" },
+                "&:hover": { bgcolor: alpha(calm ? theme.md3.onPrimaryContainer : inverseFg, 0.1) },
               }}
             >
               {current.actionLabel}
@@ -162,7 +162,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
             role={current.kind === "error" ? "alert" : "status"}
             sx={{
               width: "100%",
-              borderRadius: 3,
+              borderRadius: "12px",
               ...(calm && { bgcolor: theme.md3.primaryContainer, color: theme.md3.onPrimaryContainer }),
             }}
           >

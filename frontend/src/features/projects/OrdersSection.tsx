@@ -22,6 +22,7 @@ import CardContent from "@mui/material/CardContent";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import FormControl from "@mui/material/FormControl";
+import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import InputLabel from "@mui/material/InputLabel";
@@ -37,7 +38,7 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -460,8 +461,21 @@ export function OrdersSection({
         />
         {!isSmUp && (
           <>
-            <IconButton aria-label={t("Сортировка")} onClick={(e) => setSortAnchor(e.currentTarget)} sx={{ flexShrink: 0 }}>
-              <SwapVertIcon />
+            <IconButton
+              className="tap"
+              aria-label={t("Сортировка")}
+              onClick={(e) => setSortAnchor(e.currentTarget)}
+              sx={{
+                flexShrink: 0,
+                width: 40,
+                height: 40,
+                minWidth: 40,
+                minHeight: 40,
+                border: `1px solid ${theme.md3.outlineVariant}`,
+                bgcolor: theme.palette.background.paper,
+              }}
+            >
+              <SwapVertIcon fontSize="small" />
             </IconButton>
             <Menu anchorEl={sortAnchor} open={!!sortAnchor} onClose={() => setSortAnchor(null)}>
               {([["deadline", t("orders.sortDeadline")], ["created_desc", t("Сначала новые")]] as const).map(([k, label]) => (
@@ -496,12 +510,14 @@ export function OrdersSection({
       <Box
         sx={{
           display: "flex",
-          gap: { xs: 0.5, sm: 0.75 },
-          flexWrap: "wrap",
+          width: "100%",
+          gap: 0.75,
+          flexWrap: { xs: "nowrap", sm: "wrap" },
           pb: 0.25,
           "& .MuiChip-root": {
             height: 36,
             fontSize: { xs: "0.75rem", sm: "0.8125rem" },
+            flex: { xs: "1 0 auto", sm: "0 0 auto" },
           },
           "& .MuiChip-label": {
             px: { xs: 1, sm: 1.5 },
@@ -517,7 +533,7 @@ export function OrdersSection({
             setStatus("");
             setSpecialFilter("");
           }}
-          sx={{ flexShrink: 0 }}
+          sx={{ flexShrink: { sm: 0 } }}
         />
         <Chip
           label={t("Просроченные")}
@@ -528,7 +544,7 @@ export function OrdersSection({
             setStatus("");
             setSpecialFilter(specialFilter === "overdue" ? "" : "overdue");
           }}
-          sx={{ flexShrink: 0 }}
+          sx={{ flexShrink: { sm: 0 } }}
         />
         <Chip
           label={t("Без изделия")}
@@ -539,7 +555,7 @@ export function OrdersSection({
             setStatus("");
             setSpecialFilter(specialFilter === "unplanned" ? "" : "unplanned");
           }}
-          sx={{ flexShrink: 0 }}
+          sx={{ flexShrink: { sm: 0 } }}
         />
         {isSmUp ? (
           <>
@@ -585,7 +601,12 @@ export function OrdersSection({
             onClick={() => setStatusSheetOpen(true)}
             onDelete={() => setStatusSheetOpen(true)}
             deleteIcon={<ExpandMoreIcon fontSize="small" />}
-            sx={{ flexShrink: 0, "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16 } }}
+            sx={{
+              flex: "1 1 auto !important",
+              minWidth: 0,
+              "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis", pr: 0.75 },
+              "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16, flexShrink: 0 },
+            }}
           />
         )}
       </Box>
@@ -625,7 +646,7 @@ export function OrdersSection({
           }
         />
       ) : (
-        <Stack spacing={1.5}>
+        <Grid container spacing={1.5}>
           {shown.map((o) => {
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
@@ -636,16 +657,27 @@ export function OrdersSection({
             const tgUrl = buildTelegramUrl(String(o.contact || ""));
 
             return (
-              <Card
-                key={o.id}
-                id={`order-card-${o.id}`}
-                sx={
-                  highlightedOrderId === o.id
-                    ? { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 }
-                    : undefined
-                }
-              >
-                <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>
+              <Grid key={o.id} size={{ xs: 12, lg: 6 }}>
+                <Card
+                  id={`order-card-${o.id}`}
+                  sx={{
+                    height: "100%",
+                    display: "flex",
+                    flexDirection: "column",
+                    ...(highlightedOrderId === o.id
+                      ? { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: 2 }
+                      : {}),
+                  }}
+                >
+                  <CardContent
+                    sx={{
+                      p: { xs: 1.75, sm: 2 },
+                      "&:last-child": { pb: { xs: 1.75, sm: 2 } },
+                      flex: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                    }}
+                  >
                   {/* Шапка карточки */}
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -725,9 +757,9 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в WhatsApp")}
-                                sx={{ width: 36, height: 36, my: -0.75, color: theme.md3.success }}
+                                sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32, my: -0.5, color: theme.md3.success }}
                               >
-                                <ChatOutlinedIcon sx={{ fontSize: 18 }} />
+                                <ChatOutlinedIcon sx={{ fontSize: 17 }} />
                               </IconButton>
                             )}
                             {tgUrl && !waUrl && (
@@ -738,16 +770,16 @@ export function OrdersSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 aria-label={t("Написать в Telegram")}
-                                sx={{ width: 36, height: 36, my: -0.75, color: theme.palette.primary.main }}
+                                sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32, my: -0.5, color: theme.palette.primary.main }}
                               >
-                                <SendOutlinedIcon sx={{ fontSize: 18 }} />
+                                <SendOutlinedIcon sx={{ fontSize: 17 }} />
                               </IconButton>
                             )}
                           </Stack>
                         )}
                       </Stack>
                       {o.description && (
-                        <Typography variant="body2" color="text.secondary" noWrap={!isSmUp} sx={{ mt: 0.2 }}>
+                        <Typography variant="body2" color="text.secondary" noWrap={!isSmUp} sx={{ mt: 0.25 }}>
                           {o.description}
                         </Typography>
                       )}
@@ -756,13 +788,14 @@ export function OrdersSection({
                       aria-label={t("Действия")}
                       onClick={(e) => setOrderMenu({ anchor: e.currentTarget, order: o })}
                       size="small"
+                      sx={{ mt: -0.5, mr: -0.75, flexShrink: 0 }}
                     >
                       <MoreVertIcon fontSize="small" />
                     </IconButton>
                   </Stack>
 
                   {/* Статус и срок: рабочий статус всегда отдельно от метки срока */}
-                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: { xs: 1.25, sm: 1 } }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
                     <Chip
                       size="small"
                       clickable={!o.archived}
@@ -771,7 +804,8 @@ export function OrdersSection({
                       deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
                       onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                       sx={{
-                        height: 30,
+                        height: 26,
+                        fontSize: "0.75rem",
                         bgcolor: theme.md3.surfaceContainer,
                         "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.25 },
                       }}
@@ -779,25 +813,27 @@ export function OrdersSection({
                     {isOverdue(o) ? (
                       <Chip
                         size="small"
-                        icon={<CalendarTodayOutlinedIcon sx={{ fontSize: "12px !important", color: `${theme.md3.onErrorContainer} !important` }} />}
-                        label={`${t("orders.overdue")}${o.deadline ? ` - ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
+                        label={`${t("orders.overdue")}${o.deadline ? ` · ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 30,
+                          height: 26,
+                          fontSize: "0.75rem",
                           bgcolor: theme.md3.errorContainer,
                           color: theme.md3.onErrorContainer,
                           fontWeight: 600,
+                          fontVariantNumeric: "tabular-nums",
                         }}
                       />
                     ) : isDueSoon(o) ? (
                       <Chip
                         size="small"
-                        icon={<CalendarTodayOutlinedIcon sx={{ fontSize: "12px !important", color: `${theme.md3.onWarningContainer} !important` }} />}
-                        label={`${t("orders.dueSoon")}${o.deadline ? ` - ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
+                        label={`${t("orders.dueSoon")}${o.deadline ? ` · ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 30,
+                          height: 26,
+                          fontSize: "0.75rem",
                           bgcolor: theme.md3.warningContainer,
                           color: theme.md3.onWarningContainer,
                           fontWeight: 600,
+                          fontVariantNumeric: "tabular-nums",
                         }}
                       />
                     ) : o.deadline ? (
@@ -817,47 +853,31 @@ export function OrdersSection({
                     ) : null}
                   </Stack>
 
-                  {/* Деньги одной строкой: цена, оплачено и прибыль открываются по кнопке */}
-                  {o.total_price != null && (
-                    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mt: 1.5 }}>
-                      <Typography variant="body2" color="text.secondary" className="tabular-nums" sx={{ minWidth: 0 }}>
-                        {Number(o.balance_due) > 0 ? t("Долг") : t("orders.prepaymentLabel")}{" "}
-                        <Box component="span" sx={{ fontWeight: 700, fontSize: "1rem", color: "text.primary", whiteSpace: "nowrap" }}>
-                          {money(Number(o.balance_due) > 0 ? o.balance_due : o.prepayment || 0, ordCur)}
-                        </Box>
-                        {Number(o.balance_due) > 0 && Number(o.prepayment || 0) > 0 && (
-                          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                            {" "}{t("из {{sum}}", { sum: money(o.total_price, ordCur) })}
-                          </Box>
-                        )}
-                      </Typography>
-                      {hasBalance && (
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          onClick={() => openMoney(o)}
-                          sx={{ minHeight: 40, flexShrink: 0, whiteSpace: "nowrap" }}
-                        >
-                          {t("Оплата")}
-                        </Button>
-                      )}
-                    </Stack>
-                  )}
-
+                  {/* Изделие(я) сразу под статусом и сроком */}
                   {activeOrder && orderProjects.length === 0 && (
                     <Button
                       size="small"
                       variant="text"
-                      startIcon={<ContentCutOutlinedIcon />}
+                      className="tap"
+                      startIcon={<ContentCutOutlinedIcon sx={{ fontSize: "15px !important" }} />}
                       onClick={() => openCreateProject(o)}
-                      sx={{ mt: 0.5, ml: -1, minHeight: 40, whiteSpace: "nowrap" }}
+                      sx={{
+                        mt: 0.75,
+                        px: 0,
+                        py: 0,
+                        minHeight: 32,
+                        minWidth: 0,
+                        alignSelf: "flex-start",
+                        fontSize: "0.8125rem",
+                        whiteSpace: "nowrap",
+                      }}
                     >
                       {t("Привязать изделие")}
                     </Button>
                   )}
 
                   {orderProjects.length > 0 && (
-                    <Stack sx={{ mt: 0.5 }}>
+                    <Stack spacing={0.25} sx={{ mt: 1 }}>
                       {orderProjects.map((p: AnyRec) => {
                         const open = activeOrder && !["completed", "cancelled", "archived"].includes(p.status);
                         const several = orderProjects.length > 1;
@@ -866,11 +886,12 @@ export function OrdersSection({
                             <Box
                               component="button"
                               type="button"
+                              className="tap"
                               onClick={() => void navigate({ to: "/projects/$id", params: { id: p.project_id } })}
                               sx={{
                                 flex: 1,
                                 minWidth: 0,
-                                minHeight: 40,
+                                minHeight: 32,
                                 border: 0,
                                 p: 0,
                                 bgcolor: "transparent",
@@ -878,16 +899,16 @@ export function OrdersSection({
                                 fontFamily: "inherit",
                                 display: "flex",
                                 alignItems: "center",
-                                gap: 1,
+                                gap: 0.75,
                                 textAlign: "left",
                                 cursor: "pointer",
                               }}
                             >
-                              <ContentCutOutlinedIcon sx={{ fontSize: 18, flexShrink: 0, color: "text.secondary" }} />
+                              <ContentCutOutlinedIcon sx={{ fontSize: 15, flexShrink: 0, color: "text.secondary" }} />
                               <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
                                 {p.name}
                               </Typography>
-                              {!(several && open) && <ChevronRightIcon sx={{ fontSize: 18, flexShrink: 0, color: "text.secondary" }} />}
+                              {!(several && open) && <ChevronRightIcon sx={{ fontSize: 16, flexShrink: 0, color: "text.secondary" }} />}
                             </Box>
                             {/* Выбор текущего изделия нужен, только когда их в заказе несколько */}
                             {several && open && p.is_current ? (
@@ -912,11 +933,47 @@ export function OrdersSection({
                       })}
                     </Stack>
                   )}
+
+                  {/* Деньги одной строкой внизу карточки */}
+                  {o.total_price != null && (
+                    <Box sx={{ mt: "auto", pt: 1.25 }}>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        justifyContent="space-between"
+                        spacing={1}
+                        sx={{ pt: 1.25, borderTop: `1px solid ${alpha(theme.md3.outlineVariant, 0.45)}` }}
+                      >
+                        <Typography variant="body2" color="text.secondary" className="tabular-nums" sx={{ minWidth: 0 }}>
+                          {Number(o.balance_due) > 0 ? t("Долг") : t("orders.prepaymentLabel")}{" "}
+                          <Box component="span" sx={{ fontWeight: 700, fontSize: "0.9375rem", color: "text.primary", whiteSpace: "nowrap" }}>
+                            {money(Number(o.balance_due) > 0 ? o.balance_due : o.prepayment || 0, ordCur)}
+                          </Box>
+                          {Number(o.balance_due) > 0 && Number(o.prepayment || 0) > 0 && (
+                            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                              {" "}{t("из {{sum}}", { sum: money(o.total_price, ordCur) })}
+                            </Box>
+                          )}
+                        </Typography>
+                        {hasBalance && (
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={() => openMoney(o)}
+                            sx={{ minHeight: 34, px: 1.75, fontSize: "0.8125rem", flexShrink: 0, whiteSpace: "nowrap" }}
+                          >
+                            {t("Оплата")}
+                          </Button>
+                        )}
+                      </Stack>
+                    </Box>
+                  )}
                 </CardContent>
               </Card>
+            </Grid>
             );
           })}
-        </Stack>
+        </Grid>
       )}
 
       {/* Мобильный выбор статуса заказа в компактной шторке */}
@@ -945,7 +1002,7 @@ export function OrdersSection({
                     setStatus(opt.key);
                     setStatusSheetOpen(false);
                   }}
-                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: "12px" }}
                 >
                   {opt.label}
                 </Button>
@@ -997,6 +1054,7 @@ export function OrdersSection({
                 <>
                   <Stack direction="row" spacing={1} alignItems="flex-start">
                     <TextField
+                      size="small"
                       label={t("orders.partialAmount")}
                       value={partialAmount}
                       onChange={(e) => {
@@ -1011,7 +1069,7 @@ export function OrdersSection({
                     <Button
                       variant="contained"
                       disabled={payPartial.isPending}
-                      sx={{ height: 56, whiteSpace: "nowrap" }}
+                      sx={{ height: 40, minHeight: 40, whiteSpace: "nowrap" }}
                       onClick={() => {
                         const amt = parseDecimal(partialAmount);
                         if (amt === null || amt <= 0) {
@@ -1436,7 +1494,7 @@ export function OrdersSection({
                         </Typography>
                         <Typography variant="caption" color="text.secondary">
                           {PROJECT_STATUSES[p.status] || p.status}
-                          {disabledElsewhere ? ` - ${t("orders.inAnotherOrder")}` : ""}
+                          {disabledElsewhere ? ` — ${t("orders.inAnotherOrder")}` : ""}
                         </Typography>
                       </Box>
                       {isCurrent ? (
@@ -1606,7 +1664,7 @@ export function OrdersSection({
                       toastError(e, t("common.error"));
                     }
                   }}
-                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: 3 }}
+                  sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: "12px" }}
                 >
                   {v}
                 </Button>

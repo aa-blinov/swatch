@@ -230,7 +230,7 @@ export function PatternFormSheet({
               flex: 1,
               minWidth: 0,
               p: 1.25,
-              borderRadius: "14px",
+              borderRadius: "12px",
               bgcolor: theme.md3.surfaceContainerLow,
               border: `1px dashed ${shownCoverUrl ? theme.palette.primary.main : theme.md3.outlineVariant}`,
               display: "flex",
@@ -296,7 +296,7 @@ export function PatternFormSheet({
               flex: 1,
               minWidth: 0,
               p: 1.25,
-              borderRadius: "14px",
+              borderRadius: "12px",
               bgcolor: theme.md3.surfaceContainerLow,
               border: `1px dashed ${(pdfFile || existingPdfUrl) ? theme.palette.primary.main : theme.md3.outlineVariant}`,
               display: "flex",
@@ -396,7 +396,7 @@ export function PatternFormSheet({
           elevation={0}
           sx={{
             bgcolor: theme.md3.surfaceContainerLow,
-            borderRadius: "14px !important",
+            borderRadius: "12px !important",
             "&::before": { display: "none" },
           }}
         >
