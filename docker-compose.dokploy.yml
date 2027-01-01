@@ -1,4 +1,4 @@
-# Swatch («Мастерская Анастасии Сомовой») на Dokploy (vps-672dd6bc, studio.blinov.monster).
+# Swatch («Лапка») на Dokploy (vps-672dd6bc, lapka.blinov.monster).
 # Порты БД наружу НЕ публикуются; db и backup остаются строго в swatch-internal.
 # backend использует swatch-egress только для исходящих запросов (Pinterest, SMTP); HTTP-вход идёт через frontend в dokploy-network.
 # Выкатка без простоя идёт цепочкой команд, она задана в Dokploy и описана в docs/release.md.
@@ -39,7 +39,7 @@ services:
       OFFSITE_BACKUP_BUCKET: ${OFFSITE_BACKUP_BUCKET:-swatch-backups}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
-      APP_BASE_URL: ${APP_BASE_URL:-https://studio.blinov.monster}
+      APP_BASE_URL: ${APP_BASE_URL:-https://lapka.blinov.monster}
       PINTEREST_CLIENT_ID: ${PINTEREST_CLIENT_ID:-}
       PINTEREST_CLIENT_SECRET: ${PINTEREST_CLIENT_SECRET:-}
       PINTEREST_REDIRECT_URI: ${PINTEREST_REDIRECT_URI:-}
