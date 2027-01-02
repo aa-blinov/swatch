@@ -6,6 +6,7 @@ import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
+import RestoreFromTrashOutlinedIcon from "@mui/icons-material/RestoreFromTrashOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -53,6 +54,7 @@ import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { apiUrl } from "../../platform";
+import { statusColors } from "../../lib/statusColors";
 
 const OrdersSection = lazyNow(() => import("./OrdersSection").then((m) => m.OrdersSection));
 // Сразу вместе со страницей: вкладка «Заказы» должна открываться без паузы
@@ -328,7 +330,7 @@ export function ProjectsPage() {
                     />
                   ))}
                 <Chip
-                  icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+                  icon={<ArchiveOutlinedIcon />}
                   label={t("Архив")}
                   clickable
                   color={archived ? "primary" : "default"}
@@ -385,7 +387,7 @@ export function ProjectsPage() {
                     flex: "1 1 auto !important",
                     minWidth: 0,
                     "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis", pr: 0.75 },
-                    "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16, flexShrink: 0 },
+                    "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, flexShrink: 0 },
                   }}
                 />
               </>
@@ -433,7 +435,7 @@ export function ProjectsPage() {
                     {t("Сбросить")}
                   </Button>
                 ) : (
-                  <Button variant="contained" onClick={() => setAddOpen(true)}>
+                  <Button variant="contained" startIcon={<ContentCutOutlinedIcon />} onClick={() => setAddOpen(true)}>
                     {t("Создать изделие")}
                   </Button>
                 )
@@ -452,22 +454,10 @@ export function ProjectsPage() {
                       setStatusProject(p);
                     }}
                     sx={{
-                      height: 22,
+                      height: 20,
                       fontSize: "0.6875rem",
-                      fontWeight: 600,
                       flexShrink: 0,
-                      bgcolor:
-                        p.status === "completed"
-                          ? theme.md3.successContainer
-                          : p.status === "in_progress"
-                            ? theme.md3.primaryContainer
-                            : theme.md3.surfaceContainer,
-                      color:
-                        p.status === "completed"
-                          ? theme.md3.onSuccessContainer
-                          : p.status === "in_progress"
-                            ? theme.md3.onPrimaryContainer
-                            : theme.md3.onSurface,
+                      ...statusColors(theme, p.status),
                     }}
                   />
                 );
@@ -655,7 +645,7 @@ export function ProjectsPage() {
           }}
         >
           <ListItemIcon>
-            <ArchiveOutlinedIcon fontSize="small" />
+                {(cardMenu ? cardMenu.project.archived : archived) ? <RestoreFromTrashOutlinedIcon fontSize="small" /> : <ArchiveOutlinedIcon fontSize="small" />}
           </ListItemIcon>
           <ListItemText>
             {/* Пока меню закрывается, cardMenu уже пуст: подпись берём по фильтру */}

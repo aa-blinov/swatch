@@ -64,7 +64,7 @@ export function PickMark({ picked, id }: { picked: string[] | null; id: string }
           fontSize: 32, // ровно закрывает кнопку «⋮» под собой
           borderRadius: "50%",
           color: on ? theme.palette.primary.main : theme.md3.outline,
-          bgcolor: "#fff",
+          bgcolor: "background.paper",
         }}
       />
     </Box>

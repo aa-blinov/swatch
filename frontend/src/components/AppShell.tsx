@@ -548,7 +548,7 @@ export function AppShell() {
               fontWeight: 500,
             }}
           >
-            <WifiOffIcon sx={{ fontSize: 15 }} />
+            <WifiOffIcon sx={{ fontSize: 16 }} />
             <span>{t("Нет сети")}</span>
           </Box>
         )}

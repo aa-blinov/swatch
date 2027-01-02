@@ -1,4 +1,4 @@
-import { alpha, createTheme, type Theme } from "@mui/material/styles";
+import { alpha, createTheme, darken, type Theme } from "@mui/material/styles";
 
 import type { Md3Palette, Md3Tokens } from "./dynamicPalette";
 import { PRESET_PALETTES } from "./presetPalettes";
@@ -63,12 +63,23 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
     md3,
     palette: {
       mode: dark ? "dark" : "light",
-      primary: { main: primaryMain, contrastText: onPrimary, light: primaryLight, dark: primaryDark },
+      // dark это цвет кнопки под курсором, в тёмной теме он обязан остаться светлым
+      primary: { main: primaryMain, contrastText: onPrimary, light: primaryLight, dark: light ? primaryDark : darken(primaryMain, 0.12) },
       secondary: { main: secondaryMain, contrastText: onSecondary },
-      error: { main: errorMain, contrastText: onError },
+      error: { main: errorMain, contrastText: onError, dark: darken(errorMain, 0.12) },
       success: { main: md3.success, contrastText: md3.onSuccess },
       // Свой синий MUI не из нашей палитры
       info: { main: primaryMain, contrastText: onPrimary },
+      warning: { main: md3.onWarningContainer, contrastText: md3.warningContainer },
+      // Значки, наведение и недоступные кнопки тоже из палитры, у MUI там чистый чёрный и белый
+      action: {
+        active: md3.onSurfaceVariant,
+        hover: alpha(md3.onSurface, 0.06),
+        selected: alpha(md3.onSurface, 0.1),
+        focus: alpha(md3.onSurface, 0.1),
+        disabled: alpha(md3.onSurface, 0.38),
+        disabledBackground: alpha(md3.onSurface, 0.12),
+      },
       background: { default: canvasBg, paper: paperBg },
       text: { primary: md3.onSurface, secondary: md3.onSurfaceVariant },
       divider: md3.outlineVariant,
@@ -95,6 +106,11 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
         styleOverrides: {
           // По умолчанию MUI прижимает значок и крестик к верху, и они не на одной линии с текстом
           root: { alignItems: "center", borderRadius: 12 },
+          icon: { fontSize: 20, color: "inherit !important", opacity: 1 },
+          standardInfo: { backgroundColor: md3.surfaceContainer, color: md3.onSurface },
+          standardSuccess: { backgroundColor: md3.successContainer, color: md3.onSuccessContainer },
+          standardWarning: { backgroundColor: md3.warningContainer, color: md3.onWarningContainer },
+          standardError: { backgroundColor: md3.errorContainer, color: md3.onErrorContainer },
           action: { alignItems: "center", paddingTop: 0 },
         },
       },
@@ -178,6 +194,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             fontSize: "0.875rem",
           },
           sizeLarge: { fontSize: "1rem" },
+          // Значок в маленькой кнопке 18, в остальных 20
+          startIcon: ({ ownerState }) => ({ "& > *:nth-of-type(1)": { fontSize: ownerState.size === "small" ? 18 : 20 } }),
           outlined: light
             ? {
                 borderColor: "transparent",
@@ -239,6 +257,8 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
             fontWeight: 500,
             fontSize: "var(--sw-chip-font)", // на телефоне мельче, как и вкладки
             height: 36,
+            "& .MuiChip-icon": { fontSize: 16, color: "inherit" },
+            "& .MuiChip-deleteIcon, & .MuiChip-deleteIcon:hover": { fontSize: 16, color: "inherit" },
             // Рисуем чип маленьким, а нажать на него можно по высоте пальца
             "&.MuiChip-clickable::after": {
               content: '""',
@@ -313,9 +333,14 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
         },
       },
-      MuiSwitch: { styleOverrides: { track: { borderRadius: 999 } } },
+      MuiSwitch: {
+        styleOverrides: {
+          track: { borderRadius: 999, backgroundColor: md3.outline },
+          switchBase: { color: light ? paperBg : md3.onSurface },
+        },
+      },
       MuiTooltip: { styleOverrides: { tooltip: { borderRadius: 8 } } },
-      MuiLinearProgress: { styleOverrides: { root: { borderRadius: 999 }, bar: { borderRadius: 999 } } },
+      MuiLinearProgress: { styleOverrides: { root: { borderRadius: 999, backgroundColor: md3.surfaceContainerHigh }, bar: { borderRadius: 999 } } },
       MuiDrawer: {
         styleOverrides: {
           paper: {

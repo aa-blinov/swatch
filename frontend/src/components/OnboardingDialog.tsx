@@ -290,7 +290,7 @@ export function OnboardingDialog({
                       minHeight: 36,
                       fontWeight: 600,
                       "&.Mui-selected": {
-                        bgcolor: theme.palette.mode === "light" ? "#FFFFFF" : theme.md3.surfaceContainerHigh,
+                        bgcolor: theme.palette.mode === "light" ? theme.palette.background.paper : theme.md3.surfaceContainerHigh,
                         color: theme.md3.onSurface,
                       },
                     },

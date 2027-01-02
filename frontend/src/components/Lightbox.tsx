@@ -14,6 +14,7 @@ import { useTranslation } from "../lib/i18n";
 
 import { deriveThumbUrl, isImageReady, markImageReady, preloadImageBatch } from "../lib/imagePreload";
 import { apiUrl } from "../platform";
+import { onDark } from "../theme/overlay";
 
 const SLIDE_MS = 260;
 const DISMISS_MS = 160;
@@ -484,7 +485,7 @@ export function Lightbox({
           p: 1.5,
         }}
       >
-        <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.75)", pl: 1 }}>
+        <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.85)", pl: 1 }}>
           {safeIdx + 1} / {Math.max(totalCount ?? images.length, images.length)}
         </Typography>
         <Stack ref={controlsRef} direction="row" spacing={0.75} alignItems="center">
@@ -497,7 +498,7 @@ export function Lightbox({
                 return next;
               })
             }
-            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+            sx={onDark}
           >
             <RemoveIcon />
           </IconButton>
@@ -510,14 +511,14 @@ export function Lightbox({
                 return next;
               })
             }
-            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+            sx={onDark}
           >
             <AddIcon />
           </IconButton>
           <IconButton
             onClick={onClose}
             aria-label={t("lightbox.closeView")}
-            sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.1)" }}
+            sx={onDark}
           >
             <CloseIcon />
           </IconButton>

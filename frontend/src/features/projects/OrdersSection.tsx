@@ -575,7 +575,7 @@ export function OrdersSection({
               />
             ))}
             <Chip
-              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+              icon={<ArchiveOutlinedIcon />}
               label={t("orders.archiveFilter")}
               clickable
               color={!specialFilter && archivedView ? "primary" : "default"}
@@ -606,7 +606,7 @@ export function OrdersSection({
               flex: "1 1 auto !important",
               minWidth: 0,
               "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis", pr: 0.75 },
-              "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, fontSize: 16, flexShrink: 0 },
+              "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, flexShrink: 0 },
             }}
           />
         )}
@@ -730,7 +730,7 @@ export function OrdersSection({
                           {o.client_has_measurements && (
                             <StraightenOutlinedIcon
                               aria-label={t("Есть мерки")}
-                              sx={{ fontSize: 15, color: theme.palette.primary.main, flexShrink: 0 }}
+                              sx={{ fontSize: 16, color: theme.palette.primary.main, flexShrink: 0 }}
                             />
                           )}
                         </Box>
@@ -762,7 +762,7 @@ export function OrdersSection({
                                 aria-label={t("Написать в WhatsApp")}
                                 sx={{ width: 36, height: 36, minWidth: 36, minHeight: 36, my: -0.5, color: theme.md3.success }}
                               >
-                                <ChatOutlinedIcon sx={{ fontSize: 17 }} />
+                                <ChatOutlinedIcon fontSize="small" />
                               </IconButton>
                             )}
                             {tgUrl && !waUrl && (
@@ -775,7 +775,7 @@ export function OrdersSection({
                                 aria-label={t("Написать в Telegram")}
                                 sx={{ width: 36, height: 36, minWidth: 36, minHeight: 36, my: -0.5, color: theme.palette.primary.main }}
                               >
-                                <SendOutlinedIcon sx={{ fontSize: 17 }} />
+                                <SendOutlinedIcon fontSize="small" />
                               </IconButton>
                             )}
                           </Stack>
@@ -804,11 +804,9 @@ export function OrdersSection({
                       clickable={!o.archived}
                       onClick={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                       label={ORDER_STATUSES[o.status] || o.status}
-                      deleteIcon={!o.archived ? <ExpandMoreIcon sx={{ fontSize: 14 }} /> : undefined}
+                      deleteIcon={!o.archived ? <ExpandMoreIcon /> : undefined}
                       onDelete={!o.archived ? () => setQuickStatusOrder(o) : undefined}
                       sx={{
-                        height: 26,
-                        fontSize: "0.75rem",
                         bgcolor: theme.md3.surfaceContainer,
                         "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.25 },
                       }}
@@ -818,8 +816,6 @@ export function OrdersSection({
                         size="small"
                         label={`${t("orders.overdue")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 26,
-                          fontSize: "0.75rem",
                           bgcolor: theme.md3.errorContainer,
                           color: theme.md3.onErrorContainer,
                           fontWeight: 600,
@@ -831,8 +827,6 @@ export function OrdersSection({
                         size="small"
                         label={`${t("orders.dueSoon")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
-                          height: 26,
-                          fontSize: "0.75rem",
                           bgcolor: theme.md3.warningContainer,
                           color: theme.md3.onWarningContainer,
                           fontWeight: 600,
@@ -850,7 +844,7 @@ export function OrdersSection({
                           color: "text.secondary",
                         }}
                       >
-                        <CalendarTodayOutlinedIcon sx={{ fontSize: 12 }} />
+                        <CalendarTodayOutlinedIcon sx={{ fontSize: 14 }} />
                         {dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
                       </Typography>
                     ) : null}
@@ -862,7 +856,7 @@ export function OrdersSection({
                       size="small"
                       variant="text"
                       className="tap"
-                      startIcon={<ContentCutOutlinedIcon sx={{ fontSize: "15px !important" }} />}
+                      startIcon={<ContentCutOutlinedIcon />}
                       onClick={() => openCreateProject(o)}
                       sx={{
                         mt: 0.75,
@@ -906,7 +900,7 @@ export function OrdersSection({
                                 cursor: "pointer",
                               }}
                             >
-                              <ContentCutOutlinedIcon sx={{ fontSize: 15, flexShrink: 0, color: "text.secondary" }} />
+                              <ContentCutOutlinedIcon sx={{ fontSize: 16, flexShrink: 0, color: "text.secondary" }} />
                               <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
                                 {p.name}
                               </Typography>

@@ -40,3 +40,25 @@ it("отступы только по сетке", () => {
   expect(found.length).toBeGreaterThan(500);
   expect(found.filter(([v]) => !scale.has(Number(v)) && !(Number(v) > 3.5 && Number.isInteger(Number(v)))).map(([, where]) => where)).toEqual([]);
 });
+
+it("цвета только из палитры", () => {
+  // Темы, просмотр фото, логотип и заставка рисуются своими цветами. #000 в маске и тени это не цвет, а прозрачность
+  const own = /(presetPalettes|dynamicPalette|md3|overlay|LogoMark|BrandLoader|Lightbox)\.tsx?$|\.css$/;
+  const bad = Object.entries(files)
+    .filter(([file]) => !own.test(file))
+    .flatMap(([file, src]) =>
+      src
+        .split("\n")
+        .filter((l) => /(?:color|Color|background)\w*["']?\s*[:=].*(?:["'`]#[0-9a-f]{3,8}\b|rgba?\()/i.test(l) && !/mask|shadow/i.test(l))
+        .map((l) => `${file}: ${l.trim()}`),
+    );
+  expect(bad).toEqual([]);
+});
+
+it("значки только из шкалы", () => {
+  // 14 рядом с мелкой подписью, 16 в чипах, 18 и 20 в кнопках и меню, 24 сами по себе, 32 и 40 крупные
+  const scale = new Set(["14", "16", "18", "20", "24", "32", "40"]);
+  const found = collect("fontSize", "(?:^|[:\\s\"])(\\d+)(?=px|\\s*[,}]|$)");
+  expect(found.length).toBeGreaterThan(8);
+  expect(found.filter(([v]) => !scale.has(v)).map(([, where]) => where)).toEqual([]);
+});

@@ -65,6 +65,7 @@ import { fromList } from "../../lib/fromList";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { CategorySelectPair } from "./QuickMaterialDialog";
+import { PHOTO_DIM, onDark } from "../../theme/overlay";
 
 export function MaterialDetailPage({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -368,8 +369,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
           >
             {t("Изменить")}
           </Button>
-          <IconButton size="small" aria-label={t("Действия")} onClick={(e) => setMenuAnchor(e.currentTarget)}>
-            <MoreVertIcon fontSize="small" />
+          <IconButton aria-label={t("Действия")} onClick={(e) => setMenuAnchor(e.currentTarget)}>
+            <MoreVertIcon />
           </IconButton>
           <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
             <MenuItem
@@ -404,9 +405,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   setMenuAnchor(null);
                   void handleToggleArchive(true, true);
                 }}
-                sx={{ color: "error.main" }}
               >
-                <ListItemIcon sx={{ color: "error.main" }}>
+                <ListItemIcon>
                   <ArchiveOutlinedIcon fontSize="small" />
                 </ListItemIcon>
                 <ListItemText>{t("Архивировать материал")}</ListItemText>
@@ -473,7 +473,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   {((m.colors || []).length > 0 || (m.tags || []).length > 0) && (
                     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.75 }}>
                       {(m.colors || []).map((c: string) => (
-                        <Chip key={`c-${c}`} size="small" label={c} sx={{ height: 22, bgcolor: theme.md3.surfaceContainer }} />
+                        <Chip key={`c-${c}`} size="small" label={c} sx={{ bgcolor: theme.md3.surfaceContainer }} />
                       ))}
                       {(m.tags || []).map((tag: string) => (
                         <Chip key={`t-${tag}`} size="small" label={`#${tag}`} sx={{ height: 22 }} />
@@ -526,7 +526,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       sx={{
                         position: "absolute",
                         inset: 0,
-                        bgcolor: "rgba(0,0,0,0.45)",
+                        bgcolor: PHOTO_DIM,
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
@@ -537,7 +537,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         thickness={4.5}
                         variant={pp.phase === "processing" ? "indeterminate" : "determinate"}
                         value={pp.percent}
-                        sx={{ color: "#fff" }}
+                        sx={{ color: "common.white" }}
                       />
                     </Box>
                   </Box>
@@ -710,7 +710,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         sx={{
                           position: "absolute",
                           inset: 0,
-                          bgcolor: "rgba(0,0,0,0.45)",
+                          bgcolor: PHOTO_DIM,
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
@@ -721,7 +721,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                           thickness={4.5}
                           variant={pp.phase === "processing" ? "indeterminate" : "determinate"}
                           value={pp.percent}
-                          sx={{ color: "#fff" }}
+                          sx={{ color: "common.white" }}
                         />
                       </Box>
                     </Box>
@@ -1629,7 +1629,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   invalidate();
                   setLightbox(lightbox - 1);
                 }}
-                sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
+                sx={onDark}
               >
                 <ChevronLeftIcon />
               </IconButton>
@@ -1671,12 +1671,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     },
                   });
                 }}
-                sx={{
-                  color: "#fff",
-                  bgcolor: "rgba(255,255,255,0.16)",
-                  borderColor: "rgba(255,255,255,0.45)",
-                  "&:hover": { borderColor: "#fff", bgcolor: "rgba(255,255,255,0.24)" },
-                }}
+                sx={onDark}
               >
                 {t("Удалить")}
               </Button>
@@ -1692,7 +1687,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   invalidate();
                   setLightbox(lightbox + 1);
                 }}
-                sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.12)" }}
+                sx={onDark}
               >
                 <ChevronRightIcon />
               </IconButton>

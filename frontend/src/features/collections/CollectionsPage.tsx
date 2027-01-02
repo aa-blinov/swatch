@@ -17,7 +17,7 @@ import NotesIcon from "@mui/icons-material/Notes";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PhotoCameraOutlinedIcon from "@mui/icons-material/PhotoCameraOutlined";
 import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
-import RefreshIcon from "@mui/icons-material/Refresh";
+import TuneIcon from "@mui/icons-material/Tune";
 import SearchIcon from "@mui/icons-material/Search";
 import SyncIcon from "@mui/icons-material/Sync";
 import TextureOutlinedIcon from "@mui/icons-material/TextureOutlined";
@@ -73,6 +73,7 @@ import { MoveIdeaItemSheet, type MoveItem } from "./MoveIdeaItemSheet";
 import { PinterestBoardsSheet } from "./PinterestBoardsSheet";
 import { syncPinterestLinkLoop } from "./PinterestIntegrationPanel";
 import { usePinterestAutoSync } from "./usePinterestAutoSync";
+import { ON_DARK_TEXT, onDark, onPhoto } from "../../theme/overlay";
 
 const KIND_LABELS: Record<string, string> = {
   material: "Материал",
@@ -905,7 +906,7 @@ export function CollectionsPage() {
                             size="small"
                             label="Pinterest"
                             sx={{
-                              height: 18,
+                              height: 20,
                               fontSize: "0.6875rem",
                               fontWeight: 600,
                               bgcolor: theme.md3.surfaceContainer,
@@ -919,7 +920,7 @@ export function CollectionsPage() {
                             icon={<CircularProgress size={10} color="inherit" />}
                             label={t("Обновляется…")}
                             sx={{
-                              height: 18,
+                              height: 20,
                               fontSize: "0.6875rem",
                               fontWeight: 600,
                               bgcolor: theme.md3.primaryContainer,
@@ -1040,7 +1041,7 @@ export function CollectionsPage() {
                 <Typography
                   variant="body2"
                   sx={{
-                    color: "rgba(255,255,255,0.9)",
+                    color: ON_DARK_TEXT,
                     textAlign: "center",
                     display: "-webkit-box",
                     WebkitLineClamp: 2,
@@ -1055,18 +1056,14 @@ export function CollectionsPage() {
                 <Chip
                   size="small"
                   clickable
-                  icon={<FolderOutlinedIcon sx={{ fontSize: "15px !important", color: "rgba(255,255,255,0.85) !important" }} />}
+                  icon={<FolderOutlinedIcon />}
                   label={current.collection_name}
                   onClick={() => {
                     const targetCol = current.collection_id;
                     setFeedLightboxIdx(null);
                     void navigate({ to: "/collections/$id", params: { id: targetCol } });
                   }}
-                  sx={{
-                    bgcolor: "rgba(255,255,255,0.14)",
-                    color: "#fff",
-                    "&:hover": { bgcolor: "rgba(255,255,255,0.22)" },
-                  }}
+                  sx={onDark}
                 />
               )}
               <Stack direction="row" spacing={1} justifyContent="center" flexWrap="wrap" useFlexGap>
@@ -1075,14 +1072,7 @@ export function CollectionsPage() {
                     variant="outlined"
                     startIcon={<OpenInNewIcon fontSize="small" />}
                     onClick={() => openExternal(pinLink.url)}
-                    sx={{
-                      color: "#fff",
-                      borderColor: "rgba(255,255,255,0.45)",
-                      "&:hover": {
-                        borderColor: "#fff",
-                        bgcolor: "rgba(255,255,255,0.08)",
-                      },
-                    }}
+                    sx={onDark}
                   >
                     {t(pinLink.label)}
                   </Button>
@@ -1094,11 +1084,7 @@ export function CollectionsPage() {
                     setFeedLightboxIdx(null);
                     setMoveTarget([{ id: current.id, collectionId: current.collection_id }]);
                   }}
-                  sx={{
-                    color: "#fff",
-                    bgcolor: "rgba(255,255,255,0.16)",
-                    "&:hover": { bgcolor: "rgba(255,255,255,0.24)" },
-                  }}
+                  sx={onDark}
                 >
                   {t("Перенести")}
                 </Button>
@@ -1445,7 +1431,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             }}
           >
             <ListItemIcon>
-              <RefreshIcon fontSize="small" />
+              <TuneIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>{t("Настройки Pinterest")}</ListItemText>
           </MenuItem>
@@ -1463,13 +1449,12 @@ export function CollectionDetailPage({ id }: { id: string }) {
             </MenuItem>
           )}
           <MenuItem
-            sx={{ color: "error.main" }}
             onClick={() => {
               setMenuAnchor(null);
               void archiveIdeaWithUndo();
             }}
           >
-            <ListItemIcon sx={{ color: "error.main" }}>
+            <ListItemIcon>
               <ArchiveOutlinedIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>{t("Архивировать идею")}</ListItemText>
@@ -1525,6 +1510,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 </Button>
               )}
               <Button
+                startIcon={<ContentCutOutlinedIcon />}
                 variant="contained"
                 disabled={creatingProject}
                 sx={{ whiteSpace: "nowrap" }}
@@ -1661,13 +1647,13 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           {it.kind === "pattern" && it.pdf_url && (
                             <Chip
                               size="small"
-                              icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
+                              icon={<PictureAsPdfOutlinedIcon />}
                               label="PDF"
                               sx={{
                                 position: "absolute",
                                 top: 8,
                                 left: 8,
-                                height: 22,
+                                height: 20,
                                 fontSize: "0.6875rem",
                                 fontWeight: 600,
                                 bgcolor: theme.palette.background.paper,
@@ -1868,9 +1854,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                             top: 8,
                             right: 8,
                             zIndex: 2,
-                            color: "#fff",
-                            bgcolor: "rgba(20, 16, 12, 0.56)",
-                            "&:hover": { bgcolor: "rgba(20, 16, 12, 0.76)" },
+                            ...onPhoto,
                             minWidth: 36,
                             minHeight: 36,
                           }}
@@ -2495,7 +2479,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                 <Typography
                   variant="body2"
                   sx={{
-                    color: "rgba(255,255,255,0.85)",
+                    color: ON_DARK_TEXT,
                     textAlign: "center",
                     display: "-webkit-box",
                     WebkitLineClamp: 2,
@@ -2512,14 +2496,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     variant="outlined"
                     startIcon={<OpenInNewIcon fontSize="small" />}
                     onClick={() => openExternal(pinLink.url)}
-                    sx={{
-                      color: "#fff",
-                      borderColor: "rgba(255,255,255,0.45)",
-                      "&:hover": {
-                        borderColor: "#fff",
-                        bgcolor: "rgba(255,255,255,0.08)",
-                      },
-                    }}
+                    sx={onDark}
                   >
                     {t(pinLink.label)}
                   </Button>
@@ -2531,11 +2508,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     setLightboxIdx(null);
                     setMoveTarget([{ id: String(currentMedia.id), collectionId: id }]);
                   }}
-                  sx={{
-                    color: "#fff",
-                    bgcolor: "rgba(255,255,255,0.16)",
-                    "&:hover": { bgcolor: "rgba(255,255,255,0.24)" },
-                  }}
+                  sx={onDark}
                 >
                   {t("Перенести")}
                 </Button>
@@ -2580,6 +2553,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             </Button>
           )}
           <Button
+            startIcon={<ContentCutOutlinedIcon />}
             variant="contained"
             disabled={creatingProject}
             onClick={async () => {

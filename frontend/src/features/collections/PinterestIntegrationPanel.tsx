@@ -1,5 +1,5 @@
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import ContentCopyOutlinedIcon from "@mui/icons-material/ContentCopyOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import LinkOffOutlinedIcon from "@mui/icons-material/LinkOffOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -576,15 +576,15 @@ export function PinterestIntegrationPanel({
                       {lk.board_privacy === "SECRET" ? (
                         <Chip
                           size="small"
-                          icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
+                          icon={<LockOutlinedIcon />}
                           label={t("Секретная")}
-                          sx={{ height: 22, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
+                          sx={{ height: 20, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                         />
                       ) : isPublicLink ? (
                         <Chip
                           size="small"
                           label={t("По ссылке")}
-                          sx={{ height: 22, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
+                          sx={{ height: 20, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                         />
                       ) : null}
                     </Stack>
@@ -836,7 +836,7 @@ export function PinterestIntegrationPanel({
                                 {board.privacy === "SECRET" && (
                                   <Chip
                                     size="small"
-                                    icon={<LockOutlinedIcon sx={{ fontSize: "13px !important" }} />}
+                                    icon={<LockOutlinedIcon />}
                                     label={t("Секретная")}
                                     sx={{ height: 20, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                                   />
@@ -933,7 +933,7 @@ export function PinterestIntegrationPanel({
                 <Button
                   variant="outlined"
                   size="small"
-                  startIcon={<ContentCopyIcon fontSize="small" />}
+                  startIcon={<ContentCopyOutlinedIcon fontSize="small" />}
                   onClick={() => void copyRedirectUri(status.redirect_uri)}
                 >
                   {t("Скопировать Redirect URI")}

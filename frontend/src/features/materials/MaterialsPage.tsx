@@ -291,7 +291,7 @@ export function MaterialsPage() {
               sx={{ flexShrink: 0, height: 40 }}
             />
             <Chip
-              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+              icon={<ArchiveOutlinedIcon />}
               label={t("Архив")}
               clickable
               color={archived ? "primary" : "default"}
@@ -401,7 +401,7 @@ export function MaterialsPage() {
               sx={{ flexShrink: 0 }}
             />
             <Chip
-              icon={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
+              icon={<ArchiveOutlinedIcon />}
               label={t("Архив")}
               clickable
               color={archived ? "primary" : "default"}
@@ -810,7 +810,7 @@ export function MaterialsPage() {
                               position: "absolute",
                               top: 6,
                               left: 6,
-                              height: 22,
+                              height: 20,
                               fontSize: "0.6875rem",
                               fontWeight: 600,
                               fontVariantNumeric: "tabular-nums",

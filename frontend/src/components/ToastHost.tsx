@@ -89,7 +89,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
   const inverseBg = theme.md3.onSurface;
   const inverseFg =
     theme.palette.mode === "light" ? theme.md3.surfaceContainerLow : theme.md3.surfaceContainerLowest;
-  const actionColor = theme.palette.mode === "light" ? theme.md3.primaryContainer : theme.palette.primary.dark;
+  const actionColor = theme.md3.primaryContainer;
 
   const calm = current?.kind === "info";
 

@@ -91,6 +91,8 @@ import { fromList } from "../../lib/fromList";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { apiUrl, openExternal } from "../../platform";
 import { useActiveSession, useNowTicking } from "../timer/useTimer";
+import { PHOTO_DIM, onDark, onPhoto } from "../../theme/overlay";
+import { statusColors } from "../../lib/statusColors";
 
 type RowActionKind = "plan" | "reserve" | "consume";
 
@@ -1032,7 +1034,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
           )}
           {p.status !== "archived" && !isUndoPending("archive") && (
             <MenuItem
-              sx={{ color: "error.main" }}
               onClick={() => {
                 setMenuAnchor(null);
                 scheduleDelete({
@@ -1046,7 +1047,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 });
               }}
             >
-              <ListItemIcon sx={{ color: "error.main" }}>
+              <ListItemIcon>
                 <ArchiveOutlinedIcon fontSize="small" />
               </ListItemIcon>
               <ListItemText>{t("Архивировать")}</ListItemText>
@@ -1092,7 +1093,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     sx={{
                       position: "absolute",
                       inset: 0,
-                      bgcolor: "rgba(0,0,0,0.45)",
+                      bgcolor: PHOTO_DIM,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -1103,7 +1104,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       thickness={4.5}
                       variant={coverUpload.phase === "processing" ? "indeterminate" : "determinate"}
                       value={coverUpload.percent}
-                      sx={{ color: "#fff" }}
+                      sx={{ color: "common.white" }}
                     />
                   </Box>
                 </Box>
@@ -1124,7 +1125,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   color: theme.palette.background.paper,
                 }}
               >
-                <PhotoCameraOutlinedIcon sx={{ fontSize: { xs: 12, md: 16 } }} />
+                <PhotoCameraOutlinedIcon sx={{ fontSize: { xs: 14, md: 16 } }} />
               </Box>
               <input
                 type="file"
@@ -1175,14 +1176,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       label={PROJECT_STATUSES[p.status] || p.status}
                       clickable
                       onClick={() => setStatusOpen(true)}
-                      color={p.status === "in_progress" ? "primary" : "default"}
                       size="small"
-                      sx={{ fontWeight: 600, ...(p.status === "completed" ? { bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer } : {}) }}
+                      sx={{ flexShrink: 0, ...statusColors(theme, p.status) }}
                     />
                     {finished && (
                       <Chip
                         size="small"
-                        icon={<CheckCircleOutlineIcon sx={{ fontSize: 15 }} />}
+                        icon={<CheckCircleOutlineIcon />}
                         label={dateRu(p.completed_at)}
                         sx={{ bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 }}
                       />
@@ -1204,9 +1204,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       label={PROJECT_STATUSES[p.status] || p.status}
                       clickable
                       onClick={() => setStatusOpen(true)}
-                      color={p.status === "in_progress" ? "primary" : "default"}
                       size="small"
-                      sx={{ fontWeight: 600, flexShrink: 0, height: 24, ...(p.status === "completed" ? { bgcolor: theme.md3.successContainer, color: theme.md3.onSuccessContainer } : {}) }}
+                      sx={{ flexShrink: 0, ...statusColors(theme, p.status) }}
                     />
                   </Stack>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
@@ -1222,7 +1221,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
                       <Chip
                         size="small"
-                        icon={<CheckCircleOutlineIcon sx={{ fontSize: 15 }} />}
+                        icon={<CheckCircleOutlineIcon />}
                         label={dateRu(p.completed_at)}
                         sx={{ bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 }}
                       />
@@ -1482,10 +1481,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                     clickable
                                     label={`${t("Нет в каталоге")} ›`}
                                     onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
-                                    sx={{ height: 24, fontWeight: 500, bgcolor: theme.md3.surfaceContainer }}
+                                    sx={{ fontWeight: 500, bgcolor: theme.md3.surfaceContainer }}
                                   />
                                 ) : (
-                                  <Chip size="small" label={t("Нет в каталоге")} sx={{ height: 24, fontWeight: 500, bgcolor: theme.md3.surfaceContainer }} />
+                                  <Chip size="small" label={t("Нет в каталоге")} sx={{ fontWeight: 500, bgcolor: theme.md3.surfaceContainer }} />
                                 )
                               ) : deficit > 0 ? (
                                 <Chip
@@ -1494,7 +1493,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   label={`${t("Докупить")} ${num(deficit)} ${unitLabel} ›`}
                                   onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
                                   sx={{
-                                    height: 24,
                                     fontWeight: 600,
                                     fontVariantNumeric: "tabular-nums",
                                     bgcolor: theme.md3.warningContainer,
@@ -1510,7 +1508,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                       : t("Хватает на складе")
                                   }
                                   sx={{
-                                    height: 24,
                                     fontWeight: 500,
                                     bgcolor: theme.md3.surfaceContainer,
                                     color: theme.md3.onSurface,
@@ -1521,7 +1518,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   size="small"
                                   label={t("Отложено полностью")}
                                   sx={{
-                                    height: 24,
                                     fontWeight: 600,
                                     bgcolor: theme.md3.successContainer,
                                     color: theme.md3.onSuccessContainer,
@@ -2298,7 +2294,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           sx={{
                             position: "absolute",
                             inset: 0,
-                            bgcolor: "rgba(0,0,0,0.48)",
+                            bgcolor: PHOTO_DIM,
                             display: "flex",
                             flexDirection: "column",
                             alignItems: "center",
@@ -2311,9 +2307,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             thickness={4.5}
                             variant={pg.phase === "processing" ? "indeterminate" : "determinate"}
                             value={pg.percent}
-                            sx={{ color: "#fff" }}
+                            sx={{ color: "common.white" }}
                           />
-                          <Typography variant="caption" sx={{ color: "#fff", fontWeight: 600 }}>
+                          <Typography variant="caption" sx={{ color: "common.white", fontWeight: 600 }}>
                             {pg.phase === "processing" ? "…" : `${pg.percent}%`}
                           </Typography>
                         </Box>
@@ -2382,9 +2378,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             height: 28,
                             minWidth: 28,
                             minHeight: 28,
-                            bgcolor: "rgba(0,0,0,0.6)",
-                            color: "#fff",
-                            "&:hover": { bgcolor: "rgba(0,0,0,0.75)" },
+                            ...onPhoto,
                           }}
                         >
                           <CloseIcon sx={{ fontSize: 16 }} />
@@ -2455,7 +2449,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           }
                           sx={{ mt: -0.75, mr: -0.75 }}
                         >
-                          <DeleteOutlineIcon sx={{ fontSize: 16 }} />
+                          <DeleteOutlineIcon fontSize="small" />
                         </IconButton>
                       </Stack>
                       <Typography variant="body2" sx={{ mt: 0.25 }}>
@@ -3366,7 +3360,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <Button
               variant="contained"
               startIcon={<DeleteOutlineIcon />}
-              sx={{ bgcolor: "rgba(255,255,255,0.16)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.24)" } }}
+              sx={onDark}
               onClick={() => {
                 const mediaId = visibleGallery[galleryIndex].id;
                 setGalleryIndex(null);
@@ -3387,7 +3381,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <Button
               variant="contained"
               disabled={p.primary_media_id === visibleGallery[galleryIndex].id}
-              sx={{ "&.Mui-disabled": { bgcolor: "rgba(255,255,255,0.16)", color: "#fff" } }}
+              sx={{ "&.Mui-disabled": { bgcolor: onDark.bgcolor, color: onDark.color } }}
               onClick={async () => {
                 await patch(`/api/v1/projects/${id}`, { primary_media_id: visibleGallery[galleryIndex].id });
                 qc.invalidateQueries({ queryKey: ["project-media", id] });

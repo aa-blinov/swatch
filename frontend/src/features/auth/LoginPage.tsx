@@ -157,11 +157,11 @@ export function LoginPage() {
       color: theme.md3.onSurfaceVariant,
       fontWeight: 500,
       "&.Mui-selected": {
-        bgcolor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerHigh,
+        bgcolor: isLight ? theme.palette.background.paper : theme.md3.surfaceContainerHigh,
         color: theme.md3.onSurface,
         boxShadow: "none",
         "&:hover": {
-          bgcolor: isLight ? "#FFFFFF" : theme.md3.surfaceContainerHigh,
+          bgcolor: isLight ? theme.palette.background.paper : theme.md3.surfaceContainerHigh,
         },
       },
       "&:hover": {

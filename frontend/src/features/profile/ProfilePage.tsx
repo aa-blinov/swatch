@@ -41,6 +41,8 @@ import LinearProgress from "@mui/material/LinearProgress";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
 import ListItemButton from "@mui/material/ListItemButton";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ArchiveOutlinedIcon from "@mui/icons-material/ArchiveOutlined";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -904,6 +906,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   </CardActionArea>
                   <Box sx={{ px: 1.25, pb: 1.25 }}>
                     <Button
+                      startIcon={<ContentCutOutlinedIcon />}
                       size="small"
                       variant="outlined"
                       fullWidth
@@ -1174,8 +1177,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                                   clickable
                                   label={pl.name}
                                   onClick={() => void navigate({ to: "/projects/$id", params: { id: pl.id } })}
-                                  sx={{ height: 22, fontSize: "0.75rem" }}
-                                />
+                                  />
                               ))
                             : d.project_id && (d.projects || []).length > 0
                               ? (
@@ -1184,8 +1186,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                                     clickable
                                     label={(d.projects || []).join(", ")}
                                     onClick={() => void navigate({ to: "/projects/$id", params: { id: d.project_id } })}
-                                    sx={{ height: 22, fontSize: "0.75rem" }}
-                                  />
+                                    />
                                 )
                               : null}
                         </Stack>
@@ -1519,13 +1520,13 @@ function PatternsTab() {
                       {pdfUrl && hasCover && (
                         <Chip
                           size="small"
-                          icon={<PictureAsPdfOutlinedIcon sx={{ fontSize: 13 }} />}
+                          icon={<PictureAsPdfOutlinedIcon />}
                           label="PDF"
                           sx={{
                             position: "absolute",
                             top: 8,
                             left: 8,
-                            height: 22,
+                            height: 20,
                             fontSize: "0.6875rem",
                             fontWeight: 600,
                             bgcolor: theme.palette.background.paper,
@@ -1536,13 +1537,13 @@ function PatternsTab() {
                       {Number(p.projects_count) > 0 && (
                         <Chip
                           size="small"
-                          icon={<ContentCutOutlinedIcon sx={{ fontSize: 12 }} />}
+                          icon={<ContentCutOutlinedIcon />}
                           label={String(p.projects_count)}
                           sx={{
                             position: "absolute",
                             top: 8,
                             right: 8,
-                            height: 22,
+                            height: 20,
                             fontSize: "0.6875rem",
                             fontWeight: 600,
                             fontVariantNumeric: "tabular-nums",
@@ -1626,11 +1627,12 @@ function PatternsTab() {
             if (target) openEdit(target);
           }}
         >
-          <EditOutlinedIcon fontSize="small" sx={{ mr: 1.25, color: "text.secondary" }} />
-          {t("common.edit")}
+          <ListItemIcon>
+            <EditOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("common.edit")}</ListItemText>
         </MenuItem>
         <MenuItem
-          sx={{ color: "error.main" }}
           onClick={() => {
             const target = patternMenu?.pattern;
             setPatternMenu(null);
@@ -1645,8 +1647,10 @@ function PatternsTab() {
             });
           }}
         >
-          <DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />
-          {t("orders.archive")}
+          <ListItemIcon>
+            <ArchiveOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{t("orders.archive")}</ListItemText>
         </MenuItem>
       </Menu>
 
@@ -2017,7 +2021,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                     }}
                   />
                   <PaletteOutlinedIcon
-                    sx={{ position: "absolute", inset: 0, m: "auto", fontSize: 18, color: "#fff", pointerEvents: "none" }}
+                    sx={{ position: "absolute", inset: 0, m: "auto", fontSize: 18, color: "common.white", pointerEvents: "none" }}
                   />
                 </Box>
               </Stack>

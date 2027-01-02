@@ -242,7 +242,7 @@ export function SwipeToDeleteCard({
             transition: "transform var(--sw-fast) ease",
           }}
         >
-          <DeleteOutlineIcon sx={{ fontSize: 22 }} />
+          <DeleteOutlineIcon />
           <Typography variant="caption" sx={{ fontWeight: 600, lineHeight: 1.1, color: "inherit" }}>
             {deleteLabel}
           </Typography>

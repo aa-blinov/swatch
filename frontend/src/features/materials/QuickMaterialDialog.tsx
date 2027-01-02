@@ -60,6 +60,7 @@ const emptyBulkRow = (): BulkRow => ({
 });
 
 import { CategorySelectPair } from "./CategorySelectPair";
+import { onPhoto } from "../../theme/overlay";
 export { CategorySelectPair };
 
 export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -372,12 +373,10 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                         height: 24,
                         minWidth: 24,
                         minHeight: 24,
-                        bgcolor: "rgba(0,0,0,0.65)",
-                        color: "#fff",
-                        "&:hover": { bgcolor: "rgba(0,0,0,0.8)" },
+                        ...onPhoto,
                       }}
                     >
-                      <CloseIcon sx={{ fontSize: 14 }} />
+                      <CloseIcon sx={{ fontSize: 16 }} />
                     </IconButton>
                   </Box>
                 ) : null}

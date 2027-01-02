@@ -122,7 +122,7 @@ function CopyBox({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<ContentCopyOutlinedIcon sx={{ fontSize: 16 }} />}
+          startIcon={<ContentCopyOutlinedIcon />}
           onClick={() => onCopy(copyValue ?? value)}
           sx={{
             flexShrink: 0,
@@ -496,7 +496,7 @@ export function McpIntegrationPanel() {
                   size="small"
                   color="error"
                   variant="outlined"
-                  startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />}
+                  startIcon={<DeleteOutlineIcon />}
                   disabled={revoking && revokeTarget?.id === tok.id}
                   onClick={() => setRevokeTarget(tok)}
                   sx={{ flexShrink: 0, whiteSpace: "nowrap", minHeight: 36 }}
