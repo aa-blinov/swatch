@@ -159,6 +159,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["materials"] });
     qc.invalidateQueries({ queryKey: ["material"] });
+    qc.invalidateQueries({ queryKey: ["material"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
   };
 

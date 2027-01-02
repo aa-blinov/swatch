@@ -126,7 +126,7 @@ export const post = <T>(path: string, body: unknown, init?: ApiRequestInit) =>
 export const patch = <T>(path: string, body: unknown, init?: ApiRequestInit) =>
   api<T>(path, { ...init, method: "PATCH", body: JSON.stringify(normalizeDecimals(body)) });
 export const del = <T>(path: string, init?: ApiRequestInit) =>
-  api<T>(path, { ...init, method: "DELETE" });
+  api<T>(path, { keepalive: true, ...init, method: "DELETE" });
 
 export type UploadProgressInfo = {
   percent: number;

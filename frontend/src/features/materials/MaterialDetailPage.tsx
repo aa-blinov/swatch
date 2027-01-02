@@ -57,7 +57,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { cmToMm, formatEditableDecimal, metersToMm, mmToCm, parseDecimal } from "../../lib/decimal";
-import { MATERIAL_TYPES, UNITS, dateRu, money, num, unitFor } from "../../lib/format";
+import { MATERIAL_TYPES, UNITS, dateRu, dayInput, dayIso, money, num, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { preloadImage } from "../../lib/imagePreload";
@@ -98,6 +98,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const [batchCost, setBatchCost] = useState("");
   const [batchCutM, setBatchCutM] = useState("");
   const [batchError, setBatchError] = useState("");
+  const [batchDay, setBatchDay] = useState("");
+  const [batchSupplier, setBatchSupplier] = useState("");
   const [splitFor, setSplitFor] = useState<string | null>(null);
   const [splitCm, setSplitCm] = useState("");
   const [splitError, setSplitError] = useState("");
@@ -217,6 +219,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
           qty: String(qVal),
           unit: m.base_unit,
           unit_cost: cVal !== null && cVal >= 0 ? String(cVal) : null,
+          supplier: batchSupplier.trim(),
+          ...(batchDay && batchDay !== dayInput() ? { purchased_at: dayIso(batchDay) } : {}),
           cuts: cutMm ? [{ length_mm: cutMm, width_mm: m.width_mm || 1500 }] : [],
         },
         t("queue.addBatch", { name: m.name }),
@@ -995,6 +999,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     startIcon={<AddIcon />}
                     onClick={() => {
                       setBatchError("");
+                      setBatchDay(dayInput());
+                      setBatchSupplier(m.supplier || "");
                       setBatchOpen(true);
                     }}
                   >
@@ -1468,6 +1474,20 @@ export function MaterialDetailPage({ id }: { id: string }) {
             value={batchCost}
             onChange={(e) => setBatchCost(e.target.value)}
             slotProps={{ htmlInput: { inputMode: "decimal" } }}
+            fullWidth
+          />
+          <TextField
+            label={t("Дата покупки")}
+            type="date"
+            value={batchDay}
+            onChange={(e) => setBatchDay(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: dayInput() } }}
+            fullWidth
+          />
+          <TextField
+            label={t("Поставщик")}
+            value={batchSupplier}
+            onChange={(e) => setBatchSupplier(e.target.value)}
             fullWidth
           />
           {m.material_type === "fabric" && m.base_unit === "m" && (

@@ -3,7 +3,9 @@ import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import EventOutlinedIcon from "@mui/icons-material/EventOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import PaymentsOutlinedIcon from "@mui/icons-material/PaymentsOutlined";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
@@ -51,10 +53,11 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { DetailsToggle } from "../../components/DetailsToggle";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
-import { get, patch, post, type AnyRec } from "../../lib/api";
+import { del, get, patch, post, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
-import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, money } from "../../lib/format";
+import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, dayIso, dayInput, money, visitWhen } from "../../lib/format";
+import { DEFAULT_PROJECT_TYPES, guessProjectType } from "../../lib/projectTypes";
 import { useDraft } from "../../lib/useDraft";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
@@ -67,6 +70,10 @@ import {
   shareOrCopy,
 } from "../../lib/share";
 import { ClientSheet } from "../clients/ClientSheet";
+import { CloseOrderSheet, needsCloseQuestion } from "./CloseOrderSheet";
+import { OrderVisitsSheet } from "./OrderVisitsSheet";
+
+export type OrderFilter = "" | "today" | "week" | "overdue" | "debt" | "unplanned" | "unlinked";
 
 const ACTIVE_STATUSES = ["new", "confirmed", "waiting_materials", "in_work", "ready"];
 
@@ -83,6 +90,7 @@ function contactHref(raw: string): { href: string; external?: boolean } | null {
 export function OrdersSection({
   autoOpenAdd = false,
   preselectProjectId,
+  preselectPrice,
   onAutoOpenHandled,
   focusOrderId,
   onFocusOrderHandled,
@@ -90,10 +98,11 @@ export function OrdersSection({
 }: {
   autoOpenAdd?: boolean;
   preselectProjectId?: string;
+  preselectPrice?: string;
   onAutoOpenHandled?: () => void;
   focusOrderId?: string;
   onFocusOrderHandled?: () => void;
-  initialFilter?: "" | "overdue" | "unplanned" | "unlinked";
+  initialFilter?: OrderFilter;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
@@ -105,7 +114,7 @@ export function OrdersSection({
   const curSym = currencySymbol();
 
   const [status, setStatus] = usePersistentState("swatch.orders.status", "");
-  const [specialFilter, setSpecialFilter] = useState<"" | "overdue" | "unplanned" | "unlinked">(initialFilter);
+  const [specialFilter, setSpecialFilter] = useState<OrderFilter>(initialFilter);
   const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
   const [sort, setSort] = usePersistentState<"created_desc" | "deadline">("swatch.orders.sort", "deadline");
   const [q, setQ] = usePersistentState("swatch.orders.q", "");
@@ -124,6 +133,11 @@ export function OrdersSection({
   const [moreOpen, setMoreOpen] = useState(false);
   const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
   const [moneyOrder, setMoneyOrder] = useState<AnyRec | null>(null);
+  const [visitsOrder, setVisitsOrder] = useState<AnyRec | null>(null);
+  const [closing, setClosing] = useState<{ order: AnyRec; status: "issued" | "cancelled" } | null>(null);
+  const [payMethod, setPayMethod] = useState("");
+  const [deletePayment, setDeletePayment] = useState<{ order: AnyRec; pay: AnyRec } | null>(null);
+  const payMethods: [string, string][] = [["cash", t("Наличные")], ["card", t("Карта")], ["transfer", t("Перевод")]];
   const [partialAmount, setPartialAmount] = useState("");
   const [partialError, setPartialError] = useState("");
   const [createProjOrder, setCreateProjOrder] = useState<AnyRec | null>(null);
@@ -192,7 +206,7 @@ export function OrdersSection({
   const projects: AnyRec[] = projectsQuery.data?.items || [];
   const projectTypes: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
-    : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+    : DEFAULT_PROJECT_TYPES;
 
   // Исключаем текущий редактируемый заказ — иначе снятие галочки со своего изделия
   // ошибочно блокировало его как «в другом заказе»!
@@ -214,6 +228,10 @@ export function OrdersSection({
       (p) => !p.archived && p.status !== "cancelled" && !linkedElsewhere.has(String(p.id)) && !ownIds.has(String(p.id)),
     );
   }, [projects, linkedElsewhere, createProjOrder]);
+
+  const selectableProjects = projects.filter(
+    (p) => selectedProjectIds.includes(String(p.id)) || (!p.archived && p.status !== "cancelled" && !linkedElsewhere.has(String(p.id))),
+  );
 
   const toggleProject = (pid: string, checked: boolean) => {
     const next = checked ? [...selectedProjectIds, pid] : selectedProjectIds.filter((x) => x !== pid);
@@ -255,9 +273,9 @@ export function OrdersSection({
         setCurrentProjectId(d.currentProjectId ?? "");
       }
       setOrderStatus(d.orderStatus ?? "new");
-      if (d.contact || d.prepayment || d.notes || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
+      if (d.prepayment || d.notes || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
       setDeadline(d.deadline ?? "");
-      setPrice(d.price ?? "");
+      setPrice((v) => v || (d.price ?? ""));
       setPrepayment(d.prepayment ?? "");
       setNotes(d.notes ?? "");
     },
@@ -267,6 +285,7 @@ export function OrdersSection({
     setMoneyOrder(o);
     setPartialAmount("");
     setPartialError("");
+    setPayMethod("");
   };
 
   const openCreate = () => {
@@ -292,6 +311,7 @@ export function OrdersSection({
         setSelectedProjectIds([preselectProjectId]);
         setCurrentProjectId(preselectProjectId);
       }
+      if (preselectPrice) setPrice(preselectPrice);
       onAutoOpenHandled?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -346,46 +366,58 @@ export function OrdersSection({
   const save = useMutation({
     mutationFn: (payload: AnyRec) =>
       editing ? patch<AnyRec>(`/api/v1/orders/${editing.id}`, payload) : post<AnyRec>("/api/v1/orders", payload),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       invalidate();
       draft.discard();
       setSheetOpen(false);
       toast(t("orders.saved"));
+      // Выдачу с долгом и отмену спрашиваем и после правки в форме
+      if (editing && orderStatus !== saved.status) changeStatus(saved, orderStatus);
     },
-  });
-
-  const markPaid = useMutation({
-    mutationFn: (o: AnyRec) =>
-      mutateOfflineSafe(
-        "PATCH",
-        `/api/v1/orders/${o.id}`,
-        { prepayment: o.total_price },
-        t("queue.orderPayment", { name: o.client_name }),
-      ),
-    onSuccess: (res) => {
-      invalidate();
-      toast(res.queued ? t("queue.savedOffline") : t("orders.paidToast"), res.queued ? "info" : "success");
-    },
-    onError: (e) => toastError(e, t("common.error")),
   });
 
   const payPartial = useMutation({
-    mutationFn: ({ order, amount }: { order: AnyRec; amount: number }) =>
+    mutationFn: ({ order, amount, method }: { order: AnyRec; amount: number; method: string }) =>
       mutateOfflineSafe(
-        "PATCH",
-        `/api/v1/orders/${order.id}`,
-        { prepayment: Number(order.prepayment || 0) + amount },
+        "POST",
+        `/api/v1/orders/${order.id}/payments`,
+        { amount, method },
         t("queue.orderPayment", { name: order.client_name }),
       ),
     onSuccess: (res) => {
       invalidate();
       setMoneyOrder(null);
-      setPartialAmount("");
-      setPartialError("");
       toast(res.queued ? t("queue.savedOffline") : t("orders.paidToast"), res.queued ? "info" : "success");
     },
     onError: (e) => toastError(e, t("common.error")),
   });
+
+  const sendStatus = async (target: AnyRec, body: AnyRec) => {
+    try {
+      const res = await mutateOfflineSafe(
+        "PATCH",
+        `/api/v1/orders/${target.id}`,
+        body,
+        `${t("Статус заказа")}: ${target.client_name}`,
+      );
+      invalidate();
+      if (body.cancel_projects || body.status === "in_work") {
+        for (const key of ["projects", "project", "materials", "material", "shopping"]) qc.invalidateQueries({ queryKey: [key] });
+      }
+      toast(
+        res.queued ? t("queue.savedOffline") : `${t("Статус обновлён")}: ${ORDER_STATUSES[body.status]}`,
+        res.queued ? "info" : "success",
+      );
+    } catch (e) {
+      toastError(e, t("common.error"));
+    }
+  };
+
+  const changeStatus = (target: AnyRec, next: string) => {
+    if (target.status === next) return;
+    if ((next === "issued" || next === "cancelled") && needsCloseQuestion(target, next)) setClosing({ order: target, status: next });
+    else void sendStatus(target, { status: next });
+  };
 
   const submitOrder = () => {
     const total = price.trim() ? parseDecimal(price) : null;
@@ -398,6 +430,10 @@ export function OrdersSection({
     setErrors(next);
     if (next.prepay) setMoreOpen(true);
     if (Object.keys(next).length) return;
+    const asksFirst =
+      editing &&
+      editing.status !== orderStatus &&
+      needsCloseQuestion({ ...editing, balance_due: total === null ? 0 : total - Number(editing.prepayment || 0) }, orderStatus);
     save.mutate({
       client_id: clientId || null,
       client_name: client.trim(),
@@ -405,23 +441,24 @@ export function OrdersSection({
       description: description.trim(),
       project_ids: selectedProjectIds,
       current_project_id: currentProjectId || null,
-      status: orderStatus,
-      deadline: deadline ? new Date(`${deadline}T12:00:00`).toISOString() : null,
+      status: asksFirst ? editing.status : orderStatus,
+      deadline: deadline ? dayIso(deadline) : null,
       total_price: total,
-      prepayment: prepay,
+      // В готовом заказе деньги меняет только история оплат
+      ...(editing ? {} : { prepayment: prepay }),
       notes: notes.trim(),
     });
   };
 
   const isOverdue = (o: AnyRec) => {
-    if (!o.deadline || !ACTIVE_STATUSES.includes(o.status) || o.archived) return false;
+    if (!o.deadline || !ACTIVE_STATUSES.includes(o.status) || o.status === "ready" || o.archived) return false;
     const d = new Date(o.deadline);
     d.setHours(23, 59, 59, 999);
     return d.getTime() < Date.now();
   };
 
   const isDueSoon = (o: AnyRec) => {
-    if (!o.deadline || !ACTIVE_STATUSES.includes(o.status) || o.archived || isOverdue(o)) return false;
+    if (!o.deadline || !ACTIVE_STATUSES.includes(o.status) || o.status === "ready" || o.archived || isOverdue(o)) return false;
     const d = new Date(o.deadline);
     d.setHours(23, 59, 59, 999);
     const diff = d.getTime() - Date.now();
@@ -435,10 +472,32 @@ export function OrdersSection({
     setProjSheetMode("new");
     setPickedProjId("");
     setNewProjName(orderProjs.length ? `${base} ${orderProjs.length + 1}` : base);
-    setNewProjType(projectTypes[0] || "Прочее");
+    setNewProjType(guessProjectType(projectTypes, base));
     setNewProjSize("");
     setNewProjError("");
   };
+
+  const planChips = (
+          [
+            ["today", t("Сегодня")],
+            ["week", t("Неделя")],
+            ["debt", t("С долгом")],
+            ["overdue", t("Просроченные")],
+            ["unplanned", t("Без изделия")],
+          ] as const
+        ).map(([k, label]) => (
+          <Chip
+            key={k}
+            label={label}
+            clickable
+            color={specialFilter !== k ? "default" : k === "overdue" ? "error" : "primary"}
+            variant={specialFilter === k ? "filled" : "outlined"}
+            onClick={() => {
+              setStatus("");
+              setSpecialFilter(specialFilter === k ? "" : k);
+            }}
+          />
+        ));
 
   return (
     <Stack spacing={{ xs: 1.25, sm: 2 }}>
@@ -510,15 +569,18 @@ export function OrdersSection({
       </Stack>
 
       <Box
+        className="no-scrollbar"
         sx={{
           display: "flex",
-          width: "100%",
           gap: 0.75,
           flexWrap: { xs: "nowrap", sm: "wrap" },
+          overflowX: { xs: "auto", sm: "visible" },
+          mr: { xs: -2, sm: 0 },
+          pr: { xs: 2, sm: 0 },
           pb: 0.25,
           "& .MuiChip-root": {
             height: 36,
-            flex: { xs: "1 0 auto", sm: "0 0 auto" },
+            flex: "0 0 auto",
           },
           "& .MuiChip-label": {
             px: { xs: 1, sm: 1.5 },
@@ -536,28 +598,7 @@ export function OrdersSection({
           }}
           sx={{ flexShrink: { sm: 0 } }}
         />
-        <Chip
-          label={t("Просроченные")}
-          clickable
-          color={specialFilter === "overdue" ? "error" : "default"}
-          variant={specialFilter === "overdue" ? "filled" : "outlined"}
-          onClick={() => {
-            setStatus("");
-            setSpecialFilter(specialFilter === "overdue" ? "" : "overdue");
-          }}
-          sx={{ flexShrink: { sm: 0 } }}
-        />
-        <Chip
-          label={t("Без изделия")}
-          clickable
-          color={specialFilter === "unplanned" ? "primary" : "default"}
-          variant={specialFilter === "unplanned" ? "filled" : "outlined"}
-          onClick={() => {
-            setStatus("");
-            setSpecialFilter(specialFilter === "unplanned" ? "" : "unplanned");
-          }}
-          sx={{ flexShrink: { sm: 0 } }}
-        />
+        {isSmUp && planChips}
         {isSmUp ? (
           <>
             {Object.entries(ORDER_STATUSES).map(([k, v]) => (
@@ -603,13 +644,12 @@ export function OrdersSection({
             onDelete={() => setStatusSheetOpen(true)}
             deleteIcon={<ExpandMoreIcon fontSize="small" />}
             sx={{
-              flex: "1 1 auto !important",
-              minWidth: 0,
               "& .MuiChip-label": { overflow: "hidden", textOverflow: "ellipsis", pr: 0.75 },
               "& .MuiChip-deleteIcon": { ml: -0.5, mr: 0.5, flexShrink: 0 },
             }}
           />
         )}
+        {!isSmUp && planChips}
       </Box>
 
       {query.isPending ? (
@@ -651,7 +691,8 @@ export function OrdersSection({
           {shown.map((o) => {
             const orderProjects: AnyRec[] = o.projects?.length ? o.projects : [];
             const activeOrder = !o.archived && ACTIVE_STATUSES.includes(o.status);
-            const hasBalance = activeOrder && o.total_price != null && Number(o.balance_due) > 0;
+            const nextVisit = o.archived ? null : (o.visits || []).find((v: AnyRec) => !v.done);
+            const hasBalance = !o.archived && o.total_price != null && Number(o.balance_due) > 0;
             const ordCur = o.currency || "KZT";
             const cLink = contactHref(String(o.contact || ""));
             const waUrl = buildWhatsAppUrl(String(o.contact || ""), buildOrderClientMessage(o, ordCur));
@@ -786,6 +827,18 @@ export function OrdersSection({
                           {o.description}
                         </Typography>
                       )}
+                      {o.notes && (
+                        <Typography
+                          variant="body2"
+                          color="text.secondary"
+                          noWrap
+                          className="tap"
+                          onClick={() => openEdit(o)}
+                          sx={{ mt: 0.25, cursor: "pointer" }}
+                        >
+                          {t("Заметка")}: {o.notes.replace(/\s*\n\s*/g, ", ")}
+                        </Typography>
+                      )}
                     </Box>
                     <IconButton
                       aria-label={t("Действия")}
@@ -848,6 +901,16 @@ export function OrdersSection({
                         {dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}
                       </Typography>
                     ) : null}
+                    {nextVisit && (
+                      <Chip
+                        size="small"
+                        clickable
+                        icon={<EventOutlinedIcon />}
+                        label={`${nextVisit.title}, ${visitWhen(nextVisit.starts_at)}`}
+                        onClick={() => setVisitsOrder(o)}
+                        sx={{ bgcolor: theme.md3.surfaceContainer, maxWidth: "100%" }}
+                      />
+                    )}
                   </Stack>
 
                   {/* Изделие(я) сразу под статусом и сроком */}
@@ -1012,7 +1075,8 @@ export function OrdersSection({
       {moneyOrder && (() => {
         const o = moneyOrder;
         const cur = o.currency || "KZT";
-        const canPay = !o.archived && ACTIVE_STATUSES.includes(o.status) && Number(o.balance_due) > 0;
+        const canPay = !o.archived && Number(o.balance_due) > 0;
+        const payments: AnyRec[] = o.payments || [];
         const hasCostBasis = o.profit_basis === "snapshot" || Number(o.planned_cost || 0) > 0;
         const rows: [string, string][] = [
           [t("Цена"), money(o.total_price, cur)],
@@ -1046,8 +1110,41 @@ export function OrdersSection({
                   </Stack>
                 ))}
               </Stack>
+              {payments.length > 0 && (
+                <Stack spacing={0.5}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                    {t("История оплат")}
+                  </Typography>
+                  {payments.map((pay) => (
+                    <Stack key={pay.id} direction="row" alignItems="center" spacing={1}>
+                      <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
+                        {[dateRu(pay.paid_at), payMethods.find(([k]) => k === pay.method)?.[1], pay.note || (Number(pay.amount) < 0 ? t("Возврат") : "")]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </Typography>
+                      <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                        {money(pay.amount, cur)}
+                      </Typography>
+                      <IconButton size="small" aria-label={t("Удалить оплату")} onClick={() => setDeletePayment({ order: o, pay })}>
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
               {canPay && (
                 <>
+                  <Stack direction="row" spacing={0.75}>
+                    {payMethods.map(([k, label]) => (
+                      <Chip
+                        key={k}
+                        label={label}
+                        clickable
+                        color={payMethod === k ? "primary" : "default"}
+                        onClick={() => setPayMethod(payMethod === k ? "" : k)}
+                      />
+                    ))}
+                  </Stack>
                   <Stack direction="row" spacing={1} alignItems="flex-start">
                     <TextField
                       size="small"
@@ -1076,7 +1173,7 @@ export function OrdersSection({
                           setPartialError(t("orders.partialTooBig"));
                           return;
                         }
-                        payPartial.mutate({ order: o, amount: amt });
+                        payPartial.mutate({ order: o, amount: amt, method: payMethod });
                       }}
                     >
                       {t("orders.recordPay")}
@@ -1085,7 +1182,7 @@ export function OrdersSection({
                   <Button
                     variant="outlined"
                     fullWidth
-                    disabled={markPaid.isPending}
+                    disabled={payPartial.isPending}
                     onClick={() => {
                       setMoneyOrder(null);
                       setConfirmPayOrder(o);
@@ -1114,10 +1211,58 @@ export function OrdersSection({
         confirmLabel={t("Отметить оплату")}
         onCancel={() => setConfirmPayOrder(null)}
         onConfirm={() => {
-          if (confirmPayOrder) markPaid.mutate(confirmPayOrder);
+          if (confirmPayOrder) payPartial.mutate({ order: confirmPayOrder, amount: Number(confirmPayOrder.balance_due), method: payMethod });
           setConfirmPayOrder(null);
         }}
       />
+
+      <ConfirmDialog
+        open={!!deletePayment}
+        title={t("Удалить оплату?")}
+        text={
+          deletePayment
+            ? t("Запись на {{sum}} исчезнет из истории, долг пересчитается.", {
+                sum: money(deletePayment.pay.amount, deletePayment.order.currency || "KZT"),
+              })
+            : ""
+        }
+        confirmLabel={t("Удалить")}
+        onCancel={() => setDeletePayment(null)}
+        onConfirm={async () => {
+          const target = deletePayment;
+          setDeletePayment(null);
+          if (!target) return;
+          try {
+            setMoneyOrder(await del<AnyRec>(`/api/v1/orders/${target.order.id}/payments/${target.pay.id}`, { silent: true }));
+            invalidate();
+          } catch (e) {
+            toastError(e, t("common.error"));
+          }
+        }}
+      />
+
+      {visitsOrder && (
+        <OrderVisitsSheet
+          order={visitsOrder}
+          onClose={() => setVisitsOrder(null)}
+          onChange={(o) => {
+            setVisitsOrder(o);
+            invalidate();
+          }}
+        />
+      )}
+
+      {closing && (
+        <CloseOrderSheet
+          order={closing.order}
+          status={closing.status}
+          onClose={() => setClosing(null)}
+          onSubmit={(body) => {
+            setClosing(null);
+            void sendStatus(closing.order, body);
+          }}
+        />
+      )}
 
       {/* Создать новое изделие или привязать готовое прямо к заказу */}
       {!!createProjOrder && (
@@ -1361,6 +1506,14 @@ export function OrdersSection({
             )}
           </Box>
           <TextField
+            label={t("orders.contact")}
+            placeholder="+7 701 555-12-34 / @username"
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+            slotProps={{ htmlInput: { inputMode: "text" } }}
+            fullWidth
+          />
+          <TextField
             label={t("orders.whatToSew")}
             multiline
             rows={2}
@@ -1391,16 +1544,21 @@ export function OrdersSection({
             />
           </Stack>
 
-          <DetailsToggle label={t("Ещё: контакт, предоплата, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: "8px !important" }}>
+            {([[0, t("Сегодня")], [1, t("Завтра")], [3, t("Через 3 дня")], [7, t("Через неделю")]] as const).map(([n, label]) => (
+              <Chip
+                key={n}
+                size="small"
+                clickable
+                label={label}
+                color={deadline === dayInput(n) ? "primary" : "default"}
+                onClick={() => setDeadline(dayInput(n))}
+              />
+            ))}
+          </Stack>
+
+          <DetailsToggle label={editing ? t("Ещё: статус, заметки, изделия") : t("Ещё: предоплата, заметки, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
           <Stack spacing={2}>
-          <TextField
-            label={t("orders.contact")}
-            placeholder="+7 701 555-12-34 / @username"
-            value={contact}
-            onChange={(e) => setContact(e.target.value)}
-            slotProps={{ htmlInput: { inputMode: "text" } }}
-            fullWidth
-          />
           <Stack direction="row" spacing={1.5}>
             <FormControl fullWidth>
               <InputLabel id="order-status-label">{t("orders.status")}</InputLabel>
@@ -1417,6 +1575,7 @@ export function OrdersSection({
                 ))}
               </Select>
             </FormControl>
+            {!editing && (
             <TextField
               label={t("Предоплата, {{currency}}", { currency: curSym })}
               value={prepayment}
@@ -1429,7 +1588,17 @@ export function OrdersSection({
               slotProps={{ htmlInput: { inputMode: "decimal" } }}
               fullWidth
             />
+            )}
           </Stack>
+
+          <TextField
+            label={t("orders.notes")}
+            multiline
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            fullWidth
+          />
 
           <Box>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
@@ -1453,16 +1622,15 @@ export function OrdersSection({
             <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
               {t("orders.selectProjectsHint")}
             </Typography>
-            {projects.length === 0 ? (
+            {selectableProjects.length === 0 ? (
               <Typography variant="body2" color="text.secondary">
                 {t("orders.noProjectsAvailable")}
               </Typography>
             ) : (
               <Stack spacing={0.75}>
-                {projects.map((p) => {
+                {selectableProjects.map((p) => {
                   const pid = String(p.id);
                   const selected = selectedProjectIds.includes(pid);
-                  const disabledElsewhere = linkedElsewhere.has(pid) && !selected;
                   const isCurrent = selected && currentProjectId === pid;
                   return (
                     <Stack
@@ -1475,12 +1643,10 @@ export function OrdersSection({
                         py: 0.5,
                         borderRadius: "12px",
                         bgcolor: selected ? theme.md3.surfaceContainer : theme.md3.surfaceContainerLow,
-                        opacity: disabledElsewhere ? 0.5 : 1,
                       }}
                     >
                       <Checkbox
                         checked={selected}
-                        disabled={disabledElsewhere}
                         onChange={(e) => toggleProject(pid, e.target.checked)}
                         slotProps={{ input: { "aria-label": p.name } }}
                       />
@@ -1490,7 +1656,6 @@ export function OrdersSection({
                         </Typography>
                         <Typography variant="caption" color="text.secondary">
                           {PROJECT_STATUSES[p.status] || p.status}
-                          {disabledElsewhere ? ` — ${t("orders.inAnotherOrder")}` : ""}
                         </Typography>
                       </Box>
                       {isCurrent ? (
@@ -1507,14 +1672,6 @@ export function OrdersSection({
             )}
           </Box>
 
-          <TextField
-            label={t("orders.notes")}
-            multiline
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            fullWidth
-          />
           </Stack>
           </DetailsToggle>
         </Stack>
@@ -1588,10 +1745,23 @@ export function OrdersSection({
             <ListItemIcon>
               <ShareOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("Поделиться расчётом")}</ListItemText>
+            <ListItemText>{t("Поделиться заказом")}</ListItemText>
           </MenuItem>
         )}
-        {orderMenu?.order.deadline && (
+        {orderMenu && (
+          <MenuItem
+            onClick={() => {
+              setVisitsOrder(orderMenu.order);
+              setOrderMenu(null);
+            }}
+          >
+            <ListItemIcon>
+              <EventOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Примерки и встречи")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu && (orderMenu.order.deadline || orderMenu.order.visits?.length > 0) && (
           <MenuItem
             onClick={() => {
               const target = orderMenu.order;
@@ -1640,25 +1810,9 @@ export function OrdersSection({
                   fullWidth
                   variant={selected ? "contained" : "text"}
                   color={k === "cancelled" ? "error" : selected ? "primary" : "inherit"}
-                  onClick={async () => {
-                    const target = quickStatusOrder;
+                  onClick={() => {
                     setQuickStatusOrder(null);
-                    if (target.status === k) return;
-                    try {
-                      const res = await mutateOfflineSafe(
-                        "PATCH",
-                        `/api/v1/orders/${target.id}`,
-                        { status: k },
-                        `${t("Статус заказа")}: ${target.client_name}`,
-                      );
-                      invalidate();
-                      toast(
-                        res.queued ? t("queue.savedOffline") : `${t("Статус обновлён")}: ${v}`,
-                        res.queued ? "info" : "success",
-                      );
-                    } catch (e) {
-                      toastError(e, t("common.error"));
-                    }
+                    changeStatus(quickStatusOrder, k);
                   }}
                   sx={{ justifyContent: "flex-start", minHeight: 48, borderRadius: "12px" }}
                 >

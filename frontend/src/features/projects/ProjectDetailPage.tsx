@@ -78,11 +78,15 @@ import {
   UNITS,
   clock,
   dateRu,
+  dayInput,
+  dayIso,
   durationRu,
   money,
   num,
   unitFor,
 } from "../../lib/format";
+import { DEFAULT_PROJECT_TYPES } from "../../lib/projectTypes";
+import { PriceCard } from "./PriceCard";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useDraft } from "../../lib/useDraft";
@@ -167,6 +171,7 @@ function AddMaterialDialog({
     qc.invalidateQueries({ queryKey: ["projects"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["material"] });
     qc.invalidateQueries({ queryKey: ["materials-picker-all"] });
     qc.invalidateQueries({ queryKey: ["orders"] });
     qc.invalidateQueries({ queryKey: ["analytics"] });
@@ -556,6 +561,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [patternMenu, setPatternMenu] = useState<{ el: HTMLElement; link: AnyRec } | null>(null);
+  const [manualDay, setManualDay] = useState(dayInput());
   const [manH, setManH] = useState("");
   const [manM, setManM] = useState("");
   const [savingManual, setSavingManual] = useState(false);
@@ -563,6 +569,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [rateInput, setRateInput] = useState("");
   const [editSid, setEditSid] = useState<string | null>(null);
   const [editMin, setEditMin] = useState("");
+  const [editDay, setEditDay] = useState({ was: "", now: "" });
+  const [editStageId, setEditStageId] = useState("");
 
   const [expenseName, setExpenseName] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
@@ -614,6 +622,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     qc.invalidateQueries({ queryKey: ["project", id] });
     qc.invalidateQueries({ queryKey: ["projects"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["material"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["orders"] });
     qc.invalidateQueries({ queryKey: ["analytics"] });
@@ -652,7 +661,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const projectTypes: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
-    : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+    : DEFAULT_PROJECT_TYPES;
 
   const openComplete = async () => {
     // В списке нет материалов: без полного ответа изделие завершилось бы без списания
@@ -780,6 +789,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         project_id: id,
         duration_seconds: manualTotalSeconds,
         stage_id: manualStageId || null,
+        ...(manualDay && manualDay !== dayInput() ? { at: dayIso(manualDay) } : {}),
       });
       setManH("");
       setManM("");
@@ -1807,7 +1817,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
               )}
               {canEdit && (
                 <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}>
-                  <Button variant="text" startIcon={<AddIcon />} onClick={() => setManualOpen(true)}>
+                  <Button variant="text" startIcon={<AddIcon />} onClick={() => {
+                    setManualDay(dayInput());
+                    setManualOpen(true);
+                  }}>
                     {t("Записать вручную")}
                   </Button>
                 </Stack>
@@ -1867,6 +1880,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 aria-label={t("Исправить время")}
                                 onClick={() => {
                                   setEditSid(s.id);
+                                  const day = dayInput(0, s.created_at);
+                                  setEditDay({ was: day, now: day });
+                                  setEditStageId(s.stage_id || "");
                                   setEditMin(String(Math.max(1, Math.round((s.duration_seconds || 0) / 60))));
                                 }}
                               >
@@ -2167,6 +2183,26 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </DetailsToggle>
             </CardContent>
           </Card>
+
+          <PriceCard
+            cost={cost}
+            order={p.order ?? null}
+            canEdit={!p.order?.archived}
+            onApply={async (price) => {
+              if (!p.order) {
+                void navigate({ to: "/projects", search: { tab: "orders", add: "order", projectId: id, price: String(price) } as never });
+                return;
+              }
+              try {
+                await patch(`/api/v1/orders/${p.order.id}`, { total_price: String(price) });
+                invalidate();
+                qc.invalidateQueries({ queryKey: ["orders"] });
+                toast(t("Цена заказа обновлена"));
+              } catch (e) {
+                toastError(e, t("common.error"));
+              }
+            }}
+          />
 
           {/* Дополнительные расходы с удалением */}
           {(canEdit || visibleExpenses.length > 0) && (<Card>
@@ -3015,6 +3051,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       />
                     ))}
                   </Stack>
+                  <TextField
+                    size="small"
+                    label={t("Когда работали")}
+                    type="date"
+                    value={manualDay}
+                    onChange={(e) => setManualDay(e.target.value)}
+                    slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: dayInput() } }}
+                    fullWidth
+                  />
                   <FormControl fullWidth size="small">
                     <InputLabel id="manual-stage-label">{t("Этап работы")}</InputLabel>
                     <Select
@@ -3047,7 +3092,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
             onClick={async () => {
               const mins = parseDecimal(editMin);
               if (!editSid || mins === null || mins <= 0) return;
-              await patch(`/api/v1/work-sessions/${editSid}`, { duration_seconds: Math.round(mins * 60) });
+              await patch(`/api/v1/work-sessions/${editSid}`, {
+                duration_seconds: Math.round(mins * 60),
+                stage_id: editStageId,
+                ...(editDay.now && editDay.now !== editDay.was ? { at: dayIso(editDay.now) } : {}),
+              });
               setEditSid(null);
               invalidate();
               toast(t("Время исправлено"));
@@ -3057,13 +3106,38 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </Button>
         }
       >
-        <TextField
-          label={t("Длительность в минутах")}
-          value={editMin}
-          onChange={(e) => setEditMin(e.target.value)}
-          slotProps={{ htmlInput: { inputMode: "numeric" } }}
-          fullWidth
-        />
+        <Stack spacing={2}>
+          <TextField
+            label={t("Длительность в минутах")}
+            value={editMin}
+            onChange={(e) => setEditMin(e.target.value)}
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            fullWidth
+          />
+          <TextField
+            label={t("Когда работали")}
+            type="date"
+            value={editDay.now}
+            onChange={(e) => setEditDay({ ...editDay, now: e.target.value })}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: dayInput() } }}
+            fullWidth
+          />
+          <TextField
+            select
+            label={t("Этап работы")}
+            value={editStageId}
+            onChange={(e) => setEditStageId(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+            fullWidth
+          >
+            <MenuItem value="">{t("Без этапа")}</MenuItem>
+            {(stages.data || []).map((s: AnyRec) => (
+              <MenuItem key={s.id} value={s.id}>
+                {s.name}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Stack>
       </ResponsiveSheet>
 
       {/* Завершение изделия с живым итогом, округлёнными числами и защитой от 0-остатков */}

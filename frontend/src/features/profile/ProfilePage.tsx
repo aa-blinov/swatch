@@ -98,6 +98,8 @@ const TABS = [
 ] as const;
 
 const PERIODS = [
+  ["day", "Сегодня"],
+  ["week", "Неделя"],
   ["month", "Месяц"],
   ["quarter", "Квартал"],
   ["year", "Год"],
@@ -350,11 +352,14 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
     <Stack spacing={2.5}>
       <Stack spacing={1.5}>
         <Box
+          className="no-scrollbar"
           sx={{
             display: "flex",
-            width: "100%",
             gap: 0.75,
             flexWrap: { xs: "nowrap", sm: "wrap" },
+            overflowX: { xs: "auto", sm: "visible" },
+            mr: { xs: -2, sm: 0 },
+            pr: { xs: 2, sm: 0 },
             pb: 0.25,
           }}
         >
@@ -367,9 +372,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
               variant={period === k ? "filled" : "outlined"}
               onClick={() => setPeriod(k)}
               sx={{
-                flex: { xs: "1 1 auto", sm: "0 0 auto" },
-                minWidth: 0,
-                "& .MuiChip-label": { px: { xs: 0.75, sm: 1.5 } },
+                flex: "0 0 auto",
               }}
             />
           ))}
@@ -456,7 +459,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem label={profitLabel} value={profitValue} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
-                      <KpiItem label={t("Рабочее время")} value={durationRu(a.total_work_seconds || 0)} />
+                      <KpiItem label={t("Получено за период")} value={money(a.orders.paid, a.currency)} />
                     </Grid>
                   </Grid>
                   {overdueRows.length > 0 && (
@@ -511,12 +514,12 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   <DetailsToggle label={t("Подробнее")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
                     <Stack spacing={1}>
                       <Typography variant="caption" color="text.secondary">
-                        {t("Прибыль по факту — только по завершённым заказам, за вычетом материалов и работы")}
+                        {t("Прибыль: цена заказа минус материалы и работа. По факту считается, когда изделие завершено, по плану пока оно в работе. Учтены заказы, созданные за период.")}
                       </Typography>
                       {[
                         [t("Заказы за период"), money(a.orders.revenue, a.currency)],
                         [t("Сумма активных заказов"), money(a.orders.active_revenue, a.currency)],
-                        [t("Оплачено за период"), money(a.orders.paid, a.currency)],
+                        [t("Рабочее время"), durationRu(a.total_work_seconds || 0)],
                         ...(hasFact && hasPlan ? [[t("Прибыль по плану активных"), money(a.orders.profit_planned, a.currency)]] : []),
                       ].map(([label, value]) => (
                         <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
@@ -628,7 +631,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                               <>
                                 {","}{" "}
                                 <Box component="span" className="tabular-nums" sx={{ whiteSpace: "nowrap" }}>
-                                  {t("прибыль")}{"\u00A0"}{money(ord.profit, a.currency)}
+                                  {ord.profit_basis === "snapshot" ? t("прибыль") : t("прибыль по плану")}{"\u00A0"}{money(ord.profit, a.currency)}
                                 </Box>
                               </>
                             )}
@@ -962,6 +965,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   const invalidate = (projectId?: string | null) => {
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["material"] });
     qc.invalidateQueries({ queryKey: ["projects"] });
     if (projectId) qc.invalidateQueries({ queryKey: ["project", projectId] });
     if (fromProject && fromProject !== projectId) qc.invalidateQueries({ queryKey: ["project", fromProject] });
@@ -2523,6 +2527,12 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
         </AccordionSummary>
         <AccordionDetails>
           <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+            <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/orders.csv", "orders.csv")}>
+              {t("Заказы")}
+            </Button>
+            <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/payments.csv", "payments.csv")}>
+              {t("Оплаты")}
+            </Button>
             <Button size="small" variant="outlined" startIcon={<DownloadOutlinedIcon />} onClick={() => void downloadWithAuth("/api/v1/export/materials.csv", "materials.csv")}>
               {t("Материалы")}
             </Button>

@@ -193,7 +193,7 @@ def test_csv_exports(auth_client):
     assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
     assert "Ткань для CSV" in r.text
     r2 = auth_client.get("/api/v1/export/stock-movements.csv")
-    assert r2.status_code == 200 and "receipt" in r2.text
+    assert r2.status_code == 200 and "Поступление" in r2.text
     r3 = auth_client.get("/api/v1/export/projects.csv")
     assert r3.status_code == 200 and "Фактическая себестоимость" in r3.text
 

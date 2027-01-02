@@ -220,9 +220,11 @@ class SessionManualIn(BaseModel):
     stage_id: str | None = None
     hourly_rate: Decimal | None = None
     comment: str = ""
+    at: datetime | None = None
 
 
 class SessionPatch(BaseModel):
+    at: datetime | None = None
     duration_seconds: int | None = None
     hourly_rate: Decimal | None = None
     comment: str | None = None
@@ -408,6 +410,23 @@ class OrderPatch(BaseModel):
     currency: str | None = None
     notes: str | None = None
     archived: bool | None = None
+    # Только вместе со status=cancelled
+    refund: bool = False
+    cancel_projects: bool = False
+
+
+class OrderPaymentIn(BaseModel):
+    amount: Decimal
+    method: str = ""
+    note: str = Field(default="", max_length=300)
+    paid_at: datetime | None = None
+
+
+class OrderVisitIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    starts_at: datetime
+    note: str = ""
+    done: bool = False
 
 
 class CurrentProjectIn(BaseModel):

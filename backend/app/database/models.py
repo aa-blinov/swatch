@@ -529,6 +529,34 @@ class OrderProject(Base):
     created_at = ts_col()
 
 
+class OrderPayment(Base):
+    """Движение денег по заказу: оплата (+) или возврат и исправление (−). Order.prepayment хранит сумму."""
+
+    __tablename__ = "order_payments"
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), index=True, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    method: Mapped[str] = mapped_column(String(16), default="")  # ""|cash|card|transfer
+    note: Mapped[str] = mapped_column(String(300), default="")
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at = ts_col()
+
+
+class OrderVisit(Base):
+    """Примерка, замер или выезд по заказу."""
+
+    __tablename__ = "order_visits"
+    id = id_col()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(120), default="")
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at = ts_col()
+
+
 class PinterestConnection(Base):
     __tablename__ = "pinterest_connections"
     id = id_col()

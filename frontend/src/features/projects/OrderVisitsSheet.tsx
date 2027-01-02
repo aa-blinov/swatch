@@ -1,0 +1,182 @@
+import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
+import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import Box from "@mui/material/Box";
+import IconButton from "@mui/material/IconButton";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import { useState } from "react";
+
+import { ResponsiveSheet } from "../../components/ResponsiveSheet";
+import { api, del, post, type AnyRec } from "../../lib/api";
+import { visitWhen } from "../../lib/format";
+import { toast, toastError } from "../../lib/hooks";
+import { useTranslation } from "../../lib/i18n";
+
+/** Примерки, замеры и выезды одного заказа. */
+export function OrderVisitsSheet({
+  order,
+  onClose,
+  onChange,
+}: {
+  order: AnyRec;
+  onClose: () => void;
+  onChange: (order: AnyRec) => void;
+}) {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("12:00");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const visits: AnyRec[] = order.visits || [];
+  const url = `/api/v1/orders/${order.id}/visits`;
+
+  const run = async (call: () => Promise<AnyRec>, done?: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      onChange(await call());
+      done?.();
+    } catch (e) {
+      toastError(e, t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = () => {
+    if (!date) {
+      setError(t("Укажите дату"));
+      return;
+    }
+    void run(
+      () =>
+        post<AnyRec>(url, {
+          title: title.trim() || t("Примерка"),
+          starts_at: new Date(`${date}T${time || "12:00"}:00`).toISOString(),
+          note: note.trim(),
+        }),
+      () => {
+        setTitle("");
+        setDate("");
+        setNote("");
+        toast(t("Встреча записана"));
+      },
+    );
+  };
+
+  return (
+    <ResponsiveSheet
+      open
+      onClose={onClose}
+      title={`${t("Примерки и встречи")}: ${order.client_name}`}
+      maxWidth="xs"
+      footer={
+        <Button variant="contained" fullWidth disabled={busy} onClick={add}>
+          {t("Записать")}
+        </Button>
+      }
+    >
+      <Stack spacing={2}>
+        {visits.length > 0 && (
+          <Stack spacing={0.75}>
+            {visits.map((v) => (
+              <Stack
+                key={v.id}
+                direction="row"
+                alignItems="center"
+                spacing={0.5}
+                sx={{ pl: 0.5, pr: 0.5, py: 0.5, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow }}
+              >
+                <IconButton
+                  size="small"
+                  disabled={busy}
+                  color={v.done ? "primary" : "default"}
+                  aria-label={v.done ? t("Отметить как предстоящую") : t("Отметить как прошедшую")}
+                  onClick={() =>
+                    void run(() =>
+                      api<AnyRec>(`${url}/${v.id}`, {
+                        method: "PUT",
+                        body: JSON.stringify({ title: v.title, starts_at: v.starts_at, note: v.note, done: !v.done }),
+                      }),
+                    )
+                  }
+                >
+                  {v.done ? <CheckCircleOutlinedIcon fontSize="small" /> : <RadioButtonUncheckedIcon fontSize="small" />}
+                </IconButton>
+                <Box sx={{ flex: 1, minWidth: 0, color: v.done ? "text.secondary" : "text.primary" }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    {v.title}, {visitWhen(v.starts_at)}
+                  </Typography>
+                  {v.note && (
+                    <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-wrap" }}>
+                      {v.note}
+                    </Typography>
+                  )}
+                </Box>
+                <IconButton
+                  size="small"
+                  disabled={busy}
+                  aria-label={t("Удалить встречу")}
+                  onClick={() => void run(() => del<AnyRec>(`${url}/${v.id}`))}
+                >
+                  <DeleteOutlineIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+            ))}
+          </Stack>
+        )}
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+          {[t("Примерка"), t("Замер"), t("Выезд"), t("Монтаж")].map((x) => (
+            <Chip key={x} size="small" clickable label={x} color={title === x ? "primary" : "default"} onClick={() => setTitle(x)} />
+          ))}
+        </Stack>
+        <TextField
+          label={t("Что за встреча")}
+          placeholder={t("Примерка")}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          fullWidth
+        />
+        <Stack direction="row" spacing={1.5}>
+          <TextField
+            label={t("Дата")}
+            type="date"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setError("");
+            }}
+            error={!!error}
+            helperText={error}
+            slotProps={{ inputLabel: { shrink: true } }}
+            fullWidth
+          />
+          <TextField
+            label={t("Время")}
+            type="time"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ width: 130, flexShrink: 0 }}
+          />
+        </Stack>
+        <TextField
+          label={t("Адрес или что проверить")}
+          multiline
+          rows={2}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          fullWidth
+        />
+      </Stack>
+    </ResponsiveSheet>
+  );
+}

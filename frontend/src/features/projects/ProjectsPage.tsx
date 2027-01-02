@@ -49,6 +49,8 @@ import { get, patch, post, type AnyRec } from "../../lib/api";
 import { attachFiles } from "../../lib/attach";
 import { parseDecimal } from "../../lib/decimal";
 import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationRu, money } from "../../lib/format";
+import { DEFAULT_PROJECT_TYPES, guessProjectType } from "../../lib/projectTypes";
+import type { OrderFilter } from "./OrdersSection";
 import { useDraft } from "../../lib/useDraft";
 import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
@@ -72,6 +74,7 @@ export function ProjectsPage() {
     orderId?: string;
     filter?: string;
     projectId?: string;
+    price?: string;
   };
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -92,15 +95,16 @@ export function ProjectsPage() {
   const [q, setQ] = usePersistentState("swatch.projects.q", "");
 
   const [openOrderAdd, setOpenOrderAdd] = useState(false);
+  const [preselectPrice, setPreselectPrice] = useState("");
   const [preselectProjectId, setPreselectProjectId] = useState<string | undefined>(undefined);
   const [focusOrderId, setFocusOrderId] = useState<string | undefined>(undefined);
-  const [orderFilter, setOrderFilter] = useState<"" | "overdue" | "unplanned" | "unlinked">("");
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>("");
   const [addOpen, setAddOpen] = useState(false);
   const [preselectMaterialId, setPreselectMaterialId] = useState<string | null>(null);
   const [preselectQty, setPreselectQty] = useState("");
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState("");
-  const [type, setType] = useState("Платье");
+  const [type, setType] = useState("");
   const [size, setSize] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [cardMenu, setCardMenu] = useState<{ anchor: HTMLElement; project: AnyRec } | null>(null);
@@ -120,8 +124,8 @@ export function ProjectsPage() {
     } else {
       setTab("projects");
     }
-    if (search.filter === "overdue" || search.filter === "unplanned" || search.filter === "unlinked") {
-      setOrderFilter(search.filter);
+    if (["today", "week", "overdue", "debt", "unplanned", "unlinked"].includes(search.filter || "")) {
+      setOrderFilter(search.filter as OrderFilter);
     }
     if (search.orderId) {
       setFocusOrderId(search.orderId);
@@ -129,6 +133,7 @@ export function ProjectsPage() {
       void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
     } else if (search.add === "order") {
       setPreselectProjectId(search.projectId || undefined);
+      setPreselectPrice(String(search.price ?? ""));
       setOpenOrderAdd(true);
       void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
     } else if (search.add === "project") {
@@ -137,7 +142,7 @@ export function ProjectsPage() {
       setAddOpen(true);
       void navigate({ to: "/projects", search: { tab: "projects" } as never, replace: true });
     }
-  }, [search.tab, search.add, search.materialId, search.orderId, search.filter, search.projectId, navigate, setTab]);
+  }, [search.tab, search.add, search.materialId, search.orderId, search.filter, search.projectId, search.price, navigate, setTab]);
 
   const listParams = new URLSearchParams({ page_size: "100" });
   if (archived) listParams.set("archived", "true");
@@ -155,7 +160,7 @@ export function ProjectsPage() {
 
   const types: string[] = me.data?.settings?.project_types?.length
     ? me.data.settings.project_types
-    : ["Платье", "Юбка", "Брюки", "Рубашка", "Блузка", "Жакет", "Пальто", "Аксессуары", "Прочее"];
+    : DEFAULT_PROJECT_TYPES;
 
   const draft = useDraft(
     addOpen ? "project" : null,
@@ -184,7 +189,7 @@ export function ProjectsPage() {
     mutationFn: async () => {
       const p = await post<AnyRec>("/api/v1/projects", {
         name: name.trim(),
-        project_type: type,
+        project_type: type || guessProjectType(types, name),
         size: size.trim(),
       });
       // Изделие уже создано: дальше ошибки не должны оставлять форму открытой, иначе повтор создаст второе
@@ -249,6 +254,7 @@ export function ProjectsPage() {
         <OrdersSection
           autoOpenAdd={openOrderAdd}
           preselectProjectId={preselectProjectId}
+          preselectPrice={preselectPrice}
           onAutoOpenHandled={() => {
             setOpenOrderAdd(false);
             setPreselectProjectId(undefined);
@@ -712,7 +718,7 @@ export function ProjectsPage() {
               <Select
                 labelId="new-proj-type-label"
                 label={t("Тип изделия")}
-                value={type}
+                value={type || guessProjectType(types, name)}
                 onChange={(e) => setType(String(e.target.value))}
               >
                 {types.map((pt) => (

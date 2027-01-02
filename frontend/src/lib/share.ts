@@ -42,14 +42,16 @@ export function buildOrderClientMessage(order: AnyRec, currency = "KZT"): string
   const firstName = String(order.client_name || "").trim().split(/\s+/)[0] || "";
   const greet = firstName ? `Здравствуйте, ${firstName}!` : "Здравствуйте!";
   const what = String(order.description || order.project_name || "").trim();
-  const bal = order.total_price != null ? Number(order.balance_due ?? 0) : 0;
+  const cancelled = order.status === "cancelled";
+  const bal = order.total_price != null && !cancelled ? Number(order.balance_due ?? 0) : 0;
   const balText = bal > 0 ? ` Остаток к оплате: ${money(bal, currency)}.` : "";
 
   if (order.status === "ready") {
     return `${greet} ${what ? `Ваш заказ «${what}»` : "Ваш заказ"} готов ✨${balText} Подскажите, когда удобно забрать?`;
   }
+  if (cancelled) return `${greet} Заказ${what ? ` «${what}»` : ""} отменён.`;
   if (order.status === "issued") {
-    return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}! С радостью сошью для вас снова.`;
+    return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}!${balText} С радостью сошью для вас снова.`;
   }
   const deadlinePart = order.deadline ? ` Срок: ${dateRu(order.deadline)}.` : "";
   return `${greet} По заказу${what ? ` «${what}»` : ""} (${ORDER_STATUSES[order.status] || order.status}).${deadlinePart}${balText}`;
@@ -69,7 +71,7 @@ export function buildOrderShareText(order: AnyRec, currency = "KZT"): string {
     lines.push(`Стоимость: ${money(order.total_price, currency)}`);
     lines.push(`Оплачено: ${money(order.prepayment || 0, currency)}`);
     const bal = Number(order.balance_due ?? 0);
-    lines.push(bal > 0 ? `Остаток к оплате: ${money(bal, currency)}` : "Оплачено полностью");
+    if (order.status !== "cancelled") lines.push(bal > 0 ? `Остаток к оплате: ${money(bal, currency)}` : "Оплачено полностью");
   }
   return lines.join("\n");
 }
@@ -115,20 +117,36 @@ function formatIcsDate(d: Date): string {
 }
 
 export function buildOrderIcs(order: AnyRec, currency = "KZT"): string | null {
-  if (!order.deadline) return null;
-  const dt = new Date(String(order.deadline));
-  if (Number.isNaN(dt.getTime())) return null;
-  const next = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
+  const dt = order.deadline ? new Date(String(order.deadline)) : null;
+  if (dt && Number.isNaN(dt.getTime())) return null;
+  const visits = ((order.visits || []) as AnyRec[]).filter((v) => !v.done);
+  if (!dt && visits.length === 0) return null;
+  const next = dt && new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
   const now = new Date();
   const stamp = `${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
   const descLines = [buildOrderShareText(order, currency)];
   if (order.contact) descLines.push(`Контакт: ${order.contact}`);
   const summary = `Сдача заказа: ${order.client_name}${order.description ? ` — ${order.description}` : ""}`.slice(0, 120);
-  return [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Lapka//RU",
-    "CALSCALE:GREGORIAN",
+  const utc = (ms: number) => `${new Date(ms).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
+  const visitEvents = visits.flatMap((v) => {
+    const at = new Date(v.starts_at).getTime();
+    return [
+      "BEGIN:VEVENT",
+      `UID:visit-${v.id}@lapka.blinov.monster`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${utc(at)}`,
+      `DTEND:${utc(at + 3_600_000)}`,
+      `SUMMARY:${icsEscape(`${v.title}: ${order.client_name}`)}`,
+      `DESCRIPTION:${icsEscape([v.note, order.contact].filter(Boolean).join("\n"))}`,
+      "BEGIN:VALARM",
+      "TRIGGER:-PT2H",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${icsEscape(`${v.title}: ${order.client_name}`)}`,
+      "END:VALARM",
+      "END:VEVENT",
+    ];
+  });
+  const deadlineEvent = dt && next ? [
     "BEGIN:VEVENT",
     // Старый домен намеренно: с другим UID уже добавленные в календарь заказы задвоятся
     `UID:order-${order.id}@studio.blinov.monster`,
@@ -143,6 +161,14 @@ export function buildOrderIcs(order: AnyRec, currency = "KZT"): string | null {
     `DESCRIPTION:${icsEscape(`Завтра: ${summary}`)}`,
     "END:VALARM",
     "END:VEVENT",
+  ] : [];
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Lapka//RU",
+    "CALSCALE:GREGORIAN",
+    ...deadlineEvent,
+    ...visitEvents,
     "END:VCALENDAR",
   ].join("\r\n");
 }

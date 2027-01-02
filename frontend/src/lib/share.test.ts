@@ -76,4 +76,21 @@ describe("share helpers", () => {
     expect(ics).toContain("TRIGGER:-P1D");
     expect(ics).toContain("END:VCALENDAR");
   });
+
+  it("кладёт встречи в календарь и без срока заказа", () => {
+    const order = { id: "1", client_name: "Томирис", visits: [
+      { id: "v1", title: "Примерка", starts_at: "2027-01-05T10:00:00Z", done: false },
+      { id: "v2", title: "Замер", starts_at: "2027-01-01T10:00:00Z", done: true },
+    ] };
+    const ics = buildOrderIcs(order);
+    expect(ics?.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(ics).toContain("DTSTART:20270105T100000Z");
+    expect(buildOrderIcs({ id: "1", client_name: "А" })).toBeNull();
+  });
+
+  it("не просит долг по отменённому заказу и напоминает о нём по выданному", () => {
+    const o = { client_name: "Анна", description: "Юбка", total_price: 100, prepayment: 40, balance_due: 60 };
+    expect(buildOrderClientMessage({ ...o, status: "cancelled" })).toBe("Здравствуйте, Анна! Заказ «Юбка» отменён.");
+    expect(buildOrderClientMessage({ ...o, status: "issued" })).toContain("Остаток к оплате");
+  });
 });

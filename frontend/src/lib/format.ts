@@ -56,6 +56,21 @@ export function dateRu(iso: string | null | undefined): string {
   return new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
+/** «5 янв., 15:00» для примерок и встреч */
+export function visitWhen(iso: string): string {
+  return new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Дата из поля ввода в полдень, чтобы часовой пояс не сдвинул день */
+export const dayIso = (day: string): string => new Date(`${day}T12:00:00`).toISOString();
+
+/** День плюс n для поля даты, без второго аргумента от сегодня */
+export function dayInput(n = 0, from?: string): string {
+  const d = from ? new Date(from) : new Date();
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function localizedMap(map: Record<string, string>): Record<string, string> {
   return new Proxy(map, {
     get(target, prop) {

@@ -32,8 +32,13 @@ export function useUndoDelete() {
     for (const run of runners) void run();
   }, []);
 
-  useEffect(() => () => {
-    flushAll();
+  useEffect(() => {
+    // Обновили или закрыли страницу раньше пяти секунд: удаление всё равно состоится
+    window.addEventListener("pagehide", flushAll);
+    return () => {
+      window.removeEventListener("pagehide", flushAll);
+      flushAll();
+    };
   }, [flushAll]);
 
   const scheduleDelete = useCallback(

@@ -9,6 +9,7 @@ from app.core.errors import err
 from app.database.models import Project, ProjectCostSnapshot, UserSettings
 from app.services.costing import project_cost
 from app.services.inventory import active_reservations, consume, get_material, release_reservation
+from app.services.orders import sync_project_order
 from app.services.timer import active_session
 
 # idea -> planned/waiting/in_progress/cancelled/archived; in_progress -> paused/completed/...
@@ -57,6 +58,8 @@ def change_status(db: Session, *, user_id, project: Project, new_status: str) ->
         project.archived_at = None
     project.version += 1
     db.flush()
+    if new_status == "in_progress":
+        sync_project_order(db, project)
     return project
 
 

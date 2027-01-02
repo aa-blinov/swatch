@@ -1,6 +1,7 @@
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
+import AddIcon from "@mui/icons-material/Add";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
@@ -10,10 +11,11 @@ import Divider from "@mui/material/Divider";
 import Grid from "@mui/material/Grid";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
+import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -33,6 +35,10 @@ const MEASUREMENT_FIELDS = [
   ["sleeve", "Рукав, см"],
   ["length", "Длина изделия, см"],
 ] as const;
+const KNOWN = new Set<string>(MEASUREMENT_FIELDS.map(([k]) => k));
+
+const sameMeasurements = (a: AnyRec, b: AnyRec) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => String(a[k] ?? "") === String(b[k] ?? ""));
 
 export function ClientSheet({
   open,
@@ -59,6 +65,18 @@ export function ClientSheet({
   const [contact, setContact] = useState("");
   const [meas, setMeas] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
+  const [newField, setNewField] = useState("");
+  const clients = useQuery({ queryKey: ["clients"], queryFn: () => get<AnyRec[]>("/api/v1/clients"), enabled: open });
+  // Свои мерки других клиентов подсказываем, чтобы не набирать название заново
+  const fieldHints = [
+    ...new Set((clients.data || []).flatMap((c) => Object.keys(c.measurements || {})).filter((k) => !KNOWN.has(k) && !(k in meas))),
+  ];
+  const addField = (raw: string) => {
+    const key = raw.trim();
+    const known = MEASUREMENT_FIELDS.some(([, label]) => t(label).toLocaleLowerCase() === key.toLocaleLowerCase());
+    if (key && !known && !(key in meas)) setMeas((prev) => ({ ...prev, [key]: "" }));
+    setNewField("");
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -81,6 +99,7 @@ export function ClientSheet({
         for (const [key] of MEASUREMENT_FIELDS) {
           nextMeas[key] = rawMeas[key] != null ? String(rawMeas[key]) : "";
         }
+        for (const [key, v] of Object.entries(rawMeas)) if (!KNOWN.has(key)) nextMeas[key] = v != null ? String(v) : "";
         setMeas(nextMeas);
         setNotes(data.notes || "");
       })
@@ -98,7 +117,7 @@ export function ClientSheet({
     !client ||
       (contact === (client.contact || "") &&
         notes === (client.notes || "") &&
-        MEASUREMENT_FIELDS.every(([k]) => (meas[k] || "") === String(client.measurements?.[k] ?? ""))),
+        sameMeasurements(meas, client.measurements || {})),
     (d) => {
       setContact(d.contact ?? "");
       setMeas(d.meas ?? {});
@@ -111,8 +130,8 @@ export function ClientSheet({
     setSaving(true);
     try {
       const cleaned: Record<string, string> = {};
-      for (const [k] of MEASUREMENT_FIELDS) {
-        const v = (meas[k] || "").trim();
+      for (const [k, raw] of Object.entries(meas)) {
+        const v = (raw || "").trim();
         if (v) cleaned[k] = v;
       }
       const updated = await patch<AnyRec>(`/api/v1/clients/${client.id}`, {
@@ -219,7 +238,42 @@ export function ClientSheet({
                   />
                 </Grid>
               ))}
+              {Object.keys(meas)
+                .filter((k) => !KNOWN.has(k))
+                .map((key) => (
+                  <Grid key={key} size={{ xs: 6 }}>
+                    <TextField
+                      size="small"
+                      label={key}
+                      value={meas[key]}
+                      onChange={(e) => setMeas((prev) => ({ ...prev, [key]: e.target.value }))}
+                      fullWidth
+                    />
+                  </Grid>
+                ))}
             </Grid>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
+              <Autocomplete
+                freeSolo
+                fullWidth
+                size="small"
+                options={fieldHints}
+                inputValue={newField}
+                value={null}
+                onInputChange={(_e, v) => setNewField(v)}
+                onChange={(_e, v) => v && addField(v)}
+                renderInput={(params) => <TextField {...params} label={t("Своя мерка: глубина вытачки, шаг")} />}
+              />
+              <Button
+                variant="outlined"
+                startIcon={<AddIcon />}
+                disabled={!newField.trim()}
+                onClick={() => addField(newField)}
+                sx={{ flexShrink: 0 }}
+              >
+                {t("Добавить")}
+              </Button>
+            </Stack>
           </Box>
 
           <TextField

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import err
 from app.database.models import Project, WorkSession, WorkStage
 from app.services.inventory import aware
+from app.services.orders import mark_started
 
 
 def elapsed_seconds(session: WorkSession, now: datetime | None = None) -> int:
@@ -38,6 +39,14 @@ def _rate_for(db: Session, user_id, project: Project, override: Decimal | None) 
     return Decimal(s.hourly_rate) if s and s.hourly_rate is not None else None
 
 
+def check_worked_at(at: datetime | None) -> datetime | None:
+    """Когда работали: прошлое или сегодня. Сутки запаса на разницу часовых поясов."""
+    at = aware(at) if at else None
+    if at and at > datetime.now(UTC) + timedelta(days=1):
+        raise err("invalid_date", "Дата работы ещё не наступила")
+    return at
+
+
 def start_session(db: Session, *, user_id, project: Project, stage_id=None,
                   hourly_rate=None, at: datetime | None = None) -> WorkSession:
     existing = active_session(db, user_id)
@@ -56,8 +65,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
         source="timer")
     db.add(session)
     db.flush()
-    if project.status in ("idea", "planned", "waiting_materials", "paused"):
-        project.status = "in_progress"
+    mark_started(db, project)
     return session
 
 
@@ -105,7 +113,8 @@ def change_stage(db: Session, *, user_id, session: WorkSession, stage_id) -> Wor
 
 
 def manual_session(db: Session, *, user_id, project: Project, duration_seconds: int,
-                   stage_id=None, hourly_rate=None, comment="") -> WorkSession:
+                   stage_id=None, hourly_rate=None, comment="",
+                   at: datetime | None = None) -> WorkSession:
     if duration_seconds <= 0:
         raise err("invalid_duration", "Длительность должна быть больше нуля")
     stage_name = ""
@@ -113,14 +122,16 @@ def manual_session(db: Session, *, user_id, project: Project, duration_seconds: 
         stage = db.get(WorkStage, stage_id)
         if stage and stage.user_id == user_id:
             stage_name = stage.name
-    now = datetime.now(UTC)
+    now = check_worked_at(at) or datetime.now(UTC)
     session = WorkSession(
         user_id=user_id, project_id=project.id, stage_id=stage_id, stage_name=stage_name,
         status="completed", started_at=now - timedelta(seconds=duration_seconds),
         ended_at=now, accumulated_seconds=duration_seconds, duration_seconds=duration_seconds,
-        hourly_rate=_rate_for(db, user_id, project, hourly_rate), source="manual", comment=comment)
+        hourly_rate=_rate_for(db, user_id, project, hourly_rate), source="manual", comment=comment,
+        created_at=now)
     db.add(session)
     db.flush()
+    mark_started(db, project)
     return session
 
 
