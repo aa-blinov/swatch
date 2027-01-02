@@ -165,3 +165,95 @@ def test_password_guessing_inside_a_session_is_limited(auth_client, path):
     c = sign_up()
     body = {"password": "nope", "current_password": "nope", "new_password": PASSWORD}
     assert [c.post(f"/api/v1/auth/{path}", json=body).status_code for _ in range(11)] == [401] * 10 + [429]
+
+
+def send_chunks(c, data, size=50_000):
+    for offset in range(0, len(data), size):
+        r = c.put(f"/api/v1/backup/import/chunk?offset={offset}", content=data[offset:offset + size])
+        assert r.status_code == 200, r.text
+
+
+def test_backup_import_in_chunks(auth_client, monkeypatch):
+    source, target = sign_up(), sign_up()
+    asset = upload(source).json()
+    archive = source.get("/api/v1/backup/export").content
+    url = "/api/v1/backup/import"
+    source.post("/api/v1/auth/delete-account", json={"password": PASSWORD})
+
+    assert target.post(url).status_code == 409  # ничего не загружено
+    assert target.put(f"{url}/chunk?offset=10", content=b"x").status_code == 409  # дырка в файле
+    target.put(f"{url}/chunk?offset=0", content=b"garbage" * 99_999)  # прошлая брошенная загрузка длиннее новой
+    send_chunks(target, archive)
+    last = (len(archive) - 1) // 50_000 * 50_000
+    target.put(f"{url}/chunk?offset={last}", content=archive[last:])  # повтор куска после обрыва
+    r = target.post(url)
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"]["media_assets"] == 1
+    assert target.get(f"/api/v1/media/{asset['id']}/content").status_code == 200
+    assert target.post(url).status_code == 409  # временный файл убран
+
+    # Обрезанный архив не оставляет ни записей, ни файла
+    fresh = sign_up()
+    send_chunks(fresh, archive[:-100])
+    assert fresh.post(url).status_code == 400
+    monkeypatch.setattr(get_settings(), "media_quota_bytes", -50 * 1024 * 1024)
+    assert fresh.put(f"{url}/chunk?offset=0", content=b"x").status_code == 413
+
+
+def test_damaged_photo_in_backup_rolls_everything_back(auth_client):
+    c = sign_up()
+    buf = io.BytesIO()
+    row = {"id": str(uuid.uuid4()), "name": "Не должна появиться"}
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("backup.json", json.dumps({"format": "swatch-backup-v1", "tables": {"clients": [row]}}))
+        z.writestr("media/a.webp", b"PHOTOBYTES")
+    r = c.post("/api/v1/backup/import", content=buf.getvalue().replace(b"PHOTOBYTES", b"photobytes"))
+    assert r.status_code == 400
+    assert c.get("/api/v1/clients").json() == []
+    assert c.get("/api/v1/backup/status").json()["media_used_bytes"] == 0
+
+
+def test_backup_moves_workshop_to_a_new_account(auth_client):
+    """Главный случай: скачали копию, удалили аккаунт, завели новый и подняли всё обратно."""
+    old, new = sign_up(), sign_up()
+    old.post("/api/v1/onboarding/demo", json={})
+    new.patch("/api/v1/settings", json={"onboarding_done": True})
+    old.patch("/api/v1/settings", json={"currency": "EUR"})
+    top = old.post("/api/v1/categories", json={"name": "Своя"}).json()
+    sub = old.post("/api/v1/categories", json={"name": "Вложенная", "parent_id": top["id"]}).json()
+    old.post("/api/v1/categories", json={"name": "Третья", "parent_id": sub["id"]})
+    fabrics = next(c for c in old.get("/api/v1/categories").json() if c["name"] == "Ткани")
+    mat = old.post("/api/v1/materials", json={"name": "Лён", "category_id": fabrics["id"]}).json()
+    archive = old.get("/api/v1/backup/export").content
+
+    r = new.post("/api/v1/backup/import", content=archive)
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "backup_in_use")
+    assert old.post("/api/v1/auth/delete-account", json={"password": PASSWORD}).status_code == 200
+
+    # Дети раньше родителей: порядок строк в копии не гарантирован
+    src, buf = zipfile.ZipFile(io.BytesIO(archive)), io.BytesIO()
+    data = json.loads(src.read("backup.json"))
+    data["tables"]["categories"].reverse()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("backup.json", json.dumps(data))
+        for n in src.namelist():
+            if n.startswith("media/"):
+                z.writestr(n, src.read(n))
+    for _ in range(2):  # повторный импорт ничего не задваивает
+        r = new.post("/api/v1/backup/import", content=buf.getvalue())
+        assert r.status_code == 200, r.text
+        settings = new.get("/api/v1/auth/me").json()["settings"]
+        assert (settings["currency"], settings["onboarding_done"]) == ("EUR", True)
+        cats = json.loads(zipfile.ZipFile(io.BytesIO(new.get("/api/v1/backup/export").content)).read("backup.json"))["tables"]
+        assert sorted(c["name"] for c in cats["categories"]) == sorted(c["name"] for c in data["tables"]["categories"])
+        for name in ("work_stages", "storage_locations", "materials", "projects", "media_assets", "stock_movements"):
+            assert len(cats[name]) == len(data["tables"][name]), name
+    twin = next(c for c in new.get("/api/v1/categories").json() if c["name"] == "Ткани")
+    assert new.get(f"/api/v1/materials/{mat['id']}").json()["category_id"] == twin["id"]
+
+
+def test_broken_rows_are_a_clear_error(auth_client):
+    c = sign_up()
+    for row in ({"id": str(uuid.uuid4()), "name": None}, {"id": "мусор"}, {"id": str(uuid.uuid4()), "created_at": 5}):
+        r = c.post("/api/v1/backup/import", content=json.dumps({"format": "swatch-backup-v1", "tables": {"clients": [row]}}))
+        assert (r.status_code, r.json()["error"]["code"]) == (400, "invalid_backup"), r.text

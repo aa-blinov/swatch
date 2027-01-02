@@ -7,18 +7,23 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
 import zipfile
+import zlib
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_cookie_session, verify_csrf
@@ -460,6 +465,7 @@ def delete_account(body: DeleteAccountIn, response: Response, db: Session = Depe
     db.execute(delete(User).where(User.id.in_(ids)))
     db.commit()
     # Файлы только после записи в базу: если она не удалась, фото должны остаться
+    import_file(ids[0]).unlink(missing_ok=True)
     folder = get_settings().media_dir / str(ids[0])
     shutil.rmtree(folder, ignore_errors=True)
     if folder.exists():
@@ -5783,7 +5789,8 @@ def reorder_media(body: dict, db: Session = Depends(get_db), user: User = Depend
 
 
 # ---------------------------------------------------------------- backup
-MAX_BACKUP_JSON = 200 * 1024 * 1024
+BAD_BACKUP = "Файл повреждён или это не копия из Лапки"
+MAX_BACKUP_JSON = 50 * 1024 * 1024
 BACKUP_TABLES = [
     UserSettings, Category, StorageLocation, Tag, MediaAsset, Material, MaterialBatch,
     FabricCut, Project, ProjectMaterial, StockMovement, StockReservation, WorkStage,
@@ -5864,72 +5871,179 @@ def backup_export(db: Session = Depends(get_db), user: User = Depends(get_curren
         "X-Checksum-Sha256": digest})
 
 
+def import_file(user_id: uuid.UUID) -> Path:
+    # Не в папке с фото: незаконченная загрузка не должна попасть ни в квоту, ни в резервную копию
+    return Path(tempfile.gettempdir()) / "lapka-import" / f"{user_id}.part"
+
+
+def write_import_chunk(user_id: uuid.UUID, offset: int, data: bytes) -> int:
+    path = import_file(user_id)
+    if offset == 0:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for old in path.parent.iterdir():  # брошенные на полпути
+            if old.stat().st_mtime < time.time() - 3600:
+                old.unlink(missing_ok=True)
+    size = path.stat().st_size if path.exists() else 0
+    if not 0 <= offset <= size:
+        raise err("import_restart", "Загрузка копии прервалась. Начните заново", 409)
+    if offset + len(data) > get_settings().media_quota_bytes + MAX_BACKUP_JSON:
+        raise err("media_quota", "Место для фото и файлов закончилось. Удалите лишнее и очистите корзину", 413)
+    with path.open("r+b" if offset else "wb") as f:
+        # Повтор куска после обрыва ложится на то же место
+        f.seek(offset)
+        f.write(data)
+        f.truncate()
+    return offset + len(data)
+
+
+@router.put("/backup/import/chunk")
+async def backup_import_chunk(request: Request, offset: int, user: User = Depends(get_current_user)):
+    """Копия приходит кусками: прокси обрывает любой запрос дольше минуты, целиком большая не успевает."""
+    data = await request.body()
+    return {"size": await run_in_threadpool(write_import_chunk, user.id, offset, data)}
+
+
 @router.post("/backup/import")
 async def backup_import(request: Request, db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):
-    raw = await request.body()
+    """Пустое тело: разобрать загруженное кусками. Непустое: вся копия в одном запросе."""
+    data = await request.body()
+    # В потоке: распаковка гигабайта остановила бы сервер для всех
+    return await run_in_threadpool(import_backup, db, user, data)
+
+
+def import_backup(db: Session, user: User, data: bytes) -> dict:
+    path = import_file(user.id)
+    if not data and not path.exists():
+        raise err("import_restart", "Загрузка копии прервалась. Начните заново", 409)
     try:
-        import zipfile as _zf
-        if raw[:2] == b"PK":
-            zf = _zf.ZipFile(io.BytesIO(raw))
+        with io.BytesIO(data) if data else path.open("rb") as source:
+            result = restore_backup(db, user, source)
+    except ApiError:
+        if not data:
+            path.unlink(missing_ok=True)
+        raise
+    if not data:
+        path.unlink(missing_ok=True)
+    return result
+
+
+def backup_value(col, v):
+    if v is None:
+        return None
+    if col.name in ("filename", "thumb_filename"):
+        # Имя из чужого архива: путь с ../ или / вёл бы к файлам других мастерских и сервера
+        return re.sub(r"[^\w.-]", "", str(v)).lstrip(".")
+    tname = type(col.type).__name__
+    if "UUID" in tname.upper():
+        return uq(v)
+    if "DateTime" in tname:
+        return datetime.fromisoformat(v)
+    if "Numeric" in tname:
+        return Decimal(str(v))
+    return v
+
+
+def category_depth(rows: dict, row_id: uuid.UUID) -> int:
+    depth = 0
+    while (row := rows.get(row_id)) and depth < 50:
+        row_id, depth = uq(row.get("parent_id")), depth + 1
+    return depth
+
+
+def restore_rows(db: Session, user: User, tables: dict) -> dict:
+    """Добавляет записи копии. Что уже есть в мастерской, не трогает; копия другого аккаунта поднимается и в новом."""
+    insert = (postgresql if db.get_bind().dialect.name == "postgresql" else sqlite).insert
+    same: dict[uuid.UUID, uuid.UUID] = {}  # запись из копии -> такая же, заведённая при регистрации
+    imported = {}
+    for model in BACKUP_TABLES:  # порядок важен: сначала то, на что ссылаются остальные
+        rows = {uq(r["id"]): r for r in tables.get(model.__tablename__) or [] if r.get("id")}
+        if not rows:
+            continue
+        ids = list(rows)
+        for start in range(0, len(ids), 1000):
+            for found, owner in db.execute(select(model.id, model.user_id).where(model.id.in_(ids[start:start + 1000]))):
+                if owner != user.id:
+                    raise err("backup_in_use", "Эти записи уже есть в другом аккаунте. Сначала удалите его", 409)
+                del rows[found]
+        cols = [c for c in model.__table__.columns if c.name not in ("id", "user_id")]
+        if model is UserSettings and user.settings:
+            for row in rows.values():
+                for c in cols:
+                    # Знакомство с приложением второй раз не показываем
+                    if c.name in row and c.name != "version" and not (c.name == "onboarding_done" and not row[c.name]):
+                        setattr(user.settings, c.name, backup_value(c, row[c.name]))
+            imported[model.__tablename__] = len(rows)
+            continue
+        ordered = list(rows)
+        if model is Category:
+            ordered.sort(key=partial(category_depth, rows))  # родитель раньше вложенных
+        named = {}
+        if model in (Category, StorageLocation, Tag, WorkStage):
+            named = {(x.name, getattr(x, "parent_id", None)): x.id for x in db.execute(
+                select(model).where(model.user_id == user.id)).scalars() if not getattr(x, "archived", False)}
+        batches = defaultdict(list)
+        for row_id in ordered:
+            row = rows[row_id]
+            values = {c.name: backup_value(c, row[c.name]) for c in cols if c.name in row}
+            values = {k: same.get(v, v) if isinstance(v, uuid.UUID) else v for k, v in values.items()}
+            if twin := named.get((values.get("name"), values.get("parent_id"))):
+                same[row_id] = twin
+                continue
+            batches[tuple(values)].append({"id": row_id, "user_id": user.id, **values})
+        for batch in batches.values():
+            # Повтор уникального ключа (например, изделие завершили заново) значит, что запись уже есть
+            db.execute(insert(model).on_conflict_do_nothing(), batch)
+        imported[model.__tablename__] = sum(map(len, batches.values()))
+    return imported
+
+
+def restore_backup(db: Session, user: User, source) -> dict:
+    zf, files, folder = None, {}, get_settings().media_dir / str(user.id)
+    try:
+        is_zip = source.read(2) == b"PK"
+        size = source.seek(0, os.SEEK_END)
+        source.seek(0)
+        if is_zip:
+            zf = zipfile.ZipFile(source)
             # Размеры из оглавления: больше заявленного zipfile не распакует, так что zip-бомба сюда не пройдёт
-            if zf.getinfo("backup.json").file_size > MAX_BACKUP_JSON:
-                raise ValueError("backup.json слишком большой")
-            payload = json.loads(zf.read("backup.json"))
-            folder = get_settings().media_dir / str(user.id)
+            size = zf.getinfo("backup.json").file_size
+        if size > MAX_BACKUP_JSON:
+            raise ValueError("backup.json слишком большой")
+        payload = json.loads(zf.read("backup.json") if zf else source.read())
+        if zf:
             files = {Path(i.filename).name: i for i in zf.infolist()
-                     if i.filename.startswith("media/") and not i.is_dir()}
-            check_quota(user.id, sum(
-                i.file_size - (p.stat().st_size if (p := folder / n).is_file() else 0) for n, i in files.items()))
-            folder.mkdir(parents=True, exist_ok=True)
-            for name, info in files.items():
-                (folder / name).write_bytes(zf.read(info))
-        else:
-            payload = json.loads(raw)
+                     if i.filename.startswith("media/") and not i.is_dir()
+                     and not (folder / Path(i.filename).name).exists()}  # имена уникальны: что есть, то уже на месте
+            check_quota(user.id, sum(i.file_size for i in files.values()))
     except ApiError:
         raise
     except Exception as exc:
-        raise err("invalid_backup", f"Некорректная резервная копия: {exc}")
-    if payload.get("format") != "swatch-backup-v1":
-        raise err("invalid_backup", "Неподдерживаемый формат резервной копии")
-    imported = {}
-    tables = {m.__tablename__: m for m in BACKUP_TABLES}
-    for table_name, rows in (payload.get("tables") or {}).items():
-        model = tables.get(table_name)
-        if not model:
-            continue
-        count = 0
-        for row in rows:
-            row_id = uq(row.get("id"))
-            if not row_id or db.get(model, row_id):
-                continue
-            values = {}
-            for col in model.__table__.columns:
-                if col.name not in row or col.name in ("id", "user_id"):
-                    continue
-                v = row[col.name]
-                if col.name in ("filename", "thumb_filename") and v is not None:
-                    # Имя из чужого архива: путь с ../ или / вёл бы к файлам других мастерских и сервера
-                    v = re.sub(r"[^\w.-]", "", str(v)).lstrip(".")
-                # UUID/datetime coercion by column type name
-                tname = type(col.type).__name__
-                if v is not None and ("UUID" in tname or col.name.endswith("_id")):
-                    try:
-                        v = uq(v)
-                    except Exception:
-                        v = None
-                elif v is not None and "DateTime" in tname and isinstance(v, str):
-                    v = datetime.fromisoformat(v)
-                elif v is not None and "Numeric" in tname:
-                    v = Decimal(str(v))
-                values[col.name] = v
-            obj = model(id=row_id, user_id=user.id, **values)
-            db.add(obj)
-            count += 1
-        imported[table_name] = count
-    db.flush()
+        logger.warning("Backup import rejected: %s", exc)
+        raise err("invalid_backup", BAD_BACKUP)
+    if not isinstance(payload, dict) or payload.get("format") != "swatch-backup-v1":
+        raise err("invalid_backup", BAD_BACKUP)
+    try:
+        imported = restore_rows(db, user, payload.get("tables") or {})
+        db.flush()
+    except (SQLAlchemyError, ArithmeticError, AttributeError, TypeError, ValueError) as exc:
+        logger.warning("Backup import rejected: %s", exc)
+        raise err("invalid_backup", BAD_BACKUP)
     backfill_payments(db, user.id)
-    db.commit()
+    # Файлы до commit: если архив битый, записи без фото не сохранятся
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, info in files.items():
+            with zf.open(info) as src, (folder / name).open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+        db.commit()
+    except Exception as exc:
+        for name in files:
+            (folder / name).unlink(missing_ok=True)
+        if isinstance(exc, zipfile.BadZipFile | zlib.error | EOFError):
+            logger.warning("Backup import rejected: %s", exc)
+            raise err("invalid_backup", BAD_BACKUP)
+        raise
     return {"imported": imported}
 
 

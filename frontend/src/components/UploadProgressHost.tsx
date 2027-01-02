@@ -44,7 +44,7 @@ export function UploadProgressHost({ bottomOffset = 88 }: { bottomOffset?: numbe
                 ? t("Ошибка загрузки")
                 : item.phase === "processing"
                   ? t("Обработка…")
-                  : `${t("Загрузка иллюстрации…")} ${item.percent}%`;
+                  : `${t(item.previewUrl ? "Загрузка иллюстрации…" : "Загрузка файла…")} ${item.percent}%`;
 
           return (
             <Paper

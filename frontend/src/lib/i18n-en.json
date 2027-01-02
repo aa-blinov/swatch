@@ -1752,5 +1752,9 @@
   "Неверный логин или пароль": "Wrong username or password",
   "Этот логин уже занят": "This username is taken",
   "Этот email уже используется": "This email is already in use",
-  "Файл превышает допустимый размер": "The file is too large"
+  "Файл превышает допустимый размер": "The file is too large",
+  "Загрузка файла…": "Uploading file…",
+  "Загрузка копии прервалась. Начните заново": "The backup upload was interrupted. Start again",
+  "Эти записи уже есть в другом аккаунте. Сначала удалите его": "These records already exist in another account. Delete that account first",
+  "Файл повреждён или это не копия из Лапки": "The file is damaged or is not a Lapka backup"
 }

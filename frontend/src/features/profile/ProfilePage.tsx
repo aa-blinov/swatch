@@ -70,7 +70,7 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { TrashSheet } from "../../components/TrashSheet";
-import { api, del, downloadWithAuth, get, patch, post, type AnyRec } from "../../lib/api";
+import { api, del, downloadWithAuth, get, importBackup, patch, post, type AnyRec } from "../../lib/api";
 import { attachFiles } from "../../lib/attach";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
@@ -1951,25 +1951,18 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
     qc.invalidateQueries({ queryKey: ["storage"] });
   };
 
+  const [importing, setImporting] = useState(false);
   const doImport = async (file: File) => {
-    const buf = await file.arrayBuffer();
-    const m = document.cookie.match(/(?:^|;\s*)swatch_csrf=([^;]*)/);
-    const res = await fetch(apiUrl("/api/v1/backup/import"), {
-      method: "POST",
-      body: buf,
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        ...(m ? { "X-CSRF-Token": decodeURIComponent(m[1]) } : {}),
-      },
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      toast(data?.error?.message || t("Ошибка импорта"), "error");
-      return;
+    setImporting(true);
+    try {
+      await importBackup(file);
+      await qc.invalidateQueries();
+      toast(t("Резервная копия импортирована"));
+    } catch {
+      /* ошибку уже показал importBackup */
+    } finally {
+      setImporting(false);
     }
-    await qc.invalidateQueries();
-    toast(t("Резервная копия импортирована"));
   };
 
   const activeCurrency = currency ?? s.currency ?? "KZT";
@@ -2313,7 +2306,7 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
             >
               {t("Корзина")}{trashSummary.data?.total ? ` (${trashSummary.data.total})` : ""}
             </Button>
-            <Button component="label" variant="text" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", minHeight: 40 }}>
+            <Button component="label" disabled={importing} variant="text" size="small" startIcon={<FileUploadOutlinedIcon />} sx={{ whiteSpace: "nowrap", minHeight: 40 }}>
               {t("Импортировать")}
               <input
                 type="file"

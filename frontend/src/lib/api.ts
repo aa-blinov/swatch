@@ -205,6 +205,44 @@ export async function uploadMedia(
   });
 }
 
+const IMPORT_CHUNK = 4 * 1024 * 1024; // успевает за минуту, после которой прокси рвёт запрос, даже на 0,6 Мбит/с
+
+/** Обрыв связи и 5xx повторяем: сервер кладёт кусок на то же место, а разбор защищён ключом от второго раза. */
+async function retrying<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (isRejected(e) || attempt >= 5) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+}
+
+export async function importBackup(file: File): Promise<void> {
+  const uploadId = beginUpload(file);
+  try {
+    for (let offset = 0; offset === 0 || offset < file.size; offset += IMPORT_CHUNK) {
+      await retrying(() =>
+        api(`/api/v1/backup/import/chunk?offset=${offset}`, {
+          method: "PUT",
+          body: file.slice(offset, offset + IMPORT_CHUNK),
+          silent: true,
+        }),
+      );
+      updateUpload(uploadId, { percent: Math.min(99, Math.round(((offset + IMPORT_CHUNK) / file.size) * 100)) });
+    }
+    updateUpload(uploadId, { percent: 100, phase: "processing" });
+    const idempotencyKey = crypto.randomUUID();
+    await retrying(() => api("/api/v1/backup/import", { method: "POST", idempotencyKey, silent: true }));
+    finishUpload(uploadId, true);
+  } catch (e) {
+    finishUpload(uploadId, false);
+    notifyError(e instanceof Error ? e.message : i18n.t("Ошибка импорта"));
+    throw e;
+  }
+}
+
 export async function downloadWithAuth(path: string, filename: string): Promise<boolean> {
   const res = await fetch(apiUrl(path), { credentials: "same-origin" });
   if (!res.ok) {
