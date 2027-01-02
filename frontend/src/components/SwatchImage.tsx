@@ -123,7 +123,7 @@ export function SwatchImage({
             height: "100%",
             objectFit: "cover",
             opacity: wasWarmOnMount || isHigh || loaded ? 1 : 0,
-            transition: wasWarmOnMount || isHigh ? "none" : "opacity 160ms ease",
+            transition: wasWarmOnMount || isHigh ? "none" : "opacity var(--sw-fast) ease",
           }}
         />
       </Box>

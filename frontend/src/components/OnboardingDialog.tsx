@@ -363,7 +363,7 @@ export function OnboardingDialog({
                     gap: 1.5,
                     fontFamily: "inherit",
                     color: "inherit",
-                    transition: "border-color 140ms ease, background-color 140ms ease",
+                    transition: "border-color var(--sw-fast) ease, background-color var(--sw-fast) ease",
                   }}
                 >
                   <Box

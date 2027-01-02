@@ -62,6 +62,8 @@ import { useAppTheme, type ThemeMode } from "../theme/ThemeProvider";
 import { Logo } from "./Logo";
 import { PullToRefresh } from "./PullToRefresh";
 import { ResponsiveSheet } from "./ResponsiveSheet";
+import { CelebrateHost } from "./CelebrateHost";
+import { PageEnter } from "./PageEnter";
 import { ToastHost } from "./ToastHost";
 import { UploadProgressHost } from "./UploadProgressHost";
 
@@ -495,7 +497,7 @@ export function AppShell() {
                       justifyContent: "center",
                       bgcolor: active ? theme.md3.primaryContainer : "transparent",
                       color: active ? theme.md3.onPrimaryContainer : "inherit",
-                      transition: "background-color 180ms ease",
+                      transition: "background-color var(--sw-fast) ease",
                     }}
                   >
                     {dest.badge ? (
@@ -810,7 +812,9 @@ export function AppShell() {
             </Paper>
           )}
           <PullToRefresh enabled={!isDesktop && !isDetailRoute} onRefresh={() => qc.invalidateQueries()}>
-            <Outlet />
+            <PageEnter>
+              <Outlet />
+            </PageEnter>
           </PullToRefresh>
         </Container>
       </Box>
@@ -818,7 +822,7 @@ export function AppShell() {
       {/* Мобильная плашка активного таймера */}
       {timerPill && (
         <Paper
-          className="hide-on-keyboard"
+          className="hide-on-keyboard sw-rise"
           role="status"
           aria-label={t("timer.activeLabel")}
           elevation={3}
@@ -1113,6 +1117,7 @@ export function AppShell() {
 
       <UploadProgressHost bottomOffset={toastOffset} />
       <ToastHost bottomOffset={toastOffset} />
+      <CelebrateHost />
     </Box>
   );
 }

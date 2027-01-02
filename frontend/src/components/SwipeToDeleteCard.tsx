@@ -20,12 +20,15 @@ export function SwipeToDeleteCard({
   disabled = false,
   deleteLabel = "Удалить",
   borderRadius = 16,
+  motionId,
 }: {
   children: ReactNode;
   onDelete: () => void;
   disabled?: boolean;
   deleteLabel?: string;
   borderRadius?: string | number;
+  /** Для ListMotion: соседние строки подъезжают на место удалённой */
+  motionId?: string;
 }) {
   const theme = useTheme();
   const [offsetX, setOffsetX] = useState(0);
@@ -184,7 +187,7 @@ export function SwipeToDeleteCard({
   };
 
   if (disabled) {
-    return <Box>{children}</Box>;
+    return <Box data-mid={motionId}>{children}</Box>;
   }
 
   const revealed = dismissing || offsetX < -4;
@@ -192,12 +195,14 @@ export function SwipeToDeleteCard({
 
   return (
     <Box
+      data-mid={motionId}
+      data-dismissed={dismissing || undefined}
       sx={{
         position: "relative",
         overflow: "hidden",
         borderRadius: radiusCss,
         bgcolor: revealed ? theme.palette.error.main : "transparent",
-        transition: dragging ? "none" : "background-color 180ms ease",
+        transition: dragging ? "none" : "background-color var(--sw-fast) ease",
       }}
     >
       <Box
@@ -222,7 +227,7 @@ export function SwipeToDeleteCard({
           cursor: "pointer",
           opacity: revealed ? 1 : 0,
           pointerEvents: offsetX < -30 ? "auto" : "none",
-          transition: "opacity 140ms ease",
+          transition: "opacity var(--sw-fast) ease",
         }}
       >
         <Box
@@ -234,7 +239,7 @@ export function SwipeToDeleteCard({
             gap: 0.25,
             minWidth: 56,
             transform: activeDanger ? "scale(1.06)" : "scale(1)",
-            transition: "transform 140ms ease",
+            transition: "transform var(--sw-fast) ease",
           }}
         >
           <DeleteOutlineIcon sx={{ fontSize: 22 }} />
@@ -260,7 +265,7 @@ export function SwipeToDeleteCard({
             ? "none"
             : dismissing
               ? "transform 180ms ease-out, opacity 160ms ease-out"
-              : "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+              : "transform var(--sw-move) var(--sw-ease)",
           willChange: "transform, opacity",
         }}
       >

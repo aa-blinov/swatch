@@ -36,6 +36,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { celebrate, ListMotion } from "../../lib/motion";
 import { lazyNow } from "../../lib/lazyNow";
 import { useStaged } from "../../lib/useStaged";
 
@@ -218,6 +219,7 @@ export function ProjectsPage() {
 
   return (
     <Stack spacing={2}>
+      <ListMotion ids={items.map((x: AnyRec) => String(x.id))} />
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
         <Typography variant="h1">{activeTab === "orders" ? t("orders.title") : t("Изделия")}</Typography>
 
@@ -481,9 +483,10 @@ export function ProjectsPage() {
                   ? dateRu(p.order_deadline).replace(/\s*\d{4}\s*г\.?$/, "")
                   : "";
                 return (
-                  <Grid key={p.id} size={{ xs: 12, md: 6 }}>
+                  <Grid key={p.id} data-mid={p.id} size={{ xs: 12, md: 6 }}>
                     <Card sx={{ height: "100%", display: "flex", flexDirection: "row", alignItems: "stretch" }}>
                       <Box
+                        className="opens-card"
                         role="link"
                         tabIndex={0}
                         aria-label={p.name}
@@ -557,6 +560,7 @@ export function ProjectsPage() {
                       >
                         <Stack direction="row" alignItems="flex-start" spacing={0.5} sx={{ minWidth: 0 }}>
                           <Typography
+                            className="opens-card"
                             variant="subtitle1"
                             onClick={() => void navigate({ to: "/projects/$id", params: { id: p.id } })}
                             sx={{
@@ -629,36 +633,36 @@ export function ProjectsPage() {
           </ListItemIcon>
           <ListItemText>{t("Повторить")}</ListItemText>
         </MenuItem>
-        {cardMenu?.project && (
-          <MenuItem
-            onClick={async () => {
-              const proj = cardMenu.project;
-              setCardMenu(null);
-              if (!proj.archived) {
-                scheduleDelete({
-                  key: `arch:${proj.id}`,
-                  message: t("Изделие в архиве"),
-                  onError: t("common.error"),
-                  commit: async () => {
-                    await patch(`/api/v1/projects/${proj.id}`, { status: "archived" });
-                    await qc.invalidateQueries({ queryKey: ["projects"] });
-                  },
-                });
-                return;
-              }
-              await patch(`/api/v1/projects/${proj.id}`, { status: "idea" });
-              qc.invalidateQueries({ queryKey: ["projects"] });
-              toast(t("Изделие восстановлено из архива"));
-            }}
-          >
-            <ListItemIcon>
-              <ArchiveOutlinedIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>
-              {cardMenu.project.archived ? t("Восстановить из архива") : t("Архивировать")}
-            </ListItemText>
-          </MenuItem>
-        )}
+        <MenuItem
+          onClick={async () => {
+            const proj = cardMenu?.project;
+            setCardMenu(null);
+            if (!proj) return;
+            if (!proj.archived) {
+              scheduleDelete({
+                key: `arch:${proj.id}`,
+                message: t("Изделие в архиве"),
+                onError: t("common.error"),
+                commit: async () => {
+                  await patch(`/api/v1/projects/${proj.id}`, { status: "archived" });
+                  await qc.invalidateQueries({ queryKey: ["projects"] });
+                },
+              });
+              return;
+            }
+            await patch(`/api/v1/projects/${proj.id}`, { status: "idea" });
+            qc.invalidateQueries({ queryKey: ["projects"] });
+            toast(t("Изделие восстановлено из архива"));
+          }}
+        >
+          <ListItemIcon>
+            <ArchiveOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>
+            {/* Пока меню закрывается, cardMenu уже пуст: подпись берём по фильтру */}
+            {(cardMenu ? cardMenu.project.archived : archived) ? t("Восстановить из архива") : t("Архивировать")}
+          </ListItemText>
+        </MenuItem>
       </Menu>
 
       {/* Создание изделия */}
@@ -849,6 +853,7 @@ export function ProjectsPage() {
                     );
                     qc.invalidateQueries({ queryKey: ["projects"] });
                     qc.invalidateQueries({ queryKey: ["project", target.id] });
+                    if (nextStatus === "completed" && !res.queued) celebrate();
                     toast(
                       res.queued
                         ? t("queue.savedOffline")

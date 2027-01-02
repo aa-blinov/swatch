@@ -41,6 +41,8 @@ export function MobileFab({
         bottom: hasSession
           ? "calc(148px + env(safe-area-inset-bottom))"
           : "calc(84px + env(safe-area-inset-bottom))",
+        // Плавно уступает место плашке таймера
+        transition: "bottom var(--sw-move) var(--sw-ease), background-color var(--sw-fast) ease",
         zIndex: 1140,
         borderRadius: 999,
         px: 2.25,

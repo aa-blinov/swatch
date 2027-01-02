@@ -126,6 +126,11 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
         styleOverrides: {
           root: {
             borderRadius: 16,
+            // Карточка, которая открывается целиком, поджимается под пальцем. Кнопки внутри неё не в счёт
+            transition: "transform var(--sw-fast) var(--sw-ease)",
+            '&:has(> .MuiCardActionArea-root:active, .opens-card:active):not(:has(button:active:not(.MuiCardActionArea-root), .MuiChip-root:active))': {
+              transform: "scale(0.985)",
+            },
             backgroundColor: paperBg,
             ...(light
               ? { border: "none", boxShadow: `0 1px 3px ${alpha(md3.onSurface, 0.05)}` }
@@ -423,7 +428,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
                 backgroundColor: md3.primaryContainer,
                 transform: "scaleX(0.4)",
                 opacity: 0,
-                transition: "transform 200ms cubic-bezier(0.2, 0, 0, 1), opacity 100ms linear",
+                transition: "transform var(--sw-move) var(--sw-ease), opacity 100ms linear",
               },
             },
             "&.Mui-selected .nav-pill": {

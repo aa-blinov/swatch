@@ -899,7 +899,7 @@ export function PinterestIntegrationPanel({
                   sx={{
                     fontSize: 18,
                     transform: showOAuthSetup ? "rotate(180deg)" : "none",
-                    transition: "transform 150ms ease",
+                    transition: "transform var(--sw-fast) var(--sw-ease)",
                   }}
                 />
               }

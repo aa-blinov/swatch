@@ -12,7 +12,7 @@ export function DetailsToggle({ label, open, onToggle, children }: { label: stri
         variant="text"
         color="inherit"
         aria-expanded={open}
-        endIcon={<ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 150ms ease" }} />}
+        endIcon={<ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none", transition: "transform var(--sw-fast) var(--sw-ease)" }} />}
         onClick={onToggle}
         sx={{ minHeight: 40, ml: -1, color: "text.secondary" }}
       >

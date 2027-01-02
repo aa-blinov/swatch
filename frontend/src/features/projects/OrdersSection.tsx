@@ -44,6 +44,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { ListMotion } from "../../lib/motion";
 import { useStaged } from "../../lib/useStaged";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -441,6 +442,7 @@ export function OrdersSection({
 
   return (
     <Stack spacing={{ xs: 1.25, sm: 2 }}>
+      <ListMotion ids={items.map((x: AnyRec) => String(x.id))} />
       <Stack direction="row" spacing={1.25} alignItems="center">
         <TextField
           placeholder={isSmUp ? t("orders.search") : t("Поиск…")}
@@ -657,7 +659,7 @@ export function OrdersSection({
             const tgUrl = buildTelegramUrl(String(o.contact || ""));
 
             return (
-              <Grid key={o.id} size={{ xs: 12, lg: 6 }}>
+              <Grid key={o.id} data-mid={o.id} size={{ xs: 12, lg: 6 }}>
                 <Card
                   id={`order-card-${o.id}`}
                   sx={{

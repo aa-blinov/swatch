@@ -75,6 +75,7 @@ import { clearKeys } from "../../lib/idempotency";
 import { clearMediaCaches } from "../../lib/imagePreload";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
+import { ListMotion } from "../../lib/motion";
 import { queryClient } from "../../lib/query-client";
 import { setKeepAwake, useKeepAwake, wakeLockSupported } from "../../lib/wakeLock";
 import { apiUrl, openExternal } from "../../platform";
@@ -235,7 +236,7 @@ function PurchasesBarChart({
                       height: `${hPct}%`,
                       bgcolor: theme.palette.primary.main,
                       borderRadius: "6px 6px 0 0",
-                      transition: "opacity 150ms ease",
+                      transition: "opacity var(--sw-fast) ease",
                       "&:hover": { opacity: 0.85 },
                     }}
                   />
@@ -1354,6 +1355,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
             </Grid>
           </Grid>}
 
+          <ListMotion ids={manualItems.map((i) => String(i.id))} />
           {manualItems.length > 0 && (
             <Stack spacing={0.75}>
               {manualItems.map((i) => {
@@ -1367,7 +1369,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                     },
                   });
                 return (
-                  <SwipeToDeleteCard key={i.id} deleteLabel={t("Удалить")} borderRadius={12} onDelete={removeShopItem}>
+                  <SwipeToDeleteCard key={i.id} motionId={String(i.id)} deleteLabel={t("Удалить")} borderRadius={12} onDelete={removeShopItem}>
                     <Box
                       sx={{
                         px: 1.25,

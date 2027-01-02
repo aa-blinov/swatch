@@ -56,6 +56,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { celebrate } from "../../lib/motion";
 
 import { LoadFailed } from "../../components/LoadFailed";
 import { MobileBottomBar } from "../../components/MobileBottomBar";
@@ -921,6 +922,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         }));
       await post(`/api/v1/projects/${id}/complete`, { consumptions });
       setCompleteOpen(false);
+      celebrate();
       const linkedOrder = p.order;
       invalidate();
       if (linkedOrder && !linkedOrder.archived && !["issued", "cancelled"].includes(linkedOrder.status)) {

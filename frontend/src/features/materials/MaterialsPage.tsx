@@ -41,6 +41,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "../../lib/i18n";
+import { ListMotion } from "../../lib/motion";
 import { lazyNow } from "../../lib/lazyNow";
 import { useStaged } from "../../lib/useStaged";
 
@@ -233,6 +234,7 @@ export function MaterialsPage() {
 
   return (
     <Stack spacing={2}>
+      <ListMotion ids={items.map((x: AnyRec) => String(x.id))} />
       <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5}>
         <Typography variant="h1">{t("Материалы")}</Typography>
         <Button
@@ -603,7 +605,7 @@ export function MaterialsPage() {
               m.max_unit_cost != null &&
               Number(m.min_unit_cost) !== Number(m.max_unit_cost);
             return (
-              <Grid key={m.id} size={{ md: 4 }}>
+              <Grid key={m.id} data-mid={m.id} size={{ md: 4 }}>
                 <Card
                   sx={{
                     height: "100%",
@@ -767,7 +769,7 @@ export function MaterialsPage() {
               m.max_unit_cost != null &&
               Number(m.min_unit_cost) !== Number(m.max_unit_cost);
             return (
-              <Grid key={m.id} size={{ xs: 6, sm: 4, lg: 3 }}>
+              <Grid key={m.id} data-mid={m.id} size={{ xs: 6, sm: 4, lg: 3 }}>
                 <Card
                   sx={{
                     height: "100%",

@@ -110,7 +110,7 @@ export function PullToRefresh({
             bgcolor: theme.palette.background.paper,
             boxShadow: `0 4px 12px ${alpha(theme.md3.onSurface, 0.16)}`,
             opacity: refreshing ? 1 : Math.min(1, pull / THRESHOLD),
-            transition: activeRef.current ? "none" : "opacity 160ms ease, top 160ms ease",
+            transition: activeRef.current ? "none" : "opacity var(--sw-fast) ease, top var(--sw-fast) ease",
             pointerEvents: "none",
           }}
         >

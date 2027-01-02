@@ -51,6 +51,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fromList } from "../../lib/fromList";
 import { useTranslation } from "../../lib/i18n";
+import { ListMotion } from "../../lib/motion";
 import { useStaged } from "../../lib/useStaged";
 
 import { prefetchRoute } from "../../app/router";
@@ -359,6 +360,7 @@ export function CollectionsPage() {
 
   return (
     <Stack spacing={2}>
+      <ListMotion ids={[...visible, ...feedItems].map((x: AnyRec) => String(x.id))} />
       <Stack spacing={0.5}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.25}>
           <Typography variant="h1" sx={{ minWidth: 0 }}>
@@ -658,6 +660,7 @@ export function CollectionsPage() {
                     return (
                       <Card
                         key={item.id}
+                        data-mid={item.id}
                         onPointerDown={() => void preloadImage(item.full_url, { priority: "high" })}
                         onMouseEnter={() => void preloadImage(item.full_url, { priority: "high" })}
                         {...selection.cardProps(item.id)}
@@ -668,7 +671,7 @@ export function CollectionsPage() {
                           overflow: "hidden",
                           cursor: "pointer",
                           bgcolor: theme.md3.surfaceContainerLow,
-                          transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
+                          transition: "transform var(--sw-fast) var(--sw-ease)",
                           "&:hover": { transform: isDesktop ? "translateY(-2px)" : "none" },
                           "&:active": { transform: "scale(0.985)" },
                           ...(index >= 16
@@ -788,7 +791,7 @@ export function CollectionsPage() {
             const hasCover = !!c.cover_url;
             const hasThumbs = (c.thumb_urls || []).length > 0;
             return (
-              <Grid key={c.id} size={{ xs: 12, md: 6 }}>
+              <Grid key={c.id} data-mid={c.id} size={{ xs: 12, md: 6 }}>
                 <Card sx={{ height: "100%" }}>
                   <CardActionArea
                     onMouseEnter={() => {
@@ -1373,6 +1376,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
 
   return (
     <Stack spacing={2.5}>
+      <ListMotion ids={visibleItems.map((x: AnyRec) => String(x.id))} />
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Button startIcon={<ArrowBackIcon />} color="inherit" onClick={() => void navigate({ to: "/collections" })} sx={{ ml: -1 }}>
           {t("Идеи")}
@@ -1589,7 +1593,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
               {nonMediaItems.map((it: AnyRec) => {
                 const idx = visibleIndexById.get(String(it.id)) ?? 0;
                 return (
-                  <Grid key={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
+                  <Grid key={it.id} data-mid={it.id} size={{ xs: 6, sm: 4, md: 3 }}>
                     <Card
                       {...selection.cardProps(String(it.id))}
                       sx={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}
@@ -1823,6 +1827,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     return (
                       <Card
                         key={it.id}
+                        data-mid={it.id}
                         onPointerDown={() => void preloadImage(fullSrc, { priority: "high" })}
                         onMouseEnter={() => void preloadImage(fullSrc, { priority: "high" })}
                         onClick={() => {
@@ -1836,7 +1841,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                           overflow: "hidden",
                           cursor: "pointer",
                           bgcolor: theme.md3.surfaceContainerLow,
-                          transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
+                          transition: "transform var(--sw-fast) var(--sw-ease)",
                           "&:active": { transform: "scale(0.985)" },
                           ...(mIdx >= 16
                             ? { contentVisibility: "auto", containIntrinsicSize: "auto 260px" }
