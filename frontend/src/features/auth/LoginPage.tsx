@@ -18,6 +18,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { Logo } from "../../components/Logo";
+import { Wordmark } from "../../components/Wordmark";
 import { get, post, type AnyRec } from "../../lib/api";
 import { clearMediaCaches } from "../../lib/imagePreload";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
@@ -218,14 +219,7 @@ export function LoginPage() {
       >
         <Stack spacing={1} alignItems="center" sx={{ mb: { xs: 3, sm: 3.5 }, textAlign: "center" }}>
           <Logo size={isSmUp ? 196 : 180} animated="idle" />
-          <Typography
-            variant="h1"
-            sx={{
-              whiteSpace: { sm: "nowrap" },
-            }}
-          >
-            {t("brand.name")}
-          </Typography>
+          <Wordmark />
         </Stack>
 
         {state.isPending ? (
