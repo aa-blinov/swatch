@@ -86,7 +86,7 @@ import {
   unitFor,
 } from "../../lib/format";
 import { DEFAULT_PROJECT_TYPES } from "../../lib/projectTypes";
-import { PriceCard, factFromPlanText, fromPlanText } from "./PriceCard";
+import { PriceCard, factFromPlanText, fromPlanText, reservedAbovePlan } from "./PriceCard";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useDraft } from "../../lib/useDraft";
@@ -551,6 +551,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const [rowAction, setRowAction] = useState<{ kind: RowActionKind; pm: AnyRec } | null>(null);
   const [rowQty, setRowQty] = useState("");
+  const [rowPrice, setRowPrice] = useState("");
   const [rowWaste, setRowWaste] = useState("");
   const [rowBatchId, setRowBatchId] = useState("");
   const [rowCutId, setRowCutId] = useState("");
@@ -736,6 +737,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const factFromPlan = factFromPlanText(p.cost || {}, finished, t);
   const readOnly = p.status === "archived" || p.status === "cancelled" || isUndoPending("archive");
   const canEdit = !readOnly;
+  const typedPrice = rowPrice.trim() ? parseDecimal(rowPrice) : null;
+  const heldSum = rowAction && typedPrice !== null ? reservedAbovePlan(rowAction.pm, parseDecimal(rowQty) || 0, typedPrice) : 0;
   const openRowAction = (kind: RowActionKind, pm: AnyRec) => {
     const planned = Number(pm.planned_qty || 0);
     const reserved = Number(pm.reserved_qty || 0);
@@ -743,6 +746,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
     const qty = kind === "plan" ? planned : kind === "reserve" ? Math.min(rest, Number(pm.free_qty || 0)) : reserved;
     setRowAction({ kind, pm });
     setRowQty(qty > 0 ? formatEditableDecimal(qty) : "");
+    setRowPrice(pm.planned_unit_cost != null ? formatEditableDecimal(Number(pm.planned_unit_cost), 2) : "");
     setRowWaste("");
     setRowBatchId("");
     setRowCutId("");
@@ -2230,6 +2234,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             order={p.order ?? null}
             canEdit={!p.order?.archived}
             finished={finished}
+            materials={p.materials || []}
             onApply={async (price) => {
               if (!p.order) {
                 void navigate({ to: "/projects", search: { tab: "orders", add: "order", projectId: id, price: String(price) } as never });
@@ -2692,6 +2697,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   toast(t("Укажите корректное количество"), "error");
                   return;
                 }
+                const price = rowPrice.trim() ? parseDecimal(rowPrice) : null;
+                if (kind === "plan" && rowPrice.trim() && (price === null || price < 0)) {
+                  toast(t("Укажите корректную цену"), "error");
+                  return;
+                }
+                // Поле показывает округлённое, нетронутую цену отправляем как была
+                const samePrice = pm.planned_unit_cost != null && rowPrice === formatEditableDecimal(Number(pm.planned_unit_cost), 2);
                 try {
                   const matLabel = pm.material_name || pm.temp_name || "";
                   if (kind === "plan") {
@@ -2703,7 +2715,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         temp_name: pm.temp_name || "",
                         planned_qty: String(qVal),
                         unit: pm.unit,
-                        planned_unit_cost: pm.planned_unit_cost ?? null,
+                        planned_unit_cost: samePrice ? pm.planned_unit_cost : price === null ? null : String(price),
                       },
                       t("queue.updatePlan", { name: matLabel }),
                     );
@@ -2767,6 +2779,23 @@ export function ProjectDetailPage({ id }: { id: string }) {
               slotProps={{ htmlInput: { inputMode: "decimal" } }}
               fullWidth
             />
+            {rowAction.kind === "plan" && (
+              <TextField
+                label={t("Цена за единицу, {{currency}}", { currency: curSym })}
+                value={rowPrice}
+                onChange={(e) => setRowPrice(e.target.value)}
+                error={heldSum > 0}
+                helperText={
+                  heldSum > 0
+                    ? t("Отложенное стоит {{sum}}, это дороже плана", { sum: money(heldSum) })
+                    : rowAction.pm.material_id
+                      ? t("Сотрите цену, и она посчитается по партиям на складе")
+                      : undefined
+                }
+                slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                fullWidth
+              />
+            )}
             {rowAction.kind === "reserve" && (availableBatchesForReserve.length > 1 || activeCutsForConsume.length > 0) && (
               <>
                 {availableBatchesForReserve.length > 1 && (

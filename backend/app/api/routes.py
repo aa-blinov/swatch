@@ -1773,11 +1773,18 @@ def patch_project_material(item_id: str, pm_id: str, body: ProjectMaterialIn,
     pm = own(db, ProjectMaterial, user.id, pm_id, "Материал изделия")
     if pm.project_id != p.id:
         raise err("not_found", "Материал изделия не найден", 404)
+    # Цена от склада зависит от количества: поправили только метры, значит её надо посчитать заново, а ручную оставить
+    by_stock = pm.material_id and body.planned_unit_cost is not None and inv.same_cost(
+        pm.planned_unit_cost, body.planned_unit_cost) and inv.same_cost(
+        pm.planned_unit_cost, inv.stock_price(db, user.id, p.id, pm.material_id, Decimal(pm.planned_qty or 0)))
     for k, v in body.model_dump().items():
         if v is not None or k in ("material_id", "batch_id", "cut_id", "planned_unit_cost"):
             if k in ("material_id", "batch_id", "cut_id"):
                 v = uq(v)
             setattr(pm, k, v)
+    if pm.material_id and not pm.batch_id and (by_stock or pm.planned_unit_cost is None):
+        pm.planned_unit_cost = inv.stock_price(
+            db, user.id, p.id, pm.material_id, Decimal(pm.planned_qty or 0)) or pm.planned_unit_cost
     db.flush()
     refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
@@ -2504,21 +2511,36 @@ def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depe
 
 
 @router.post("/orders/{item_id}/repeat")
-def repeat_order(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Такой же заказ тому же клиенту: изделия копируются с материалами, деньги, срок и встречи нет."""
+def repeat_order(item_id: str, body: OrderPatch | None = None, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    """Такой же заказ тому же клиенту: изделия копируются с материалами, деньги, срок и встречи нет.
+
+    С телом сразу применяет правки из формы, изделия в нём названы по исходному заказу.
+    """
     src = own(db, Order, user.id, item_id, "Заказ")
     o = Order(user_id=user.id, number=next_number(db, user.id), status="new", **{
         k: getattr(src, k) for k in ("client_id", "client_name", "contact", "description", "total_price", "currency",
                                      "notes", "quantity", "address", "assignee")})
     db.add(o)
     db.flush()
-    ids = []
+    wanted = None if body is None or body.project_ids is None else {str(x) for x in body.project_ids}
+    copies = {}
     for link in order_project_links(db, src.id):
+        if wanted is not None and str(link.project_id) not in wanted:
+            continue
         p = get_project(db, user.id, link.project_id)
         copy = duplicate_project(db, user_id=user.id, project=p)
         copy.name = p.name
-        ids.append(copy.id)
+        copies[str(p.id)] = copy.id
+    ids = list(copies.values())
     sync_order_projects(db, user, o, ids, ids[0] if ids else None)
+    if body is not None:
+        swap = {}
+        if body.project_ids is not None:
+            swap["project_ids"] = [str(copies.get(str(x), x)) for x in body.project_ids]
+        if body.current_project_id:
+            swap["current_project_id"] = str(copies.get(str(body.current_project_id), body.current_project_id))
+        return patch_order(str(o.id), body.model_copy(update=swap), db, user)
     db.commit()
     return ser(o, order_extra(db, user, o))
 
@@ -4999,7 +5021,8 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
             for pm in temp_rows:
                 if (pm.temp_name or "").strip().lower() == target_name:
                     pm.material_id = material.id
-                    if pm.planned_unit_cost is None and body.unit_cost is not None:
+                    # Цена до покупки была прикидкой: от старой можно продать дешевле ткани
+                    if body.unit_cost is not None:
                         pm.planned_unit_cost = body.unit_cost
         db.flush()
     cuts = []

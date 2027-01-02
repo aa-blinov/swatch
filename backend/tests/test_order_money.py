@@ -537,3 +537,62 @@ def test_purchase_reprices_automatic_plan_only(auth_client):
         assert r.status_code == 200, r.text
     # автоматическая цена следует за складом, введённая руками остаётся
     assert [plan(x) for x in ids] == [340000, 540000]
+
+
+def test_repeat_with_form_edits_is_one_step(auth_client):
+    c = auth_client
+    p1, p2 = (c.post(f"{API}/projects", json={"name": n}).json() for n in ("Халат", "Фартук"))
+    c.post(f"{API}/projects/{p1['id']}/materials", json={"temp_name": "ТиСи", "planned_qty": "60", "unit": "m"})
+    a = make(c, project_ids=[p1["id"], p2["id"]], quantity=12)
+    url = f"{API}/orders/{a['id']}"
+    b = c.post(f"{url}/repeat", json={
+        "project_ids": [p1["id"]], "current_project_id": p1["id"], "quantity": 24, "scale_projects": True,
+        "total_price": 200, "deadline": "2030-01-05T12:00:00Z"}).json()
+    assert (b["quantity"], b["total_price"], b["deadline"][:10], b["number"]) == (24, 200, "2030-01-05", 2)
+    assert [x["name"] for x in b["projects"]] == ["Халат"] and b["project_ids"][0] != p1["id"]
+    assert c.get(f"{API}/projects/{b['project_ids'][0]}").json()["materials"][0]["planned_qty"] == 120
+    assert c.get(f"{API}/projects/{p1['id']}").json()["materials"][0]["planned_qty"] == 60
+    assert c.get(url).json()["project_ids"] == a["project_ids"]
+    # ошибка в форме не оставляет ни заказа, ни копии изделия
+    before = c.get(f"{API}/projects").json()["total"]
+    assert c.post(f"{url}/repeat", json={"client_name": " "}).status_code >= 400
+    assert len(c.get(f"{API}/orders").json()["items"]) == 2 and c.get(f"{API}/projects").json()["total"] == before
+
+
+def test_bought_fabric_replaces_guessed_price(auth_client):
+    c = auth_client
+    p = c.post(f"{API}/projects", json={"name": "Плащ"}).json()
+    c.post(f"{API}/projects/{p['id']}/materials", json={
+        "temp_name": "Плащёвка", "planned_qty": "20", "unit": "m", "planned_unit_cost": "2000"})
+    r = c.post(f"{API}/shopping/purchase-deficit", json={
+        "name": "Плащёвка", "qty": "20", "unit": "m", "unit_cost": "3000", "material_type": "fabric",
+        "project_id": p["id"], "reserve_for_project": True})
+    assert r.status_code == 200, r.text
+    assert c.get(f"{API}/projects/{p['id']}").json()["cost"]["planned_materials"] == 60000
+
+
+def test_plan_quantity_edit_keeps_price_automatic(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "Трикотаж", "qty": "9", "unit": "m", "material_type": "fabric",
+                                               "unit_cost": "2000"}).json()
+    c.post(f"{API}/materials/{m['id']}/batches", json={"qty": "5", "unit": "m", "unit_cost": "4000"})
+    p = c.post(f"{API}/projects", json={"name": "Кофта"}).json()
+    row = c.post(f"{API}/projects/{p['id']}/materials", json={"material_id": m["id"], "planned_qty": "31", "unit": "m"}).json()
+
+    def full():
+        return c.get(f"{API}/projects/{p['id']}").json()
+
+    def edit(qty, price):
+        r = c.patch(f"{API}/projects/{p['id']}/materials/{row['id']}", json={
+            "material_id": m["id"], "planned_qty": qty, "unit": "m", "planned_unit_cost": price})
+        assert r.status_code == 200, r.text
+        return round(full()["cost"]["planned_materials"])
+    # 9×2000 + 5×4000 + недостающие 21×4000
+    assert edit("35", full()["materials"][0]["planned_unit_cost"]) == 122000
+    c.post(f"{API}/materials/{m['id']}/batches", json={"qty": "30", "unit": "m", "unit_cost": "1000"})
+    auto = round(full()["cost"]["planned_materials"])
+    # одной партии на 35 м нет: идут по порядку, 9×2000 + 5×4000 + 21×1000
+    assert auto == 59000
+    # ручная остаётся и при правке метров, пустая возвращает расчёт
+    assert edit("35", 1500) == 52500 and edit("20", 1500) == 30000
+    assert edit("35", None) == auto

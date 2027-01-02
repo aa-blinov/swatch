@@ -36,13 +36,22 @@ export function factFromPlanText(cost: AnyRec, finished: boolean, t: (key: strin
   const need = Number(cost.planned_materials || 0) - (Number(cost.fact_materials ?? used) - used);
   if (used < need * 0.75)
     notes.push(t("Материалов списано на {{used}} из {{need}} по плану, проверьте расход", { used: money(used, cost.currency), need: money(need, cost.currency) }));
+  else if (need > 0 && used > need * 1.1)
+    notes.push(t("Материалов списано на {{used}}, это больше плана {{need}}", { used: money(used, cost.currency), need: money(need, cost.currency) }));
   return notes.join(". ");
+}
+
+/** Сколько стоит отложенное, если весь план материала дешевле: цену вписали руками и занизили. Иначе 0. */
+export function reservedAbovePlan(pm: AnyRec, qty = Number(pm.planned_qty || 0), price = Number(pm.planned_unit_cost ?? NaN)): number {
+  const held = Math.min(qty, Number(pm.reserved_qty || 0)) * Number(pm.reserved_unit_cost || 0);
+  return held > qty * price * 1.01 ? held : 0;
 }
 
 /** Из себестоимости в цену для клиента. Наценка своя у изделия, у нового та, по которой последний раз поставили цену. */
 export function PriceCard({
   projectId,
   cost,
+  materials,
   order,
   canEdit,
   finished,
@@ -50,6 +59,7 @@ export function PriceCard({
 }: {
   projectId: string;
   cost: AnyRec;
+  materials: AnyRec[];
   order: AnyRec | null;
   canEdit: boolean;
   finished: boolean;
@@ -72,6 +82,7 @@ export function PriceCard({
     onApply(price);
   };
   const fromPlan = factFromPlanText(cost, finished, t);
+  const cheap = finished ? [] : materials.filter((pm) => reservedAbovePlan(pm) > 0).map((pm) => pm.material_name || pm.temp_name);
   const row = (label: string, value: string) => (
     <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
       <Typography variant="body2" color="text.secondary">
@@ -113,6 +124,11 @@ export function PriceCard({
             </Typography>
           </Stack>
         </Stack>
+        {cheap.length > 0 && (
+          <Typography variant="body2" color="error" sx={{ mt: 1.5 }}>
+            {t("Отложенное стоит дороже, чем в плане: {{names}}. Цена для клиента занижена", { names: cheap.join(", ") })}
+          </Typography>
+        )}
         {agreed !== null && single && order?.status !== "cancelled" && (
           <Stack spacing={0.5} sx={{ mt: 2 }}>
             {row(t("Цена в заказе"), money(agreed, cost.currency))}

@@ -136,6 +136,7 @@ export function OrdersSection({
     contact?: string;
   } | null>(null);
   const [editing, setEditing] = useState<AnyRec | null>(null);
+  const repeating = !!editing?.repeat;
   const [confirmPayOrder, setConfirmPayOrder] = useState<AnyRec | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
@@ -177,10 +178,7 @@ export function OrdersSection({
   const [assignee, setAssignee] = useState("");
   const [scalePlan, setScalePlan] = useState<boolean | null>(null);
   const unitTyped = useRef(false);
-  const repeating = useRef(false);
-  const copyId = useRef("");
   const [confirmArchive, setConfirmArchive] = useState<AnyRec | null>(null);
-  const [confirmRepeat, setConfirmRepeat] = useState<AnyRec | null>(null);
   const [errors, setErrors] = useState<{ client?: string; price?: string; prepay?: string }>({});
 
   const archivedView = status === "archived";
@@ -198,6 +196,14 @@ export function OrdersSection({
     queryFn: () => get<AnyRec>(`/api/v1/orders?${listParams}`),
   });
   const items: AnyRec[] = query.data?.items || [];
+
+  // Искомый заказ убран в архив: подсказываем, где он, даже если нашлись другие
+  const inArchive = useQuery({
+    queryKey: ["orders", "in-archive", q],
+    queryFn: () => get<AnyRec>(`/api/v1/orders?${new URLSearchParams({ archived: "true", page_size: "1", q: q.trim() })}`),
+    enabled: !!q.trim() && !archivedView && query.isSuccess,
+  });
+  const archivedHits = q.trim() && !archivedView ? Number(inArchive.data?.total || 0) : 0;
 
   const allOrdersQuery = useQuery({
     queryKey: ["orders-all-links"],
@@ -414,17 +420,32 @@ export function OrdersSection({
       qc.invalidateQueries({ queryKey: [key] });
   };
 
+  /** Вернули из архива: показываем заказ в общем списке, иначе непонятно, куда он делся. */
+  const showRestored = (orderId: string) => {
+    setQ("");
+    setStatus("");
+    setSpecialFilter("");
+    setHighlightedOrderId(String(orderId));
+  };
+
   const save = useMutation({
     mutationFn: (payload: AnyRec) =>
-      editing ? patch<AnyRec>(`/api/v1/orders/${editing.id}`, payload) : post<AnyRec>("/api/v1/orders", payload),
-    onSuccess: (saved) => {
+      repeating
+        ? post<AnyRec>(`/api/v1/orders/${editing!.id}/repeat`, payload)
+        : editing
+          ? patch<AnyRec>(`/api/v1/orders/${editing.id}`, payload)
+          : post<AnyRec>("/api/v1/orders", payload),
+    onSuccess: (saved, payload) => {
       invalidate();
       draft.discard();
       setSheetOpen(false);
-      const fresh = !editing || editing.id === copyId.current;
-      toast(!fresh ? t("orders.saved") : t("Заказ №{{n}} сохранён", { n: saved.number }));
+      const fresh = !editing || repeating;
+      if (payload.archived !== undefined) {
+        toast(payload.archived ? t("orders.archived") : t("orders.restored"));
+        if (!payload.archived) showRestored(saved.id);
+      }
+      else toast(!fresh ? t("orders.saved") : t("Заказ №{{n}} сохранён", { n: saved.number }));
       if (fresh) {
-        copyId.current = "";
         // Новый заказ виден сразу, а не спрятан прошлым поиском
         setQ("");
         setStatus("");
@@ -472,33 +493,30 @@ export function OrdersSection({
     }
   };
 
-  const repeatOrder = async (target: AnyRec) => {
-    if (repeating.current) return;
-    repeating.current = true;
-    try {
-      const copy = await post<AnyRec>(`/api/v1/orders/${target.id}/repeat`, {}, { silent: true });
-      invalidate();
-      toast(t("Заказ №{{n}} создан, укажите срок", { n: copy.number }));
-      // Копия должна быть видна и после закрытия формы
-      copyId.current = copy.id;
-      setHighlightedOrderId(String(copy.id));
-      setQ("");
-      setStatus("");
-      setSpecialFilter("");
-      openEdit(copy);
-    } catch (e) {
-      toastError(e, t("common.error"));
-    } finally {
-      repeating.current = false;
-    }
-  };
+  /** Повтор открывает заполненную форму: копия появится только после «Создать», закрытая форма ничего не оставит. */
+  const repeatOrder = (target: AnyRec) =>
+    openEdit({
+      ...target,
+      repeat: true,
+      status: "new",
+      archived: false,
+      deadline: null,
+      prepayment: 0,
+      balance_due: target.total_price,
+      payments: [],
+      visits: [],
+      projects: (target.projects || []).map((p: AnyRec) => ({ ...p, status: "idea" })),
+    });
 
   const archive = async (target: AnyRec) => {
+    // Из формы уходит вместе с правками, иначе они молча пропадут
+    if (target.fromForm) return submitOrder(!target.archived);
     try {
       await patch(`/api/v1/orders/${target.id}`, { archived: !target.archived }, { silent: true });
       invalidate();
       setSheetOpen(false);
       toast(target.archived ? t("orders.restored") : t("orders.archived"));
+      if (target.archived) showRestored(target.id);
     } catch (e) {
       toastError(e, t("common.error"));
     }
@@ -549,7 +567,12 @@ export function OrdersSection({
     if (!canScale) setAskScale(false);
   }, [canScale]);
 
-  const submitOrder = () => {
+  const archiveFromForm = (target: AnyRec) => {
+    const total = price.trim() ? parseDecimal(price) : null;
+    askArchive({ ...target, fromForm: true, status: orderStatus, balance_due: total === null ? 0 : total - Number(target.prepayment || 0) });
+  };
+
+  const submitOrder = (archived?: boolean) => {
     const total = price.trim() ? parseDecimal(price) : null;
     const prepay = prepayment.trim() ? parseDecimal(prepayment) : null;
     const next: typeof errors = {};
@@ -584,6 +607,7 @@ export function OrdersSection({
       notes: notes.trim(),
       quantity: newQty,
       ...(scaling ? { scale_projects: true } : {}),
+      ...(archived === undefined ? {} : { archived }),
       address: address.trim(),
       assignee: assignee.trim(),
     });
@@ -818,6 +842,11 @@ export function OrdersSection({
         }} />
       )}
 
+      {items.length > 0 && archivedHits > 0 && (
+        <Button variant="outlined" size="small" onClick={() => { setSpecialFilter(""); setStatus("archived"); }} sx={{ mb: 1.5 }}>
+          {t("В архиве нашлось ещё: {{n}}", { n: archivedHits })}
+        </Button>
+      )}
       {query.isPending ? (
         <Stack spacing={1.5}>
           {[0, 1].map((i) => (
@@ -839,9 +868,17 @@ export function OrdersSection({
         <EmptyState
           icon={<ReceiptLongOutlinedIcon />}
           title={status || specialFilter || q ? t("Ничего не найдено") : t("orders.emptyTitle")}
-          text={status || specialFilter || q ? t("Измените поиск или фильтры.") : t("orders.emptyText")}
+          text={
+            archivedHits
+              ? t("Зато в архиве нашлось: {{n}}", { n: archivedHits })
+              : status || specialFilter || q ? t("Измените поиск или фильтры.") : t("orders.emptyText")
+          }
           action={
-            status || specialFilter || q ? (
+            archivedHits ? (
+              <Button variant="outlined" onClick={() => { setSpecialFilter(""); setStatus("archived"); }}>
+                {t("Показать в архиве")}
+              </Button>
+            ) : status || specialFilter || q ? (
               <Button variant="outlined" onClick={() => { setStatus(""); setSpecialFilter(""); setQ(""); }}>
                 {t("Сбросить")}
               </Button>
@@ -1442,20 +1479,6 @@ export function OrdersSection({
       />
 
       <ConfirmDialog
-        open={!!confirmRepeat}
-        destructive={false}
-        title={t("Повторить заказ?")}
-        text={t("Появится новый заказ для того же клиента с копиями изделий, без оплат и срока.")}
-        confirmLabel={t("Повторить")}
-        onCancel={() => setConfirmRepeat(null)}
-        onConfirm={() => {
-          const target = confirmRepeat;
-          setConfirmRepeat(null);
-          if (target) void repeatOrder(target);
-        }}
-      />
-
-      <ConfirmDialog
         open={!!deletePayment}
         title={t("Удалить оплату?")}
         text={
@@ -1718,27 +1741,32 @@ export function OrdersSection({
           setSheetOpen(false);
         }}
         restored={draft.restored}
-        title={editing ? t("orders.editOrder") : t("orders.newOrder")}
+        title={repeating ? t("Повтор заказа №{{n}}", { n: editing?.number }) : editing ? t("orders.editOrder") : t("orders.newOrder")}
         footer={
           <Stack spacing={1}>
-            {editing && (
+            {editing && !repeating && (
               <Button
                 variant="outlined"
                 color={editing.archived ? "primary" : "inherit"}
                 startIcon={editing.archived ? <RestoreFromTrashOutlinedIcon /> : <ArchiveOutlinedIcon />}
                 fullWidth
-                onClick={() => askArchive(editing)}
+                onClick={() => archiveFromForm(editing)}
               >
                 {editing.archived ? t("orders.restore") : t("orders.archive")}
               </Button>
             )}
-            <Button variant="contained" fullWidth disabled={save.isPending} onClick={submitOrder}>
-              {editing ? t("orders.save") : t("orders.create")}
+            <Button variant="contained" fullWidth disabled={save.isPending} onClick={() => submitOrder()}>
+              {editing && !repeating ? t("orders.save") : t("orders.create")}
             </Button>
           </Stack>
         }
       >
         <Stack spacing={2}>
+          {repeating && (
+            <Typography variant="body2" color="text.secondary">
+              {t("Новый заказ с копиями изделий, без оплат и срока")}
+            </Typography>
+          )}
           <Box>
             <TextField
               label={t("orders.client")}
@@ -1938,7 +1966,7 @@ export function OrdersSection({
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                 {t("orders.projects")}
               </Typography>
-              {editing && (
+              {editing && !repeating && (
                 <Button
                   size="small"
                   variant="text"
@@ -2050,7 +2078,7 @@ export function OrdersSection({
             onClick={() => {
               const target = orderMenu.order;
               setOrderMenu(null);
-              setConfirmRepeat(target);
+              repeatOrder(target);
             }}
           >
             <ListItemIcon>

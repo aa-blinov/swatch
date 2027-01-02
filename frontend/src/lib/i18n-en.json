@@ -1,6 +1,5 @@
 {
   "Выдан, не оплачен": "Delivered, unpaid",
-  "Заказ №{{n}} создан, укажите срок": "Order #{{n}} created, set a due date",
   "Ещё: количество, адрес, кто шьёт, изделия": "More: quantity, address, who sews, projects",
   "Количество, шт.": "Quantity, pcs",
   "Цена за штуку, {{currency}}": "Price per piece, {{currency}}",
@@ -788,7 +787,6 @@
   "из него отложено {{qty}} {{unit}} — отрежьте при раскрое": "{{qty}} {{unit}} set aside from it — cut when laying out",
   "Разделить отрез": "Split cut",
   "Израсходована": "Used up",
-  "Первая в расход": "Used first",
   "материалы, плановая работа, расходы и выкройка": "materials, planned labor, expenses and pattern",
   "материалы, учтённая работа, расходы и выкройка": "materials, logged labor, expenses and pattern",
   "материалы, расходы и выкройка": "materials, expenses and pattern",
@@ -1580,8 +1578,6 @@
   "Сейчас {{old}}, станет {{next}}.": "Now {{old}}, will be {{next}}.",
   "возвращено": "refunded",
   "Заказ №{{n}} сохранён": "Order #{{n}} saved",
-  "Повторить заказ?": "Repeat this order?",
-  "Появится новый заказ для того же клиента с копиями изделий, без оплат и срока.": "A new order for the same client will be created with copies of the items, without payments or a due date.",
   "Себестоимость одной штуки": "Cost per piece",
   "Со склада не спишется: {{list}}. По плану нужно, но не отложено. Если ткань ушла в работу, допишите расход в изделии.": "Will not be taken from stock: {{list}}. The plan needs it, but it is not set aside. If the fabric was used, add the usage in the item.",
   "На сколько штук записаны ткань и часы в изделии?": "How many pieces do the item's fabric and hours cover?",
@@ -1594,5 +1590,16 @@
   "По {{unit}} за штуку, всего {{sum}}": "{{unit}} per piece, {{sum}} in total",
   "возврат": "refund",
   "Убрать заказ с долгом в архив?": "Archive an order with a debt?",
-  "Не оплачено {{sum}}. В архиве этот долг не виден в списке и в итогах.": "{{sum}} unpaid. Once archived, this debt is hidden from the list and totals."
+  "Не оплачено {{sum}}. В архиве этот долг не виден в списке и в итогах.": "{{sum}} unpaid. Once archived, this debt is hidden from the list and totals.",
+  "Повтор заказа №{{n}}": "Repeat of order #{{n}}",
+  "Новый заказ с копиями изделий, без оплат и срока": "A new order with copies of the items, without payments or a due date",
+  "Зато в архиве нашлось: {{n}}": "Found in the archive: {{n}}",
+  "Показать в архиве": "Show in archive",
+  "Материалов списано на {{used}}, это больше плана {{need}}": "Materials used: {{used}}, which is over the planned {{need}}",
+  "Укажите корректную цену": "Enter a valid price",
+  "В архиве нашлось ещё: {{n}}": "More in the archive: {{n}}",
+  "Ранняя из свободных": "Oldest available",
+  "Сотрите цену, и она посчитается по партиям на складе": "Clear the price to calculate it from stock batches",
+  "Отложенное стоит {{sum}}, это дороже плана": "Reserved stock is worth {{sum}}, more than planned",
+  "Отложенное стоит дороже, чем в плане: {{names}}. Цена для клиента занижена": "Reserved stock costs more than planned: {{names}}. The client price is too low"
 }

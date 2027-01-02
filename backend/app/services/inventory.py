@@ -152,6 +152,10 @@ def add_movement(db: Session, *, user_id, material_id, type_, qty: Decimal, unit
     return mv
 
 
+def same_cost(a, b) -> bool:
+    return a is not None and b is not None and abs(Decimal(a) - Decimal(b)) < Decimal("0.001")
+
+
 def plans_priced_by_stock(db: Session, user_id, material_id) -> list[ProjectMaterial]:
     """Строки плана с ценой от склада, а не от руки: после покупки их надо оценить заново, от них считают цену клиенту."""
     spent = select(MaterialConsumption.id).where(
@@ -163,7 +167,7 @@ def plans_priced_by_stock(db: Session, user_id, material_id) -> list[ProjectMate
     out = []
     for pm in rows:
         price = stock_price(db, user_id, pm.project_id, material_id, Decimal(pm.planned_qty or 0))
-        if price is not None and abs(Decimal(pm.planned_unit_cost) - price) < Decimal("0.001"):
+        if same_cost(pm.planned_unit_cost, price):
             out.append(pm)
     return out
 
@@ -281,7 +285,7 @@ def price_plan_by_reserved(db: Session, res: StockReservation) -> None:
     planned = Decimal(pm.planned_qty or 0)
     estimate = stock_price(db, user_id, project_id, material_id, planned, without=res.id)
     known += [estimate] if estimate is not None else []
-    if pm.planned_unit_cost is None or any(abs(Decimal(pm.planned_unit_cost) - c) < Decimal("0.001") for c in known):
+    if pm.planned_unit_cost is None or any(same_cost(pm.planned_unit_cost, c) for c in known):
         pm.planned_unit_cost = stock_price(db, user_id, project_id, material_id, planned) or average_cost(rows)
 
 

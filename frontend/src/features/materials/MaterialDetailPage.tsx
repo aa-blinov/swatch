@@ -1043,7 +1043,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                                   {isFifoNext && (
                                     <Chip
                                       size="small"
-                                      label={t("Первая в расход")}
+                                      label={t("Ранняя из свободных")}
                                       sx={{
                                         height: 20,
                                         fontSize: "0.6875rem",
