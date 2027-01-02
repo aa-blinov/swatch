@@ -6,21 +6,48 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { useState } from "react";
+
 import type { AnyRec } from "../../lib/api";
 import { parseDecimal } from "../../lib/decimal";
-import { money } from "../../lib/format";
-import { usePersistentState } from "../../lib/hooks";
+import { durationRu, money } from "../../lib/format";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useTranslation } from "../../lib/i18n";
 import { clientPrice } from "../../lib/projectTypes";
 
-/** Из себестоимости в цену для клиента: наценка запоминается, цена уходит в заказ. */
+const MARKUP = "swatch.price.markup";
+
+export function fromPlanText(labor: boolean, materials: boolean, t: (key: string) => string): string {
+  if (labor && materials) return t("Часы и материалы без записи расхода взяты из плана");
+  if (labor) return t("Часы не записаны, в факт взяли план");
+  return materials ? t("Материалы без записи расхода взяты из плана") : "";
+}
+
+/** Изделие завершили, а часы или расход записали не полностью: говорим, что взято из плана и чему не верить. */
+export function factFromPlanText(cost: AnyRec, finished: boolean, t: (key: string, values?: AnyRec) => string): string {
+  if (!finished) return "";
+  const notes = [fromPlanText(!!cost.labor_from_plan, !!cost.materials_from_plan, t)].filter(Boolean);
+  const done = Number(cost.actual_duration_seconds || 0);
+  const plan = Number(cost.planned_duration_seconds || 0);
+  if (!cost.labor_from_plan && done < plan / 2)
+    notes.push(t("Записано {{done}} работы из {{plan}} по плану, прибыль может быть завышена", { done: durationRu(done), plan: durationRu(plan) }));
+  const used = Number(cost.fact_materials ?? cost.actual_materials ?? 0);
+  const need = Number(cost.planned_materials || 0);
+  if (used < need * 0.75)
+    notes.push(t("Материалов списано на {{used}} из {{need}} по плану, проверьте расход", { used: money(used, cost.currency), need: money(need, cost.currency) }));
+  return notes.join(". ");
+}
+
+/** Из себестоимости в цену для клиента. Наценка своя у изделия, у нового та, по которой последний раз поставили цену. */
 export function PriceCard({
+  projectId,
   cost,
   order,
   canEdit,
   finished,
   onApply,
 }: {
+  projectId: string;
   cost: AnyRec;
   order: AnyRec | null;
   canEdit: boolean;
@@ -28,7 +55,8 @@ export function PriceCard({
   onApply: (price: number) => void;
 }) {
   const { t } = useTranslation();
-  const [markup, setMarkup] = usePersistentState("swatch.price.markup", "30");
+  const [markup, setMarkup] = useState(() => localStorage.getItem(`${MARKUP}.${projectId}`) || localStorage.getItem(MARKUP) || "30");
+  const [confirm, setConfirm] = useState(false);
   const planned = Number(cost.planned_total || 0);
   const actual = Number(cost.actual_total || 0);
   const base = planned || actual;
@@ -38,6 +66,11 @@ export function PriceCard({
   const single = !order || Number(order.projects_count || 1) === 1;
   if (base <= 0) return null;
 
+  const apply = () => {
+    localStorage.setItem(MARKUP, markup);
+    onApply(price);
+  };
+  const fromPlan = factFromPlanText(cost, finished, t);
   const row = (label: string, value: string) => (
     <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
       <Typography variant="body2" color="text.secondary">
@@ -60,7 +93,10 @@ export function PriceCard({
             size="small"
             label={t("Наценка")}
             value={markup}
-            onChange={(e) => setMarkup(e.target.value)}
+            onChange={(e) => {
+              setMarkup(e.target.value);
+              localStorage.setItem(`${MARKUP}.${projectId}`, e.target.value);
+            }}
             slotProps={{
               htmlInput: { inputMode: "decimal" },
               input: { endAdornment: <InputAdornment position="end">%</InputAdornment> },
@@ -76,18 +112,35 @@ export function PriceCard({
             </Typography>
           </Stack>
         </Stack>
-        {agreed !== null && single && (
+        {agreed !== null && single && order?.status !== "cancelled" && (
           <Stack spacing={0.5} sx={{ mt: 2 }}>
             {row(t("Цена в заказе"), money(agreed, cost.currency))}
             {planned > 0 && row(t("Прибыль по плану"), money(agreed - planned, cost.currency))}
             {finished && row(t("Прибыль по факту"), money(agreed - actual, cost.currency))}
+            {fromPlan && (
+              <Typography variant="caption" color="text.secondary">
+                {fromPlan}
+              </Typography>
+            )}
           </Stack>
         )}
         {canEdit && single && price !== agreed && !(order && ["issued", "cancelled"].includes(order.status)) && (
-          <Button variant="outlined" fullWidth onClick={() => onApply(price)} sx={{ mt: 2 }}>
+          <Button variant="outlined" fullWidth onClick={() => (agreed !== null ? setConfirm(true) : apply())} sx={{ mt: 2 }}>
             {order ? t("Поставить эту цену в заказ") : t("Создать заказ с этой ценой")}
           </Button>
         )}
+        <ConfirmDialog
+          open={confirm}
+          destructive={false}
+          title={t("Изменить цену заказа?")}
+          text={t("Сейчас {{old}}, станет {{next}}.", { old: money(agreed, cost.currency), next: money(price, cost.currency) })}
+          confirmLabel={t("Изменить")}
+          onCancel={() => setConfirm(false)}
+          onConfirm={() => {
+            setConfirm(false);
+            apply();
+          }}
+        />
       </CardContent>
     </Card>
   );

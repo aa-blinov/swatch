@@ -339,7 +339,19 @@ def projects_cost_bulk(
                 reserved_materials_value += Decimal(res.qty) * Decimal(unit_c)
 
         planned_labor_eff = planned_labor if planned_labor is not None else labor
-        actual_total = actual_materials + labor + expenses_total + pattern_share
+        # Изделие готово, а часы или расход не записаны: ноль завысил бы прибыль, берём план
+        finished = project.status == "completed"
+        # Таймер, включённый на секунды, тоже не запись работы
+        labor_from_plan = finished and actual_seconds < 60 and bool(planned_labor)
+        used = {c.material_id for c in cons_by_proj.get(project.id, [])}
+        fact_plan_lines = [
+            line for pm, line in zip(pms_by_proj.get(project.id, []), planned_lines, strict=True)
+            if finished and line["total"] and (pm.material_id is None or pm.material_id not in used)]
+        unrecorded = sum((Decimal(str(line["total"])) for line in fact_plan_lines), Decimal(0))
+        materials_from_plan = unrecorded > 0
+        fact_materials = actual_materials + unrecorded
+        fact_labor = planned_labor if labor_from_plan else labor
+        actual_total = fact_materials + fact_labor + expenses_total + pattern_share
         planned_total = planned_materials + planned_labor_eff + expenses_total + pattern_share
         planned_labor_source = (
             "planned" if planned_labor is not None else ("actual" if labor > 0 else None)
@@ -361,6 +373,11 @@ def projects_cost_bulk(
             "expenses_total": float(money(expenses_total)),
             "pattern_cost_share": float(money(pattern_share)),
             "actual_total": float(money(actual_total)),
+            "fact_materials": float(money(fact_materials)),
+            "fact_labor": float(money(fact_labor)),
+            "labor_from_plan": labor_from_plan,
+            "materials_from_plan": materials_from_plan,
+            "fact_plan_lines": fact_plan_lines,
             "delta_total": float(money(actual_total - planned_total)),
         }
     return out

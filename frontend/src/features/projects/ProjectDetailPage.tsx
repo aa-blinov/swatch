@@ -86,7 +86,7 @@ import {
   unitFor,
 } from "../../lib/format";
 import { DEFAULT_PROJECT_TYPES } from "../../lib/projectTypes";
-import { PriceCard } from "./PriceCard";
+import { PriceCard, factFromPlanText, fromPlanText } from "./PriceCard";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useDraft } from "../../lib/useDraft";
@@ -711,6 +711,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const order: AnyRec | null =
     p.order ?? (preview && p.order_client_name ? { client_name: p.order_client_name, deadline: p.order_deadline } : null);
   const finished = p.status === "completed";
+  const factFromPlan = factFromPlanText(p.cost || {}, finished, t);
   const readOnly = p.status === "archived" || p.status === "cancelled" || isUndoPending("archive");
   const canEdit = !readOnly;
   const openRowAction = (kind: RowActionKind, pm: AnyRec) => {
@@ -846,13 +847,24 @@ export function ProjectDetailPage({ id }: { id: string }) {
   );
 
   // Живой предварительный итог в окне завершения изделия (с учётом введённых значений!)
+  let materialsPreviewFromPlan = false;
   const extraConsumedCost = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
     const qVal = parseDecimal(completeQtys[pm.id]);
-    const unitCost = pm.unit_cost ?? pm.planned_unit_cost;
+    // Расход не записан вовсе: сервер возьмёт план, окно обещает ту же сумму
+    if ((!qVal || qVal <= 0) && !(consumedByPm[pm.id] > 0)) {
+      const planCost = Number(pm.planned_qty || 0) * Number(pm.planned_unit_cost ?? pm.unit_cost ?? 0);
+      if (planCost > 0) materialsPreviewFromPlan = true;
+      return sum + planCost;
+    }
+    const unitCost = pm.reserved_unit_cost ?? pm.unit_cost ?? pm.planned_unit_cost;
     if (!qVal || qVal <= 0 || unitCost == null) return sum;
     return sum + qVal * Number(unitCost);
   }, 0);
-  const livePreviewTotal = Number(cost.actual_total || 0) + extraConsumedCost;
+  // Как на сервере: таймер меньше минуты не запись работы, в факт пойдут часы из плана
+  const laborPreviewFromPlan =
+    !finished && !mine && Number(cost.actual_duration_seconds || 0) < 60 && Number(cost.planned_labor || 0) > 0;
+  const laborPreview = Number((laborPreviewFromPlan ? cost.planned_labor : cost.labor_cost) || 0);
+  const livePreviewTotal = Number(cost.actual_total || 0) - Number(cost.labor_cost || 0) + laborPreview + extraConsumedCost;
 
   const startTimerForThis = async () => {
     try {
@@ -1198,7 +1210,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     )}
                     {finished && p.cost_snapshot && (
                       <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600 }}>
-                        {money(p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
+                        {money(cost.actual_total ?? p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
                       </Typography>
                     )}
                   </Stack>
@@ -1236,7 +1248,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       />
                       {p.cost_snapshot && (
                         <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600 }}>
-                          {money(p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
+                          {money(cost.actual_total ?? p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
                         </Typography>
                       )}
                     </Stack>
@@ -1960,7 +1972,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 600, mt: 0.25 }}>
                       {money(cost.actual_total, cost.currency)}
                     </Typography>
-                    {Number(cost.actual_total || 0) > 0 && Number(cost.actual_materials || 0) === 0 && (
+                    {factFromPlan ? (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }}>
+                        {factFromPlan}
+                      </Typography>
+                    ) : Number(cost.actual_total || 0) > 0 && Number(cost.actual_materials || 0) === 0 && (
                       Number(cost.reserved_materials_value || 0) > 0 ? (
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }} className="tabular-nums">
                           +{"\u00A0"}{money(cost.reserved_materials_value, cost.currency)} {t("отложено")}
@@ -2078,10 +2094,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 {t("Фактические затраты")}
               </Typography>
               <Stack divider={<Divider flexItem />} spacing={1}>
-                {(cost.actual_material_lines || []).map((l: AnyRec, i: number) => (
+                {[...(cost.actual_material_lines || []), ...(cost.fact_plan_lines || []).map((l: AnyRec) => ({ ...l, planned: true }))].map((l: AnyRec, i: number) => (
                   <Stack key={`ac-${i}`} direction="row" justifyContent="space-between" spacing={1}>
                     <Typography variant="body2">
-                      {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}
+                      {l.name}, {num(l.qty)} {unitFor(l.qty, l.unit)}{l.planned ? `, ${t("по плану")}` : ""}
                     </Typography>
                     <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 500, flexShrink: 0 }}>
                       {l.total !== null ? money(l.total, cost.currency) : "—"}
@@ -2090,12 +2106,15 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 ))}
                 <Stack direction="row" justifyContent="space-between" spacing={1}>
                   <Typography variant="body2">
-                    {t("Работа")}{cost.actual_duration_seconds ? `, ${durationRu(cost.actual_duration_seconds)}` : ""}
+                    {t("Работа")}{cost.actual_duration_seconds && !cost.labor_from_plan ? `, ${durationRu(cost.actual_duration_seconds)}` : ""}
                   </Typography>
                   <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
-                    {money(cost.labor_cost, cost.currency)}
+                    {money(cost.fact_labor ?? cost.labor_cost, cost.currency)}
                   </Typography>
                 </Stack>
+                {factFromPlan && (
+                  <Typography variant="body2" color="text.secondary">{factFromPlan}</Typography>
+                )}
                 {Number(cost.expenses_total || 0) > 0 && (
                   <Stack direction="row" justifyContent="space-between" spacing={1}>
                     <Typography variant="body2">{t("Прочие расходы")}</Typography>
@@ -2114,10 +2133,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 )}
               </Stack>
 
-              {(cost.planned_material_lines || []).length > 0 && (
+              {((cost.planned_material_lines || []).length > 0 || cost.planned_labor != null) && (
                 <>
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mt: 2, mb: 0.75 }}>
-                    {t("План по материалам")}
+                    {t("По плану")}
                   </Typography>
                   <Stack divider={<Divider flexItem />} spacing={1}>
                     {(cost.planned_material_lines || []).map((l: AnyRec, i: number) => (
@@ -2130,6 +2149,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         </Typography>
                       </Stack>
                     ))}
+                    {cost.planned_labor != null && (
+                      <Stack direction="row" justifyContent="space-between" spacing={1}>
+                        <Typography variant="body2" color="text.secondary">
+                          {t("Работа")}, {durationRu(cost.planned_duration_seconds)}
+                        </Typography>
+                        <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
+                          {money(cost.planned_labor, cost.currency)}
+                        </Typography>
+                      </Stack>
+                    )}
                     {canEdit && !finished && (() => {
                       const toBuyNames: string[] = [];
                       const toBuyTotal = (p.materials || []).reduce((sum: number, pm: AnyRec) => {
@@ -2184,6 +2213,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </Card>
 
           <PriceCard
+            key={id}
+            projectId={id}
             cost={cost}
             order={p.order ?? null}
             canEdit={!p.order?.archived}
@@ -3196,7 +3227,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               </Stack>
               <Stack direction="row" justifyContent="space-between">
                 <Typography variant="body2" color="text.secondary">{t("Стоимость работы")}</Typography>
-                <Typography variant="body2" className="tabular-nums">{money(cost.labor_cost, cost.currency)}</Typography>
+                <Typography variant="body2" className="tabular-nums">{money(laborPreview, cost.currency)}</Typography>
               </Stack>
               <Stack direction="row" justifyContent="space-between">
                 <Typography variant="body2" color="text.secondary">{t("Материалы (факт)")}</Typography>
@@ -3221,6 +3252,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   {money(livePreviewTotal, cost.currency)}
                 </Typography>
               </Stack>
+              {(laborPreviewFromPlan || materialsPreviewFromPlan) && (
+                <Typography variant="caption" color="text.secondary">
+                  {fromPlanText(laborPreviewFromPlan, materialsPreviewFromPlan, t)}
+                </Typography>
+              )}
             </Stack>
           </Box>
         </Stack>

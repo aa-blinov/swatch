@@ -453,7 +453,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem label={t("Ожидают оплаты")} value={money(a.orders.balance_due, a.currency)} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
-                      <KpiItem label={t("Прибыль")} value={hasFact || hasPlan ? money(a.orders.profit, a.currency) : "—"} />
+                      <KpiItem
+                        label={hasFact ? t("Прибыль по факту") : t("Прибыль")}
+                        value={hasFact ? money(a.orders.profit_fact, a.currency) : "—"}
+                        sub={hasPlan ? t("ещё {{sum}} по плану", { sum: money(a.orders.profit_planned, a.currency) }) : undefined}
+                      />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem label={t("Получено за период")} value={money(a.orders.paid, a.currency)} />
@@ -518,7 +522,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         [t("Сумма активных заказов"), money(a.orders.active_revenue, a.currency)],
                         [t("Рабочее время"), durationRu(a.total_work_seconds || 0)],
                         ...(hasFact ? [[t("Прибыль по завершённым изделиям"), money(a.orders.profit_fact, a.currency)]] : []),
-                        ...(hasPlan ? [[t("Прибыль по плану, ещё в работе"), money(a.orders.profit_planned, a.currency)]] : []),
+                        ...(hasPlan ? [[t("Прибыль по плану, изделия не завершены"), money(a.orders.profit_planned, a.currency)]] : []),
                         ...[...payMethods, ["", t("Способ не указан")]]
                           .filter(([k]) => byMethod[k])
                           .map(([k, label]) => [`${t("Получено")}: ${label.toLocaleLowerCase()}`, money(byMethod[k], a.currency)]),
@@ -1001,6 +1005,8 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
         },
         t("queue.buyMaterial", { name: d.name }),
       );
+      // Куплено не всё: остаток считаем заново, а не показываем прошлое количество
+      setBuyState(({ [d.auto_key]: _bought, ...rest }) => rest);
       if (res.queued) {
         toast(st.file ? t("queue.savedPhotoSkipped") : t("queue.savedOffline"), "info");
       } else {
@@ -1180,7 +1186,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                                   key={pl.id}
                                   size="small"
                                   clickable
-                                  label={pl.name}
+                                  label={pl.qty ? `${pl.name}, ${num(pl.qty)} ${unitFor(pl.qty, d.unit)}` : pl.name}
                                   onClick={() => void navigate({ to: "/projects/$id", params: { id: pl.id } })}
                                   />
                               ))

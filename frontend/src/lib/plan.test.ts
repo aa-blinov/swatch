@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { planByDay } from "./plan";
+import { planByDay, visitClash } from "./plan";
 
 it("собирает все встречи и сдачи по дням", () => {
   const at = (d: number, h: number) => new Date(2027, 0, d, h, 30).toISOString();
@@ -13,4 +13,12 @@ it("собирает все встречи и сдачи по дням", () => {
     ["2027-01-03", ["b"]],
     ["2027-01-05", ["e", "a", "due-1"]],
   ]);
+});
+
+it("замечает чужую встречу на то же время", () => {
+  const at = new Date(2027, 0, 5, 12);
+  const orders = [{ id: "1", visits: [{ starts_at: at.toISOString() }] }];
+  expect(visitClash(orders, "2", new Date(2027, 0, 5, 12, 30))?.id).toBe("1");
+  expect(visitClash(orders, "2", new Date(2027, 0, 5, 13))).toBeUndefined();
+  expect(visitClash(orders, "1", at)).toBeUndefined();
 });

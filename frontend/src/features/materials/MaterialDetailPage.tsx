@@ -1200,7 +1200,8 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 {m.usage.map((u: AnyRec, i: number) => (
                   <ListItem key={u.id} divider={i < m.usage.length - 1} disableGutters>
                     <ListItemText
-                      primary={`${dateRu(u.created_at)} — ${u.comment || t("Списание")}`}
+                      primary={u.project_name || u.comment || t("Списание")}
+                      secondary={[dateRu(u.created_at), u.client_name].filter(Boolean).join(", ")}
                     />
                     <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
                       {num(u.qty)} {unitFor(u.qty, u.unit)}

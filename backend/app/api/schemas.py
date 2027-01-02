@@ -429,6 +429,10 @@ class OrderPaymentIn(BaseModel):
     paid_at: datetime | None = None
 
 
+class PaymentMethodIn(BaseModel):
+    method: PayMethod
+
+
 class OrderVisitIn(BaseModel):
     title: str = Field(default="", max_length=120)
     starts_at: datetime

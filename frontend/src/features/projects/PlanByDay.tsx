@@ -11,7 +11,7 @@ import { useTranslation } from "../../lib/i18n";
 import { planByDay } from "../../lib/plan";
 
 /** Кто и когда придёт: примерки и выезды по часам, потом сдачи этого дня. */
-export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: number; onOpen: (order: AnyRec) => void }) {
+export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: number; onOpen: (order: AnyRec, visitId?: string) => void }) {
   const { t } = useTranslation();
   const plan = planByDay(orders, dayInput(), dayInput(days));
   if (!plan.length) return null;
@@ -27,7 +27,7 @@ export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: nu
               {rows.map((r) => (
                 <ButtonBase
                   key={r.key}
-                  onClick={() => onOpen(r.order)}
+                  onClick={() => onOpen(r.order, r.visitId)}
                   sx={{ width: "100%", justifyContent: "flex-start", alignItems: "baseline", textAlign: "left", gap: 1.5, py: 0.75, borderRadius: "8px" }}
                 >
                   <Typography variant="body2" className="tabular-nums" sx={{ width: 56, flexShrink: 0, fontWeight: 600 }}>

@@ -54,6 +54,7 @@ from app.api.schemas import (
     PasswordResetRequestIn,
     PatternIn,
     PatternToProjectIn,
+    PaymentMethodIn,
     PinterestLinkCreateIn,
     PinterestLinkPatchIn,
     PinterestOAuthStartIn,
@@ -140,6 +141,7 @@ from app.services.orders import (
     contact_matches,
     is_overdue,
     mark_started,
+    refund_all,
     sync_status,
 )
 from app.services.pinterest import (
@@ -1008,6 +1010,11 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     usage = db.execute(select(StockMovement).where(
         StockMovement.material_id == m.id, StockMovement.type == "consumption")
         .order_by(StockMovement.created_at.desc()).limit(50)).scalars().all()
+    usage_names = {pid: (pname, client or "") for pid, pname, client in db.execute(
+        select(Project.id, Project.name, Order.client_name)
+        .outerjoin(OrderProject, OrderProject.project_id == Project.id)
+        .outerjoin(Order, Order.id == OrderProject.order_id)
+        .where(Project.user_id == user.id, Project.id.in_({u.project_id for u in usage if u.project_id}))).all()}
     all_movements = db.execute(
         select(
             StockMovement.batch_id,
@@ -1145,7 +1152,8 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
         ],
         "all_cuts": [ser(c) for c in cuts],
         "media": [ser(x, {"url": f"/api/v1/media/{x.id}/content?v=2&variant=thumb"}) for x in media],
-        "usage": [ser(u) for u in usage],
+        "usage": [ser(u, {"project_name": usage_names.get(u.project_id, ("", ""))[0],
+                          "client_name": usage_names.get(u.project_id, ("", ""))[1]}) for u in usage],
     }
 
 
@@ -1524,9 +1532,12 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         )
     ).scalars().all()
     pm_res_map: dict[uuid.UUID, float] = defaultdict(float)
+    pm_res_value: dict[uuid.UUID, list] = defaultdict(list)
+    batch_costs = {b.id: inv.batch_unit_cost(b) for b in mat_batches}
     for r in proj_reservations:
         if r.project_material_id is not None:
             pm_res_map[r.project_material_id] += float(r.qty or 0)
+            pm_res_value[r.project_material_id].append((Decimal(r.qty or 0), batch_costs.get(r.batch_id)))
     materials = []
     for pm in pm_rows:
         extra = {}
@@ -1546,7 +1557,10 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                     "max_unit_cost": me["max_unit_cost"],
                     "primary_media_url": me["primary_media_url"],
                 }
-        materials.append(ser(pm, {**extra, "reserved_qty": pm_res_map.get(pm.id, 0.0)}))
+        held = [x for x in pm_res_value.get(pm.id, []) if x[0] > 0]
+        materials.append(ser(pm, {
+            **extra, "reserved_qty": pm_res_map.get(pm.id, 0.0),
+            "reserved_unit_cost": float(inv.average_cost(held)) if held and all(c is not None for _, c in held) else None}))
     consumptions = db.execute(select(inv.MaterialConsumption).where(
         inv.MaterialConsumption.project_id == p.id)).scalars().all()
     expenses = db.execute(select(ProjectExpense).where(ProjectExpense.project_id == p.id, ~ProjectExpense.archived)).scalars().all()
@@ -1806,6 +1820,7 @@ def delete_project_material(item_id: str, pm_id: str, db: Session = Depends(get_
                     if cut.remaining_length_mm > 0:
                         cut.status = "active"
                     cut.version += 1
+            inv.sync_batch_cuts(db, db.get(MaterialBatch, cons.batch_id) if cons.batch_id else None)
         db.delete(cons)
     db.flush()
     db.delete(pm)
@@ -2169,10 +2184,12 @@ def orders_extra_bulk(
             cost = cost_map[p.id]
             snap = snap_map.get(p.id)
             planned = Decimal(str(cost["planned_total"]))
-            actual = Decimal(snap.total_cost) if snap else Decimal(str(cost["actual_total"]))
+            from_plan = cost["labor_from_plan"] or cost["materials_from_plan"]
+            actual = Decimal(snap.total_cost) if snap and not from_plan else Decimal(str(cost["actual_total"]))
             planned_total += planned
             actual_total += actual
-            if not snap:
+            # Изделие вернули в работу: снимок остался, но прибыль снова плановая
+            if not snap or p.status not in ("completed", "cancelled", "archived"):
                 all_snapshot = False
             if p.status not in ("completed", "cancelled", "archived") and cost.get("planned_duration_seconds") is None:
                 planned_labor_missing = True
@@ -2361,6 +2378,7 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
     if sort == "deadline" and flt not in ("today", "week"):
         rows.sort(
             key=lambda o: (
+                o.status in ("issued", "cancelled"),
                 o.deadline is None,
                 inv.aware(o.deadline) if o.deadline is not None else datetime.max.replace(tzinfo=UTC),
             )
@@ -2498,12 +2516,13 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
     cancelling = data["status"] == "cancelled" and o.status != "cancelled"
     issuing = data["status"] == "issued" and o.status != "issued"
     reviving = o.status == "cancelled" and data["status"] != "cancelled"
+    reopening = o.status == "issued" and data["status"] == "in_work"
     for k, v in data.items():
         setattr(o, k, v)
     if paid_diff and "prepayment" in updates:
         add_payment(db, o, paid_diff, method=body.payment_method)
     if cancelling and body.refund and o.prepayment:
-        add_payment(db, o, -Decimal(o.prepayment), note="Возврат при отмене")
+        refund_all(db, o)
     if "client_id" in updates:
         if updates["client_id"]:
             cobj = own(db, Client, user.id, updates["client_id"], "Клиент")
@@ -2521,6 +2540,11 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
             p = get_project(db, user.id, pid)
             if p.status == "cancelled":
                 change_status(db, user_id=user.id, project=p, new_status="idea")
+    if reopening:
+        for pid in project_ids:
+            p = get_project(db, user.id, pid)
+            if p.status == "completed":
+                change_status(db, user_id=user.id, project=p, new_status="in_progress")
     sync_order_projects(db, user, o, project_ids, current_id)
     if issuing and body.complete_projects:
         for pid in project_ids:
@@ -2551,6 +2575,18 @@ def create_order_payment(item_id: str, body: OrderPaymentIn, db: Session = Depen
         raise err("invalid_payment", "Укажите сумму", 400)
     add_payment(db, o, body.amount, method=body.method, note=body.note.strip(), paid_at=body.paid_at)
     o.version += 1
+    db.commit()
+    return ser(o, order_extra(db, user, o))
+
+
+@router.put("/orders/{item_id}/payments/{payment_id}/method")
+def set_order_payment_method(item_id: str, payment_id: str, body: PaymentMethodIn, db: Session = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    o = own(db, Order, user.id, item_id, "Заказ")
+    pay = own(db, OrderPayment, user.id, payment_id, "Оплата")
+    if pay.order_id != o.id:
+        raise err("not_found", "Оплата не найдена", 404)
+    pay.method = body.method
     db.commit()
     return ser(o, order_extra(db, user, o))
 
@@ -5115,8 +5151,12 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     completed_ids = {p.id for p in completed}
     all_snaps = db.execute(select(ProjectCostSnapshot).where(ProjectCostSnapshot.user_id == user.id)).scalars().all()
     snaps = [s for s in all_snaps if s.project_id in completed_ids]
-    snap_by_proj = {s.project_id: s for s in snaps}
-    avg_cost = (sum(Decimal(s.total_cost) for s in snaps) / len(snaps)) if snaps else None
+    # Снимки прежних версий считали незаписанную работу нулём, такие изделия пересчитываем
+    snap_by_proj = {s.project_id: s for s in snaps if "fact_materials" in (s.breakdown or {})}
+    old_costs = projects_cost_bulk(db, user.id, [p for p in completed if p.id not in snap_by_proj])
+    totals = [Decimal(s.total_cost) for s in snap_by_proj.values()] + [
+        Decimal(str(c["actual_total"])) for c in old_costs.values()]
+    avg_cost = sum(totals) / len(totals) if totals else None
     completed_sorted = sorted(
         completed,
         key=lambda p: inv.aware(p.completed_at or p.created_at) or datetime.min.replace(tzinfo=UTC),
@@ -5201,13 +5241,13 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         snap = snap_by_proj.get(p.id)
         if snap and isinstance(snap.breakdown, dict):
             total_c = float(money(Decimal(str(snap.total_cost))))
-            mat_c = float(money(Decimal(str(snap.breakdown.get("actual_materials", 0)))))
-            lab_c = float(money(Decimal(str(snap.breakdown.get("labor_cost", 0)))))
+            mat_c = float(money(Decimal(str(snap.breakdown["fact_materials"]))))
+            lab_c = float(money(Decimal(str(snap.breakdown["fact_labor"]))))
         else:
             pc = all_costs[p.id]
             total_c = float(money(Decimal(str(pc["actual_total"]))))
-            mat_c = float(money(Decimal(str(pc["actual_materials"]))))
-            lab_c = float(money(Decimal(str(pc["labor_cost"]))))
+            mat_c = float(money(Decimal(str(pc["fact_materials"]))))
+            lab_c = float(money(Decimal(str(pc["fact_labor"]))))
         completed_projects_summary.append({
             "id": str(p.id),
             "name": p.name,
@@ -5423,10 +5463,10 @@ def export_orders_csv(db: Session = Depends(get_db), user: User = Depends(get_cu
 
 @router.get("/export/payments.csv")
 def export_payments_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = [["Дата", "Клиент", "Заказ", "Сумма", "Валюта", "Способ", "Комментарий"]]
+    rows = [["Дата", "Клиент", "Контакт", "Заказ", "Сумма", "Валюта", "Способ", "Комментарий"]]
     for pay, o in db.execute(select(OrderPayment, Order).join(Order, Order.id == OrderPayment.order_id)
                              .where(OrderPayment.user_id == user.id).order_by(OrderPayment.paid_at)).all():
-        rows.append([_csv_date(pay.paid_at, user), o.client_name, o.description, Decimal(pay.amount),
+        rows.append([_csv_date(pay.paid_at, user), o.client_name, o.contact, o.description, Decimal(pay.amount),
                      o.currency, PAYMENT_METHOD_NAMES.get(pay.method, pay.method), pay.note])
     return _csv_response(rows, "payments.csv")
 

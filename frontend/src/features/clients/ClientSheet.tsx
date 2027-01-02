@@ -71,10 +71,14 @@ export function ClientSheet({
   const fieldHints = [
     ...new Set((clients.data || []).flatMap((c) => Object.keys(c.measurements || {})).filter((k) => !KNOWN.has(k) && !(k in meas))),
   ];
+  const [added, setAdded] = useState("");
   const addField = (raw: string) => {
     const key = raw.trim();
     const known = MEASUREMENT_FIELDS.some(([, label]) => t(label).toLocaleLowerCase() === key.toLocaleLowerCase());
-    if (key && !known && !(key in meas)) setMeas((prev) => ({ ...prev, [key]: "" }));
+    if (key && !known && !(key in meas)) {
+      setMeas((prev) => ({ ...prev, [key]: "" }));
+      setAdded(key);
+    }
     setNewField("");
   };
 
@@ -245,6 +249,7 @@ export function ClientSheet({
                     <TextField
                       size="small"
                       label={key}
+                      autoFocus={key === added}
                       value={meas[key]}
                       onChange={(e) => setMeas((prev) => ({ ...prev, [key]: e.target.value }))}
                       fullWidth

@@ -1,6 +1,9 @@
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -9,21 +12,29 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { api, del, type AnyRec } from "../../lib/api";
 import { dayInput, visitWhen } from "../../lib/format";
 import { toast, toastError } from "../../lib/hooks";
 import { useTranslation } from "../../lib/i18n";
+import { visitClash } from "../../lib/plan";
 
 /** Примерки, замеры и выезды одного заказа. */
 export function OrderVisitsSheet({
   order,
+  orders,
+  visitId,
   onClose,
   onChange,
 }: {
   order: AnyRec;
+  /** Все заказы: предупредить, что время занято */
+  orders: AnyRec[];
+  /** Открыть сразу на переносе этой встречи */
+  visitId?: string;
   onClose: () => void;
   onChange: (order: AnyRec) => void;
 }) {
@@ -36,6 +47,7 @@ export function OrderVisitsSheet({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<AnyRec | null>(null);
   const visits: AnyRec[] = order.visits || [];
   const url = `/api/v1/orders/${order.id}/visits`;
 
@@ -68,6 +80,14 @@ export function OrderVisitsSheet({
     setNote(v.note || "");
     setError("");
   };
+
+  useEffect(() => {
+    const v = visits.find((x) => x.id === visitId);
+    if (v) edit(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visitId]);
+
+  const clash = date ? visitClash(orders, order.id, new Date(`${date}T${time || "12:00"}:00`)) : undefined;
 
   const add = () => {
     if (!date) {
@@ -141,8 +161,9 @@ export function OrderVisitsSheet({
                 <ButtonBase
                   aria-label={`${t("Изменить")}: ${v.title}, ${visitWhen(v.starts_at)}`}
                   onClick={() => edit(v)}
-                  sx={{ flex: 1, minWidth: 0, display: "block", textAlign: "left", borderRadius: "8px", color: v.done ? "text.secondary" : "text.primary" }}
+                  sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 1, textAlign: "left", borderRadius: "8px", color: v.done ? "text.secondary" : "text.primary" }}
                 >
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {v.title}, {visitWhen(v.starts_at)}
                   </Typography>
@@ -151,12 +172,14 @@ export function OrderVisitsSheet({
                       {v.note}
                     </Typography>
                   )}
+                  </Box>
+                  <EditOutlinedIcon fontSize="small" sx={{ color: "text.secondary" }} />
                 </ButtonBase>
                 <IconButton
                   size="small"
                   disabled={busy}
                   aria-label={t("Удалить встречу")}
-                  onClick={() => void run(() => del<AnyRec>(`${url}/${v.id}`), v.id === editId ? reset : undefined)}
+                  onClick={() => setRemoving(v)}
                 >
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>
@@ -199,6 +222,9 @@ export function OrderVisitsSheet({
             sx={{ width: 130, flexShrink: 0 }}
           />
         </Stack>
+        {clash && (
+          <Alert severity="warning">{t("Примерно на это время уже записан другой заказ: {{name}}", { name: clash.client_name })}</Alert>
+        )}
         <TextField
           label={t("Адрес или что проверить")}
           multiline
@@ -208,6 +234,18 @@ export function OrderVisitsSheet({
           fullWidth
         />
       </Stack>
+      <ConfirmDialog
+        open={!!removing}
+        title={t("Удалить встречу?")}
+        text={removing ? `${removing.title}, ${visitWhen(removing.starts_at)}` : ""}
+        confirmLabel={t("Удалить")}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          const v = removing;
+          setRemoving(null);
+          if (v) void run(() => del<AnyRec>(`${url}/${v.id}`), v.id === editId ? reset : undefined);
+        }}
+      />
     </ResponsiveSheet>
   );
 }

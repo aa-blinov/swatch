@@ -3,7 +3,7 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import err
@@ -38,6 +38,19 @@ def add_payment(db: Session, o: Order, amount: Decimal, *, method="", note="", p
     db.add(OrderPayment(user_id=o.user_id, order_id=o.id, amount=amount, method=method, note=note,
                         paid_at=paid_at or datetime.now(UTC)))
     o.prepayment = paid
+
+
+def refund_all(db: Session, o: Order) -> None:
+    """Возврат при отмене уходит теми же способами, какими платили: иначе касса за день не сходится."""
+    db.flush()
+    by_method = db.execute(select(OrderPayment.method, func.sum(OrderPayment.amount)).where(
+        OrderPayment.order_id == o.id).group_by(OrderPayment.method).order_by(OrderPayment.method)).all()
+    for method, total in by_method:
+        back = min(Decimal(total), Decimal(o.prepayment))
+        if back > 0:
+            add_payment(db, o, -back, method=method, note="Возврат при отмене")
+    if o.prepayment:
+        add_payment(db, o, -Decimal(o.prepayment), note="Возврат при отмене")
 
 
 def backfill_payments(db: Session, user_id) -> None:

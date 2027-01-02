@@ -11,7 +11,7 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import type { AnyRec } from "../../lib/api";
 import { money } from "../../lib/format";
 import { useTranslation } from "../../lib/i18n";
-import { PayMethodChips } from "./PayMethodChips";
+import { PayMethodChips, lastPayMethod, usePayMethods } from "./PayMethodChips";
 
 /** Заказ закрывают с деньгами или тканью на руках: спрашиваем, что с ними стало. */
 export function needsCloseQuestion(o: AnyRec, status: string): boolean {
@@ -31,15 +31,23 @@ export function CloseOrderSheet({
   order: AnyRec;
   status: "issued" | "cancelled";
   onClose: () => void;
-  onSubmit: (body: AnyRec) => void;
+  onSubmit: (body: AnyRec) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [refund, setRefund] = useState<"" | "yes" | "no">("");
   const [closeProjects, setCloseProjects] = useState(true);
-  const [method, setMethod] = useState("");
+  const [method, setMethod] = useState(lastPayMethod);
+  const [busy, setBusy] = useState(false);
+  const methodName = usePayMethods().find(([k]) => k === method)?.[1].toLocaleLowerCase();
   const cur = o.currency || "KZT";
   const paid = Number(o.prepayment || 0);
   const open = openProjects(o);
+
+  const submit = async (body: AnyRec) => {
+    setBusy(true);
+    await onSubmit(body);
+    setBusy(false);
+  };
 
   const names = open.map((p) => p.name).join(", ");
 
@@ -58,12 +66,13 @@ export function CloseOrderSheet({
               <Button
                 variant="contained"
                 fullWidth
-                onClick={() => onSubmit({ ...closing, prepayment: o.total_price, payment_method: method })}
+                disabled={busy || !method}
+                onClick={() => void submit({ ...closing, prepayment: o.total_price, payment_method: method })}
               >
-                {t("Получить {{sum}} и выдать", { sum: money(o.balance_due, cur) })}
+                {t("Получить {{sum}} и выдать", { sum: [money(o.balance_due, cur), methodName && `(${methodName})`].filter(Boolean).join(" ") })}
               </Button>
             )}
-            <Button variant={debt ? "outlined" : "contained"} fullWidth onClick={() => onSubmit(closing)}>
+            <Button variant={debt ? "outlined" : "contained"} fullWidth disabled={busy} onClick={() => void submit(closing)}>
               {debt ? t("Выдать, заплатят позже") : t("Выдать")}
             </Button>
           </Stack>
@@ -100,8 +109,8 @@ export function CloseOrderSheet({
           variant="contained"
           color="error"
           fullWidth
-          disabled={paid > 0 && !refund}
-          onClick={() => onSubmit({ status, refund: refund === "yes", cancel_projects: open.length > 0 && closeProjects })}
+          disabled={busy || (paid > 0 && !refund)}
+          onClick={() => void submit({ status, refund: refund === "yes", cancel_projects: open.length > 0 && closeProjects })}
         >
           {t("Отменить заказ")}
         </Button>

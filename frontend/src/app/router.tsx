@@ -178,12 +178,27 @@ async function requireAuth() {
   }
 }
 
+const STARTED = "swatch.started";
+
+/** Кто работает на заказ, открывает приложение сразу на заказах. Дальше вкладки ведут куда обычно. */
+function startOnOrders({ location, preload }: { location: { pathname: string; searchStr: string }; preload: boolean }) {
+  if (preload || sessionStorage.getItem(STARTED)) return;
+  sessionStorage.setItem(STARTED, "1");
+  const me = queryClient.getQueryData<{ settings?: { work_mode?: string } }>(["me"]);
+  if (location.pathname === "/" && !location.searchStr && me?.settings?.work_mode === "orders") {
+    throw redirect({ to: "/projects", search: { tab: "orders" } as never, replace: true });
+  }
+}
+
 const rootRoute = createRootRoute();
 
 const layoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: requireAuth,
+  beforeLoad: async (ctx) => {
+    await requireAuth();
+    startOnOrders(ctx);
+  },
   component: AppShell,
 });
 
