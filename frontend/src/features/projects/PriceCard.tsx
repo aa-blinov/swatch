@@ -31,8 +31,9 @@ export function factFromPlanText(cost: AnyRec, finished: boolean, t: (key: strin
   const plan = Number(cost.planned_duration_seconds || 0);
   if (!cost.labor_from_plan && done < plan / 2)
     notes.push(t("Записано {{done}} работы из {{plan}} по плану, прибыль может быть завышена", { done: durationRu(done), plan: durationRu(plan) }));
-  const used = Number(cost.fact_materials ?? cost.actual_materials ?? 0);
-  const need = Number(cost.planned_materials || 0);
+  // Взятое из плана не списывали, сравниваем только то, у чего есть запись
+  const used = Number(cost.actual_materials || 0);
+  const need = Number(cost.planned_materials || 0) - (Number(cost.fact_materials ?? used) - used);
   if (used < need * 0.75)
     notes.push(t("Материалов списано на {{used}} из {{need}} по плану, проверьте расход", { used: money(used, cost.currency), need: money(need, cost.currency) }));
   return notes.join(". ");

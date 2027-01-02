@@ -890,7 +890,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       {preview && (isDesktop || tab !== 0) ? (
         <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />
       ) : (() => {
-        const allCuts: AnyRec[] = m.all_cuts || [];
+        const allCuts: AnyRec[] = (m.all_cuts || []).filter((c: AnyRec) => c.status !== "consumed");
         const batchIds = new Set((m.batches || []).map((b: AnyRec) => b.id));
         const orphanCuts = allCuts.filter((c: AnyRec) => !c.batch_id || !batchIds.has(c.batch_id));
         const renderCutRow = (c: AnyRec, batchResQty = 0, batchCutCount = 1, cutUnit = unitLabel) => (
@@ -1079,13 +1079,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
                                     <>
                                       {t("Отложено")} {num(resQty)} {bUnit}, {t("от")} {dateNode}
                                     </>
-                                  ) : batchCuts.length === 1 ? (
-                                    <>
-                                      {t("Куплено")} {dateNode}
-                                    </>
                                   ) : (
                                     <>
-                                      {t("Всего")} {num(remQty)} {bUnit}, {t("от")} {dateNode}
+                                      {t("Куплено")} {num(b.qty_received)} {bUnit}, {dateNode}
                                     </>
                                   )}
                                 </Typography>
