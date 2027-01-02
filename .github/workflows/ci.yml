@@ -39,3 +39,36 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+
+  # Сценарии в браузере против всего стека. Без них тесты тихо отстают от интерфейса
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start the stack
+        run: |
+          docker compose up -d --build --wait db backend frontend
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/login
+          curl -fsS -H 'Content-Type: application/json' -o /dev/null http://localhost:8080/api/v1/auth/register \
+            -d '{"username":"owner","password":"secret-password"}'
+      - name: Scenarios in Chromium and WebKit
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium webkit
+          # Две группы с перезапуском: лимит 10 регистраций в час с адреса живёт в памяти сервера
+          for browser in chromium webkit; do
+            for specs in "backup" "bughunt full-flow journeys production smoke"; do
+              docker compose restart backend
+              curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/api/v1/auth/state
+              PLAYWRIGHT_BROWSER=$browser npx playwright test $specs --workers=1 --reporter=line
+            done
+          done
+      - if: failure()
+        run: docker compose logs --tail 100 backend

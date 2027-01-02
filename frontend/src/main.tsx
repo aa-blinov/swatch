@@ -91,16 +91,25 @@ window.addEventListener("unhandledrejection", (event) => {
   }));
 });
 
+// Уход со страницы обрывает фоновую догрузку кода. Перезагрузка в этот миг отменила бы сам переход
+let leavingAt = -Infinity;
+window.addEventListener("beforeunload", () => {
+  leavingAt = performance.now();
+});
 window.addEventListener("vite:preloadError", (event) => {
   event.preventDefault();
-  try {
-    if (sessionStorage.getItem("swatch-chunk-reload")) return;
-    sessionStorage.setItem("swatch-chunk-reload", "1");
-    window.setTimeout(() => sessionStorage.removeItem("swatch-chunk-reload"), 15000);
-  } catch {
-    /* noop */
-  }
-  window.location.reload();
+  // На iPhone beforeunload не приходит, поэтому ещё и ждём: начатый переход за это время уведёт страницу
+  window.setTimeout(() => {
+    if (performance.now() - leavingAt < 10000) return;
+    try {
+      if (sessionStorage.getItem("swatch-chunk-reload")) return;
+      sessionStorage.setItem("swatch-chunk-reload", "1");
+      window.setTimeout(() => sessionStorage.removeItem("swatch-chunk-reload"), 15000);
+    } catch {
+      /* noop */
+    }
+    window.location.reload();
+  }, 300);
 });
 
 initKeyboard();
@@ -184,5 +193,6 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void check();
   });
-  if (import.meta.env.PROD) void sw.register("/sw.js").catch(() => {});
+  // Первую установку не начинаем сразу: если уйти со страницы посреди неё, WebKit бросает её навсегда недоделанной
+  if (import.meta.env.PROD) window.setTimeout(() => void sw.register("/sw.js").catch(() => {}), sw.controller ? 0 : 2000);
 }

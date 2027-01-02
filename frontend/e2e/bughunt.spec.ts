@@ -17,7 +17,11 @@ async function call(page: Page, method: string, path: string, data?: unknown) {
   if (!r.ok()) throw new Error(method + path + r.status() + t);
   return t ? JSON.parse(t) : null;
 }
-const sw = async (page: Page) => { await page.goto("/"); await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); };
+const sw = async (page: Page) => {
+  await page.goto("/");
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+};
 
 test("две офлайн-сессии доходят обе", async ({ page, context }) => {
   await reg(page);
@@ -34,9 +38,10 @@ test("две офлайн-сессии доходят обе", async ({ page, co
     await start.waitFor();
   }
   await context.setOffline(false);
-  await expect.poll(async () => (await call(page, "GET", "/projects/" + p.id)).sessions.length, { timeout: 20000 }).toBe(2);
-  const s = (await call(page, "GET", "/projects/" + p.id)).sessions;
-  expect(s.every((x: any) => x.status === "completed" && x.duration_seconds >= 2)).toBe(true);
+  // Старт второй сессии доходит раньше её завершения, поэтому ждём итог, а не число записей
+  await expect
+    .poll(async () => (await call(page, "GET", "/projects/" + p.id)).sessions.map((x: any) => `${x.status} ${x.duration_seconds >= 2 || x.duration_seconds}`), { timeout: 20000 })
+    .toEqual(["completed true", "completed true"]);
 });
 
 test("двойное нажатие на старт даёт один таймер без ошибки", async ({ page }) => {
@@ -113,4 +118,18 @@ test("фильтр цены понимает «1 000»", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button").last().click();
   await expect(page.getByText("Дорогая").first()).toBeVisible();
   await expect(page.getByText("Дешёвая")).toHaveCount(0);
+});
+
+test("быстрый уход со страницы не сбивается перезагрузкой, офлайн после него включается", async ({ page }) => {
+  await page.goto("/login");
+  await page.goto("/login?x"); // ушли, не дождавшись установки
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  // Код раздела не догрузился, а человек уже уходит: перезагрузка отменила бы переход
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    window.location.href = "/privacy?leaving";
+  });
+  await page.waitForURL("**/privacy?leaving");
+  await page.waitForTimeout(600);
+  expect(page.url()).toContain("leaving");
 });
