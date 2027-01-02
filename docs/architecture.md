@@ -1,6 +1,6 @@
-# Swatch — архитектура
+# «Лапка»: архитектура
 
-Персональное PWA для швейной мастерской (см. `tz.txt`). Модульный монолит:
+PWA для швейной мастерской и небольшого ателье (исходное ТЗ: `tz.txt`). Модульный монолит:
 FastAPI backend + PostgreSQL, React/Vite frontend, один origin за reverse proxy.
 
 ## Слои backend
@@ -9,6 +9,8 @@ FastAPI backend + PostgreSQL, React/Vite frontend, один origin за reverse 
 - `backend/app/database/` — SQLAlchemy-модели и сессия.
 - `backend/app/services/` — бизнес-логика: склад (`inventory`), таймер (`timer`),
   себестоимость (`costing`), проекты (`projects`). Роутеры бизнес-логику не содержат.
+- `backend/app/mcp/` — MCP-сервер (`/mcp`): 41 инструмент поверх тех же маршрутов API,
+  OAuth 2.1 и личные токены.
 - `backend/app/api/` — HTTP-слой `/api/v1`, Pydantic-схемы, единый формат ошибок.
 
 ## Ключевые решения
@@ -26,9 +28,11 @@ FastAPI backend + PostgreSQL, React/Vite frontend, один origin за reverse 
   IndexedDB (Dexie), идемпотентные ключи, синхронизация при online/visible.
 - Завершение проекта — одна транзакция: списания → освобождение резервов →
   снимок себестоимости (`ProjectCostSnapshot`). Повторный вызов идемпотентен.
-- Авторизация одного владельца: bootstrap при отсутствии пользователей,
-  Argon2id, серверные сессии (хеш токена в БД), cookie HttpOnly+SameSite,
-  CSRF-токен в заголовке для изменяющих запросов. Публичной регистрации нет.
+- Авторизация: регистрация с логином и паролем (`ALLOW_REGISTRATION`), данные
+  каждого аккаунта изолированы. Argon2id, серверные сессии (хеш токена в БД),
+  cookie HttpOnly+SameSite, CSRF-токен в заголовке для изменяющих запросов.
+- Помощники (`core/staff.py`): отдельный вход в мастерскую владельца, доступ
+  к заказам, клиентам и оплатам, без себестоимости, прибыли, склада и настроек.
 - Медиа: проверка MIME через Pillow, лимит пикселей (decompression bomb),
   пересохранение в WebP без EXIF/GPS, миниатюры, размеры в БД для masonry.
 
@@ -98,7 +102,7 @@ Docker Compose, PostgreSQL, PWA, каталог/партии/отрезы, из�
 | dnd-kit | HTML5 drag-and-drop (десктоп) + Pointer Events drag на ручке (сенсор) + кнопки «Выше/Ниже» | Сенсорный сценарий работает без тяжёлой библиотеки; порядок сразу пишется в API |
 | Yet Another React Lightbox | Собственный Lightbox (стрелки, Esc, счётчик) | Минимальный сценарий просмотров фото |
 | Playwright | Playwright в репозитории: smoke + полный E2E по §26 (`frontend/e2e/`) | Выполняется против запущенного стека |
-| shadcn/ui | Кастомная дизайн-система на Tailwind-токенах | ТЗ само требует кастомизации |
+| shadcn/ui | MUI 7 с собственной темой Material Design 3 | Готовая доступность и поведение компонентов |
 | Motion, Testcontainers | CSS-анимации; интеграция с настоящим PostgreSQL через Docker | Тесты API гоняются на SQLite, restore/HTTPS проверены на живом стеке |
 
 ## Ограничения первой версии

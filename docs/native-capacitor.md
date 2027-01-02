@@ -1,7 +1,7 @@
 # Архитектура PWA и подготовка к Capacitor (Android / iOS)
 
-Фронтенд Swatch построен так, чтобы **одна кодовая база** работала одновременно как:
-1. **Веб-PWA** (Docker + nginx, Cloudflare Workers + Assets, офлайн-таймер через IndexedDB / Dexie).
+Фронтенд «Лапки» построен так, чтобы **одна кодовая база** работала одновременно как:
+1. **Веб-PWA** (Docker + nginx, офлайн-таймер через IndexedDB / Dexie).
 2. **Нативная оболочка Android / iOS через Capacitor** без переписывания экранов.
 
 ## 1. Структура слоя платформы
@@ -22,9 +22,7 @@ npm ci
 npm run build   # формирует frontend/dist с manifest и service worker (vite-plugin-pwa)
 ```
 
-Сборка `frontend/dist` используется напрямую в:
-- [`frontend/Dockerfile`](../frontend/Dockerfile) (nginx проксирует `/api/` на FastAPI);
-- [`workers/api/wrangler.toml`](../workers/api/wrangler.toml) (Cloudflare Workers Assets).
+Сборка `frontend/dist` используется напрямую в [`frontend/Dockerfile`](../frontend/Dockerfile) (nginx проксирует `/api/` на FastAPI).
 
 ## 3. Как упаковать в Android / iOS (Capacitor)
 
@@ -35,7 +33,7 @@ npm install @capacitor/cli @capacitor/android @capacitor/ios
 # npm install @capacitor/app @capacitor/camera @capacitor/haptics @capacitor/network @capacitor/status-bar
 
 # Для нативной сборки укажите адрес HTTPS API:
-VITE_API_BASE_URL=https://swatch.example.com npm run build
+VITE_API_BASE_URL=https://lapka.example.com npm run build
 
 npx cap add android
 npx cap add ios

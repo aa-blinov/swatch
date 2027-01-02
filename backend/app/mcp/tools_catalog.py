@@ -1,4 +1,4 @@
-"""Catalog of all 41 MCP tools, 4 resources, and 3 prompts for Swatch."""
+"""Catalog of all 41 MCP tools, 4 resources, and 3 prompts for Lapka."""
 
 from typing import Any
 

@@ -1,28 +1,28 @@
 ---
 name: product-review-rounds
 description: |
-  Run repeated simulated-user review rounds for Swatch («Моя мастерская») that turn persona verdicts
+  Run repeated simulated-user review rounds for «Лапка» that turn persona verdicts
   into shipped fixes: stand up a clean Russian sewing-workshop stand (390×844 mobile + 1440×900 desktop),
   get six independent persona verdicts on one scoring rubric, triage by frequency, fix 2–4 real defects,
   gate the build, release, and report score deltas against the previous round. Load when the user asks
   for «ещё один раунд», «прогони ревью персонами», «итеративную доработку продукта», a UX review of the
-  running Swatch app, or a before/after quality report.
+  running «Лапка» app, or a before/after quality report.
 license: MIT
 metadata:
   version: "1.0.2-swatch"
   source: "https://github.com/aa-blinov/product-review-rounds"
-  display-name: Product Review Rounds (Swatch)
-  short-description: Persona review loops for Swatch that end in shipped fixes
+  display-name: Product Review Rounds (Лапка)
+  short-description: Persona review loops for «Лапка» that end in shipped fixes
 ---
 
-# Product Review Rounds — Swatch («Моя мастерская»)
+# Product Review Rounds — «Лапка»
 
 Ревью, которое заканчивается документом, ничего не меняет. Раунд ревью заканчивается проверенным
 релизом: шесть независимых персон оценивают одни и те же экраны по неизменной шкале, цифры двигаются,
 а каждый раунд чинит жалобы большинства.
 
 Адаптировано из [`aa-blinov/product-review-rounds`](https://github.com/aa-blinov/product-review-rounds)
-v1.0.2 под PWA/Capacitor-приложение **Swatch («Моя мастерская»)** на React + MUI Material Design 3 + FastAPI / Cloudflare Worker.
+v1.0.2 под PWA/Capacitor-приложение **«Лапка»** на React + MUI Material Design 3 + FastAPI.
 
 ## Цикл
 
@@ -44,7 +44,7 @@ v1.0.2 под PWA/Capacitor-приложение **Swatch («Моя мастер
   ```bash
   node scripts/review-stand.mjs --out /path/outside/repo/round-01
   ```
-  Не храните временные БД, медиа и PNG-кадры внутри репозитория Swatch. Скрипт поддерживает
+  Не храните временные БД, медиа и PNG-кадры внутри репозитория «Лапки». Скрипт поддерживает
   `--base http://127.0.0.1:5173` и необязательный `--fixtures <dir>` (без него создаёт минимальные
   валидные PNG/PDF сам).
 - **Обязательный фиксированный набор из 17 кадров** (одни и те же имена в каждом раунде, чтобы
@@ -110,7 +110,7 @@ v1.0.2 под PWA/Capacitor-приложение **Swatch («Моя мастер
 
 ### 4. Gate — одна команда на каждое обещание
 
-Перед пересъёмкой и отчётом прогоните все реальные гейты Swatch:
+Перед пересъёмкой и отчётом прогоните все реальные гейты «Лапки»:
 
 ```bash
 cd backend && uv run pytest -v && uv run ruff check app tests
@@ -143,7 +143,7 @@ cd frontend && npm run typecheck && npm test && npm run build
 - **Симулированные читатели следуют своим брифам.** Частота жалоб упорядочивает приоритеты, но не
   заменяет интервью с живыми швеями.
 - **Оценки порядковые.** 8,0 против 8,2 — шум; 6,2 → 7,8 за несколько раундов — сигнал. Сравнивайте
-  только раунды одной серии Swatch, никогда два разных продукта.
+  только раунды одной серии «Лапки», никогда два разных продукта.
 - **Метод не придумывает недостающие фичи.** Он полирует то, что есть на экране.
 
 ## Файлы скилла

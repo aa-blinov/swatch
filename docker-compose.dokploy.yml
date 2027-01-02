@@ -1,4 +1,4 @@
-# Swatch («Лапка») на Dokploy (vps-672dd6bc, lapka.blinov.monster).
+# «Лапка» на Dokploy (lapka.blinov.monster).
 # Порты БД наружу НЕ публикуются; db и backup остаются строго в swatch-internal.
 # backend использует swatch-egress только для исходящих запросов (Pinterest, SMTP); HTTP-вход идёт через frontend в dokploy-network.
 # Выкатка без простоя идёт цепочкой команд, она задана в Dokploy и описана в docs/release.md.

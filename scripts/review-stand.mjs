@@ -1,5 +1,5 @@
 /**
- * Воспроизводимый стенд для product-review-rounds (Swatch / «Моя мастерская»).
+ * Воспроизводимый стенд для product-review-rounds («Лапка»).
  *
  * Использование:
  *   node scripts/review-stand.mjs --out /abs/path/to/round-01 [--base http://127.0.0.1:5173] [--fixtures /abs/path/fixtures]

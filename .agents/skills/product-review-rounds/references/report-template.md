@@ -1,7 +1,7 @@
 # Шаблон отчёта раунда (`docs/review-rounds/round-NN.md`)
 
 ```markdown
-# Product Review Round <N> — Swatch («Моя мастерская»)
+# Product Review Round <N> — «Лапка»
 
 Раунд <N> проведён на сборке `<git-hash>`. Стенд: `scripts/review-stand.mjs`, локаль `RU + KZT + Light`,
 разрешения `390×844` и `1440×900`. Кадры: `<path>` (17 PNG). Ревьюеры: 6 независимых персон на

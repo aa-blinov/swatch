@@ -1,4 +1,4 @@
-"""In-process tool & resource executor calling Swatch's FastAPI routes via ASGITransport."""
+"""In-process tool & resource executor calling Lapka's FastAPI routes via ASGITransport."""
 
 import base64
 import json

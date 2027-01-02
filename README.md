@@ -1,134 +1,152 @@
-# Swatch — personal sewing workshop
+<p align="center">
+  <a href="https://lapka.blinov.monster"><img src="frontend/public/og.png" alt="Lapka: fabrics, ideas, orders and sewing costs" width="720"></a>
+</p>
 
-![Catalog on a phone](docs/screenshots/mobile-home-final.png)
+<h1 align="center">Lapka (Лапка)</h1>
 
-A PWA for tracking fabrics and notions, planning sewing projects, timing
-work, and calculating the full cost of each garment. The interface supports
-**English and Russian** (switchable in Profile → Settings; browser language
-is auto-detected). Default currency is KZT (₸) and is configurable.
+<p align="center">
+  A phone-first PWA for home sewers and small ateliers: fabric stash, ideas, projects, client orders and the real cost of every garment.
+</p>
 
-## Release guide
+<p align="center">
+  <a href="https://github.com/aa-blinov/lapka/actions/workflows/ci.yml"><img src="https://github.com/aa-blinov/lapka/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/aa-blinov/lapka/releases"><img src="https://img.shields.io/github/v/release/aa-blinov/lapka" alt="Release"></a>
+</p>
 
-Step-by-step release checklist (pre-flight checks, Docker Compose / Dokploy
-deployment, PWA update behaviour, backup and rollback) in Russian:
-[`docs/release.md`](docs/release.md).
+<p align="center">
+  <a href="https://lapka.blinov.monster"><b>Open the app</b></a> · <a href="README.ru.md">Русская версия</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/release.md">Deployment</a>
+</p>
 
-## Run with Docker Compose
+*Lapka* is Russian for a cat's paw and also for a sewing machine's presser foot.
+The interface is available in Russian and English.
+
+| Materials | Ideas | Project cost | Orders |
+|---|---|---|---|
+| ![Fabric catalog](docs/screenshots/phone-materials.webp) | ![Idea board](docs/screenshots/phone-ideas.webp) | ![Cost and client price](docs/screenshots/phone-cost.webp) | ![Client orders](docs/screenshots/phone-orders.webp) |
+
+<details>
+<summary>More screens: project, receipt, dark theme, desktop</summary>
+
+| Project | Receipt | Dark theme |
+|---|---|---|
+| ![Project materials](docs/screenshots/phone-project.webp) | ![Printable receipt](docs/screenshots/phone-document.webp) | ![Dark theme](docs/screenshots/dark-materials.webp) |
+
+![Catalog on a desktop](docs/screenshots/desktop-materials.webp)
+
+</details>
+
+All names and numbers on the screenshots are made up.
+[Photo credits](docs/screenshots/README.md).
+
+## What it does
+
+**Stash**
+- Photo catalog of fabrics, notions and threads with search, filters and categories.
+- Batches with their own prices and physical cuts in millimetres. Two cuts of 1 m never pretend to be 2 m.
+- Reservations for projects, write-offs from a specific batch, an operation journal and a shopping list of what is missing.
+
+**Ideas**
+- Boards with photos, links, notes and fabrics, plus one feed across all boards.
+- Public Pinterest boards are imported by link and synced in the background.
+- An idea turns into a project in one tap.
+
+**Projects**
+- Planned and actual materials, work stages, patterns with PDF, and a photo journal.
+- A timer that survives a restart and keeps working offline.
+- Planned and actual cost. When a project is completed, its cost is frozen and later price changes do not rewrite it.
+
+**Orders**
+- Clients and measurements, fittings, deadlines, several garments per order, curtain window sizes.
+- Payments with method and date, remaining debt, refunds.
+- Client price from cost plus markup, and expected profit.
+- Receipt, invoice and completion act, ready to print or save as PDF.
+- Separate helper logins: they take orders and payments but do not see costs, profit or stock. Piecework pay for sewers.
+
+**Everything else**
+- Installable PWA, light and dark themes, form drafts that survive closing the app, undo and trash for deletions.
+- [MCP server](https://modelcontextprotocol.io) at `/mcp` with 41 tools, OAuth 2.1 and personal tokens, so an AI assistant can work with your workshop.
+- CSV export and a full archive with data and photos.
+
+## Run it yourself
+
+You need Docker with Compose.
 
 ```bash
-cp .env.example .env   # replace POSTGRES_PASSWORD
+git clone https://github.com/aa-blinov/lapka.git
+cd lapka
+cp .env.example .env        # set a strong POSTGRES_PASSWORD
 docker compose up --build -d
 ```
 
-App: http://localhost:8080 (port set by `HTTP_PORT` in `.env`).
-Behind an HTTPS reverse proxy set `COOKIE_SECURE=true` and publish only the
-frontend port; nginx proxies `/api/` to the backend on the same origin.
+Open http://localhost:8080 and register. Migrations run on start.
 
-Local HTTPS (reverse proxy with a self-signed certificate, TLS 1.3):
+Before exposing it to the internet, put it behind HTTPS and set `COOKIE_SECURE=true`.
+Set `ALLOW_REGISTRATION=false` once your accounts exist if you do not want strangers to sign up.
+All settings are listed in [`.env.example`](.env.example).
+The full guide, including zero-downtime deployment on Dokploy, is in [`docs/release.md`](docs/release.md) (Russian).
 
-```bash
-bash scripts/gen-cert.sh            # or generate certificates your own way
-bash -c "docker compose -f docker-compose.yml -f docker-compose.https.yml up -d"
-# https://localhost:8443
-```
+## Development
 
-On Windows run compose from Git Bash/WSL: PowerShell breaks relative paths
-in the overlay volumes. In production use a certificate from a trusted CA
-and `COOKIE_SECURE=true` in `.env`.
-
-First sign-in: open the app — the form will offer to create the single owner
-(there is no public registration yet), or use the CLI:
-
-```bash
-docker compose exec backend python -m app.cli create-owner --username owner
-```
-
-Migrations run automatically when the backend starts (`alembic upgrade head`).
-
-## Production deployment (Dokploy)
-
-Production runs on Dokploy at `https://lapka.blinov.monster` using
-`docker-compose.dokploy.yml`:
-- `db`: PostgreSQL 17 (internal network only, persistent volume `swatch_pgdata`)
-- `backend`: FastAPI + Alembic (`alembic upgrade head` runs on start), media in `swatch_media`
-- `backup`: scheduled PostgreSQL + media archive container
-- `frontend`: Nginx serving the built Vite SPA/PWA and proxying `/api/` to `backend:8000`
-
-Backups to Backblaze B2 are configured directly in Dokploy (daily Postgres and
-`swatch_media` volume backups). CI checks run in `.github/workflows/ci.yml` on
-every push and pull request to `main`.
-
-## Local development
-
-Backend (Python 3.12+, uv):
+Backend: Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 cd backend
 uv sync
-uv run uvicorn app.main:app --reload   # http://localhost:8000, OpenAPI: /docs
-uv run pytest                          # tests run on SQLite, no PostgreSQL needed
-DATABASE_URL=sqlite:///./dev.db uv run python -m app.cli create-owner --username owner
+uv run alembic upgrade head              # creates a local SQLite database
+uv run uvicorn app.main:app --reload     # http://localhost:8000, OpenAPI at /docs
 ```
 
-Frontend (Node 20+):
+Frontend: Node 24.
 
 ```bash
 cd frontend
-npm install
-npm run dev       # http://localhost:5173 (proxies /api to :8000)
-npm test          # Vitest unit tests
-npm run test:e2e  # Playwright against the running stack (:8080)
-npm run build     # production build + PWA
+npm ci
+npm run dev                              # http://localhost:5173, proxies /api to :8000
 ```
 
-## Demo data
-
-Only via an explicit command (never seeded into a working database automatically):
+Checks, the same ones CI runs on every push:
 
 ```bash
-cd backend
-uv run python -m app.cli seed-demo --username owner
+cd backend && uv run pytest -q && uv run ruff check app tests
+cd frontend && npm run typecheck && npm test && npm run build
 ```
 
-## Backups
+Sample data is added only on request: `uv run python -m app.cli seed-demo --username <login>`.
 
-- From the UI: Profile → Backup → download the archive (data + photos, SHA-256).
-- Server scripts: `scripts/backup.sh`, `scripts/verify-backup.sh <dir>`,
-  `scripts/restore.sh <dir> --yes`. Details in [`docs/backup.md`](docs/backup.md);
-  a verified restore on a separate stack is recorded in
-  [`docs/restore-test.md`](docs/restore-test.md).
+## How it is built
 
-## Implemented scenarios
+| Part | Stack |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, MUI 7 (Material Design 3), TanStack Query and Router, Workbox |
+| Backend | FastAPI, SQLAlchemy, Alembic, Pillow |
+| Data | PostgreSQL 17, photos on a volume as WebP without EXIF |
+| Delivery | Docker Compose, nginx, GitHub Actions, Dokploy |
 
-- Material catalog: photos (camera/gallery, multiple, main photo), masonry
-  and list views, search and filters (bottom sheet on phones), sorting,
-  extended fabric characteristics.
-- Inventory: batches at different prices, physical fabric cuts (mm), cut
-  splitting, reservations, consumption from a specific batch, operation
-  journal, manual adjustments.
-- Projects: validated status transitions, catalog and temporary materials,
-  reservations, actual consumption, extra expenses, patterns, sewing
-  journal, gallery, one-transaction completion with a cost snapshot.
-- Client orders: client, contact, deadline, price and prepayment with the
-  remaining balance; one order can contain several projects (a project
-  still belongs to a single order), with a switchable "current" item being
-  sewn now; profit sums the linked projects — planned before completion,
-  actual from cost snapshots after every linked project is completed.
-- Timer: one active session, pause/resume, stage changes, manual time,
-  global timer bar, a central timer button in the bottom navigation,
-  recovery after restart; offline actions go through an IndexedDB outbox
-  and sync when the connection returns.
-- Costing: planned vs. actual, Decimal calculations on the backend,
-  incomplete-calculation flag.
-- Collections: materials, photos, links, notes; drag-and-drop ordering
-  (touch-friendly); create a project from a collection.
-- Shopping list: automatic deficits by project plus manual items; buying an
-  item creates a batch and optionally reserves it for the project.
-- Statistics, settings (language, currency, hourly rate, theme, categories,
-  stages, project types), dark theme, PWA install.
+```text
+backend/         API, business logic, MCP server, migrations, tests
+frontend/        PWA
+infrastructure/  nginx configs and the frontend publish script
+scripts/         backup, restore, local certificate
+docs/            architecture, deployment, UX notes, review rounds
+```
 
-## Known limitations
+Some internal names (cookies, database, volumes) still say `swatch`, the project's first working title.
+They stay on purpose: renaming them would sign everyone out or detach existing data.
 
-See `docs/architecture.md` ("Ограничения первой версии" — limitations of the
-first version) and the P1/P2 list in `docs/roadmap.md`. Most internal
-documentation is in Russian; this README is the English entry point.
+## Documentation
+
+Most internal docs are in Russian.
+
+- [Product and principles](PRODUCT.md)
+- [Architecture and business invariants](docs/architecture.md)
+- [Deployment, rollback, zero downtime](docs/release.md)
+- [Backups](docs/backup.md) and a [verified restore](docs/restore-test.md)
+- [UI components](docs/components.md)
+- [Roadmap](docs/roadmap.md)
+- [Review rounds](docs/review-rounds): simulated atelier personas walk through the app, and their findings become fixes
+
+## Limits
+
+- Offline, the app opens and the timer works. Catalog and stock changes need a connection.
+- Receipts are not fiscal documents.
+- Cutting layouts are not calculated. Cuts are tracked by size only.

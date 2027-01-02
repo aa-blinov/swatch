@@ -8,7 +8,7 @@ interface CapacitorConfigShape {
 
 const config: CapacitorConfigShape = {
   appId: "app.myworkshop.swatch",
-  appName: "Моя мастерская",
+  appName: "Лапка",
   webDir: "dist",
   server: {
     androidScheme: "https",
