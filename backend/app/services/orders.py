@@ -40,6 +40,11 @@ def add_payment(db: Session, o: Order, amount: Decimal, *, method="", note="", p
     o.prepayment = paid
 
 
+def next_number(db: Session, user_id) -> int:
+    # ponytail: max + 1 без блокировки, два одновременных заказа одной мастерской могут получить один номер
+    return (db.execute(select(func.max(Order.number)).where(Order.user_id == user_id)).scalar() or 0) + 1
+
+
 def refund_all(db: Session, o: Order) -> None:
     """Возврат при отмене уходит теми же способами, какими платили: иначе касса за день не сходится."""
     db.flush()
@@ -54,8 +59,12 @@ def refund_all(db: Session, o: Order) -> None:
 
 
 def backfill_payments(db: Session, user_id) -> None:
-    """Старая копия данных без истории: предоплата становится одной записью."""
+    """Старая копия данных без истории и номеров: предоплата становится одной записью, номера по порядку."""
     known = set(db.execute(select(OrderPayment.order_id).where(OrderPayment.user_id == user_id)).scalars().all())
+    for o in db.execute(select(Order).where(
+            Order.user_id == user_id, Order.number.is_(None)).order_by(Order.created_at)).scalars().all():
+        o.number = next_number(db, user_id)
+        db.flush()
     for o in db.execute(select(Order).where(Order.user_id == user_id, Order.prepayment > 0)).scalars().all():
         if o.id not in known:
             db.add(OrderPayment(user_id=user_id, order_id=o.id, amount=o.prepayment, paid_at=o.created_at or datetime.now(UTC)))

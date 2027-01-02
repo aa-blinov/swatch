@@ -2,13 +2,19 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import err
-from app.database.models import Project, ProjectCostSnapshot, UserSettings
+from app.database.models import MaterialConsumption, Project, ProjectCostSnapshot, UserSettings
 from app.services.costing import project_cost
-from app.services.inventory import active_reservations, consume, get_material, release_reservation
+from app.services.inventory import (
+    active_reservations,
+    consume,
+    get_material,
+    price_plan_by_stock,
+    release_reservation,
+)
 from app.services.orders import sync_project_order
 from app.services.timer import active_session
 
@@ -63,14 +69,15 @@ def change_status(db: Session, *, user_id, project: Project, new_status: str) ->
     return project
 
 
-def complete_project(db: Session, *, user_id, project: Project, consumptions: list[dict]) -> Project:
+def complete_project(db: Session, *, user_id, project: Project, consumptions: list[dict],
+                     preview: bool = False) -> Project:
     """Атомарное завершение: списания, освобождение резервов, снимок себестоимости."""
     existing = db.execute(select(ProjectCostSnapshot).where(
         ProjectCostSnapshot.project_id == project.id)).scalar_one_or_none()
     if project.status == "completed" and existing:
         return project  # идемпотентно: снимок уже создан, повторных списаний нет
     sess = active_session(db, user_id)
-    if sess and sess.project_id == project.id:
+    if sess and sess.project_id == project.id and not preview:
         raise err("project_has_active_timer",
                   "Остановите таймер перед завершением изделия", 409)
     for item in consumptions:
@@ -125,6 +132,30 @@ def refresh_cost_snapshot_if_completed(
     return snap
 
 
+def scale_plan(db: Session, project: Project, factor: Decimal) -> None:
+    """Штук в заказе стало больше или меньше: ткань и часы изделия меняем во столько же раз."""
+    from app.database.models import ProjectMaterial
+    if project.status in ("completed", "cancelled", "archived"):
+        return
+    for pm in db.execute(select(ProjectMaterial).where(ProjectMaterial.project_id == project.id)).scalars().all():
+        pm.planned_qty = (Decimal(pm.planned_qty or 0) * factor).quantize(Decimal("0.01"))
+        # Лишнее отложенное возвращаем на склад, иначе при выдаче спишется прежний объём
+        used = db.scalar(select(func.coalesce(func.sum(MaterialConsumption.actual_qty), 0)).where(
+            MaterialConsumption.project_material_id == pm.id))
+        need = max(Decimal(0), pm.planned_qty - Decimal(used))
+        for res in active_reservations(db, project.user_id, project.id):
+            if res.project_material_id != pm.id:
+                continue
+            if need <= 0:
+                release_reservation(db, res)
+            res.qty = min(Decimal(res.qty), need) if need > 0 else res.qty
+            need = max(Decimal(0), need - Decimal(res.qty))
+        db.flush()
+        price_plan_by_stock(db, pm, copied=True)
+    if project.planned_duration_seconds:
+        project.planned_duration_seconds = round(project.planned_duration_seconds * factor)
+
+
 def duplicate_project(db: Session, *, user_id, project: Project) -> Project:
     from app.database.models import ProjectMaterial
     new = Project(
@@ -138,9 +169,12 @@ def duplicate_project(db: Session, *, user_id, project: Project) -> Project:
     db.flush()
     for pm in db.execute(select(ProjectMaterial).where(
             ProjectMaterial.project_id == project.id)).scalars().all():
-        db.add(ProjectMaterial(
+        copy = ProjectMaterial(
             user_id=user_id, project_id=new.id, material_id=pm.material_id,
             temp_name=pm.temp_name, planned_qty=pm.planned_qty, unit=pm.unit,
-            planned_unit_cost=pm.planned_unit_cost, comment=pm.comment))
+            planned_unit_cost=pm.planned_unit_cost, comment=pm.comment)
+        db.add(copy)
+        db.flush()
+        price_plan_by_stock(db, copy, copied=True)
     db.flush()
     return new

@@ -12,6 +12,7 @@ from app.database.models import (
     Material,
     MaterialBatch,
     MaterialConsumption,
+    Project,
     ProjectMaterial,
     StockMovement,
     StockReservation,
@@ -151,6 +152,22 @@ def add_movement(db: Session, *, user_id, material_id, type_, qty: Decimal, unit
     return mv
 
 
+def plans_priced_by_stock(db: Session, user_id, material_id) -> list[ProjectMaterial]:
+    """Строки плана с ценой от склада, а не от руки: после покупки их надо оценить заново, от них считают цену клиенту."""
+    spent = select(MaterialConsumption.id).where(
+        MaterialConsumption.project_id == ProjectMaterial.project_id, MaterialConsumption.material_id == material_id).exists()
+    rows = db.execute(select(ProjectMaterial).join(Project, Project.id == ProjectMaterial.project_id).where(
+        ProjectMaterial.user_id == user_id, ProjectMaterial.material_id == material_id, ProjectMaterial.batch_id.is_(None),
+        ProjectMaterial.planned_unit_cost.is_not(None), ~spent,
+        Project.status.notin_(["completed", "cancelled", "archived"]))).scalars().all()
+    out = []
+    for pm in rows:
+        price = stock_price(db, user_id, pm.project_id, material_id, Decimal(pm.planned_qty or 0))
+        if price is not None and abs(Decimal(pm.planned_unit_cost) - price) < Decimal("0.001"):
+            out.append(pm)
+    return out
+
+
 def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, unit: str,
                   unit_cost=None, currency="KZT", supplier="", purchased_at=None,
                   cuts: list[dict] | None = None, comment="",
@@ -164,6 +181,7 @@ def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, uni
             MaterialBatch.idempotency_key == idempotency_key)).scalar_one_or_none()
         if existing:
             return existing
+    auto_priced = plans_priced_by_stock(db, user_id, material.id)
     batch = MaterialBatch(
         user_id=user_id, material_id=material.id, qty_received=qty, unit=unit,
         unit_cost=unit_cost, currency=currency, supplier=supplier or material.supplier,
@@ -186,6 +204,8 @@ def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, uni
             length_mm=length_mm, width_mm=width_mm, remaining_length_mm=length_mm,
             is_irregular=bool(c.get("is_irregular")), description=c.get("description", "")))
     db.flush()
+    for pm in auto_priced:
+        pm.planned_unit_cost = stock_price(db, user_id, pm.project_id, material.id, Decimal(pm.planned_qty))
     return batch
 
 
@@ -202,7 +222,7 @@ def create_reservation(db: Session, *, user_id, project_id, material: Material, 
                   f"Не хватает свободного остатка: доступно {qty_text(free, unit)}")
     if not batch and not cut_id:
         # Каждая партия своей строкой: видно, где отложено, и расчёт берёт её цену
-        parts = split_by_batches(db, user_id, material.id, qty)
+        parts, _ = take_from_batches(db, user_id, material.id, qty)
         if len(parts) > 1:
             made = [create_reservation(
                 db, user_id=user_id, project_id=project_id, material=material, qty=part, unit=unit,
@@ -257,8 +277,42 @@ def price_plan_by_reserved(db: Session, res: StockReservation) -> None:
         return
     before = [(Decimal(r.qty), costs[r.batch_id]) for r in own if r.id != res.id]
     known = [c for c in costs.values() if c is not None] + ([average_cost(before)] if before else [])
+    # ponytail: если остаток менялся между планом и этим шагом, оценка не совпадёт и цена сочтётся ручной
+    planned = Decimal(pm.planned_qty or 0)
+    estimate = stock_price(db, user_id, project_id, material_id, planned, without=res.id)
+    known += [estimate] if estimate is not None else []
     if pm.planned_unit_cost is None or any(abs(Decimal(pm.planned_unit_cost) - c) < Decimal("0.001") for c in known):
-        pm.planned_unit_cost = average_cost(rows)
+        pm.planned_unit_cost = stock_price(db, user_id, project_id, material_id, planned) or average_cost(rows)
+
+
+def stock_price(db: Session, user_id, project_id, material_id, qty: Decimal, *, without=None) -> Decimal | None:
+    """Во сколько обойдётся единица, если взять qty со склада; чего не хватает, считаем по цене последней партии."""
+    costs = {b.id: batch_unit_cost(b) for b in db.execute(select(MaterialBatch).where(
+        MaterialBatch.user_id == user_id, MaterialBatch.material_id == material_id)
+        .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().all() if b.unit_cost is not None}
+    if qty <= 0 or not costs:
+        return None
+    parts, left = take_from_batches(db, user_id, material_id, qty, project_id, without=without)
+    rows = [(part, costs[bid]) for bid, part in parts if bid in costs]
+    if left > 0 or not rows:
+        rows.append((left or qty, list(costs.values())[-1]))
+    return average_cost(rows)
+
+
+def price_plan_by_stock(db: Session, pm: ProjectMaterial, *, copied=False) -> None:
+    """Ткань ещё не отложена: цену партии, где её не хватит, заменяем настоящей. Ручную цену не трогаем."""
+    if not pm.material_id or pm.batch_id:
+        return
+    costs = [Decimal(c) for c in db.execute(select(MaterialBatch.unit_cost).where(
+        MaterialBatch.user_id == pm.user_id, MaterialBatch.material_id == pm.material_id,
+        MaterialBatch.unit_cost.is_not(None))).scalars().all()]
+    price = stock_price(db, pm.user_id, pm.project_id, pm.material_id, Decimal(pm.planned_qty or 0))
+    if price is None:
+        return
+    now = pm.planned_unit_cost
+    # В копии могла остаться средняя по партиям прошлого изделия, она лежит между их ценами
+    if now is None or now in costs or (copied and min(costs) <= now <= max(costs)):
+        pm.planned_unit_cost = price
 
 
 def average_cost(rows: list[tuple[Decimal, Decimal]]) -> Decimal:
@@ -297,8 +351,10 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
         if existing:
             return existing
     if not batch_id and not cut_id:
-        parts = split_by_batches(db, user_id, material.id, qty, project_id)
-        if len(parts) > 1:
+        parts, missing = take_from_batches(db, user_id, material.id, qty, project_id)
+        if len(parts) == 1 and not missing:
+            batch_id = parts[0][0]
+        elif parts and not missing:
             first = None
             for i, (part_batch, part) in enumerate(parts):
                 cons = consume(
@@ -333,7 +389,7 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
                 cut.status = "consumed"
             cut.version += 1
     elif material.material_type == "fabric" and unit == "m":
-        # Если отрез один и он вмещает расход — автоматически списываем с него.
+        # Отрез не выбрали: берём единственный или самый короткий, которого хватает.
         # Отрез другой партии не трогаем, иначе остатки партии и отреза разойдутся.
         need_mm = int((qty * 1000).to_integral_value())
         active_cuts = db.execute(select(FabricCut).where(
@@ -341,13 +397,39 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             FabricCut.material_id == material.id,
             FabricCut.status == "active")).scalars().all()
         active_cuts = [c for c in active_cuts if not batch or c.batch_id in (None, batch.id)]
-        if len(active_cuts) == 1 and active_cuts[0].remaining_length_mm >= need_mm:
-            cut = active_cuts[0]
-            cut.remaining_length_mm -= need_mm
-            if cut.remaining_length_mm <= 0:
-                cut.remaining_length_mm = 0
-                cut.status = "consumed"
-            cut.version += 1
+        # Отложенное под другие изделия в отрезе не трогаем
+        held: dict = {}
+        for cid, pid, res_qty in db.execute(select(
+                StockReservation.cut_id, StockReservation.project_id, StockReservation.qty).where(
+                StockReservation.user_id == user_id, StockReservation.material_id == material.id,
+                StockReservation.status == "active", StockReservation.cut_id.is_not(None))).all():
+            if pid != project_id:
+                held[cid] = held.get(cid, 0) + int(Decimal(res_qty) * 1000)
+            else:
+                held.setdefault(cid, 0)
+        spare = {c.id: max(0, c.remaining_length_mm - held.get(c.id, 0)) for c in active_cuts}
+        # Отрезов не должно стать больше, чем самой ткани
+        excess = sum(c.remaining_length_mm for c in active_cuts) - int((actual - qty) * 1000)
+        fitting = [c for c in active_cuts if spare[c.id] >= need_mm]
+        taken = []
+        if fitting and (len(active_cuts) == 1 or excess > 0):
+            # Сначала свой отложенный, потом самый короткий
+            cut = min(fitting, key=lambda c: (held.get(c.id) != 0, c.remaining_length_mm))
+            taken = [(cut, need_mm)]
+        else:
+            # Целиком ни один не подошёл: собираем из нескольких, с коротких
+            # ponytail: отмена такого расхода вернёт метры на склад, но не в отрезы (в расходе место под один)
+            for c in sorted(active_cuts, key=lambda c: c.remaining_length_mm):
+                part = min(spare[c.id], excess)
+                if part > 0:
+                    taken.append((c, part))
+                    excess -= part
+        for c, part in taken:
+            c.remaining_length_mm -= part
+            if c.remaining_length_mm <= 0:
+                c.remaining_length_mm = 0
+                c.status = "consumed"
+            c.version += 1
     unit_cost = batch_unit_cost(batch)
     cons = MaterialConsumption(
         user_id=user_id, project_id=project_id, project_material_id=project_material_id,
@@ -378,25 +460,37 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
     return cons
 
 
-def split_by_batches(db: Session, user_id, material_id, qty: Decimal, project_id=None) -> list[tuple[uuid.UUID, Decimal]]:
-    """Ни одна партия не вмещает расход, а вместе хватает: делим по партиям. Иначе пусто, дальше решает обычный путь."""
+def take_from_batches(db: Session, user_id, material_id, qty: Decimal, project_id=None, *,
+                      without=None) -> tuple[list[tuple[uuid.UUID, Decimal]], Decimal]:
+    """Из каких партий уйдёт расход: сначала отложенное под изделие, остальное из ранней, где хватает,
+    иначе по очереди. Второе значение: сколько не нашлось. without: считать, будто этого отложенного ещё нет."""
     batches = db.execute(select(MaterialBatch).where(
         MaterialBatch.user_id == user_id, MaterialBatch.material_id == material_id)
         .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().all()
-    avail = [(b.id, actual_stock(db, user_id, material_id, b.id)
-              - reserved_stock(db, user_id, material_id, b.id, exclude_project=project_id)) for b in batches]
-    total = actual_stock(db, user_id, material_id) - reserved_stock(db, user_id, material_id, exclude_project=project_id)
-    if qty > total or any(a >= qty for _, a in avail):
-        return []
-    own_ids = {r.batch_id for r in active_reservations(db, user_id, project_id)
-               if project_id and r.material_id == material_id}
-    parts, left = [], qty
-    for bid, a in sorted(avail, key=lambda x: x[0] not in own_ids):
-        take = min(left, a)
-        if take > 0:
-            parts.append((bid, take))
-            left -= take
-    return parts if left == 0 else []
+    avail = {b.id: max(Decimal(0), actual_stock(db, user_id, material_id, b.id)
+                       - reserved_stock(db, user_id, material_id, b.id, exclude_project=project_id)) for b in batches}
+    own: dict[uuid.UUID, Decimal] = {}
+    for r in active_reservations(db, user_id, project_id) if project_id else []:
+        if r.material_id == material_id and r.batch_id in avail and r.id != without:
+            own[r.batch_id] = own.get(r.batch_id, Decimal(0)) + Decimal(r.qty)
+    parts: dict[uuid.UUID, Decimal] = {}
+    left = qty
+
+    def take(bid, limit):
+        nonlocal left
+        part = min(left, limit, avail[bid])
+        if part > 0:
+            parts[bid] = parts.get(bid, Decimal(0)) + part
+            avail[bid] -= part
+            left -= part
+    for b in batches:
+        take(b.id, own.get(b.id, Decimal(0)))
+    order = sorted(avail, key=lambda bid: bid not in own)
+    if left > 0 and (whole := next((bid for bid in order if avail[bid] >= left), None)):
+        take(whole, left)
+    for bid in order:
+        take(bid, left)
+    return list(parts.items()), left
 
 
 def sync_batch_cuts(db: Session, batch: MaterialBatch | None) -> None:

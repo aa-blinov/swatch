@@ -141,6 +141,7 @@ from app.services.orders import (
     contact_matches,
     is_overdue,
     mark_started,
+    next_number,
     refund_all,
     sync_status,
 )
@@ -177,6 +178,7 @@ from app.services.projects import (
     duplicate_project,
     get_project,
     refresh_cost_snapshot_if_completed,
+    scale_plan,
 )
 from app.services.timer import (
     active_session,
@@ -1618,6 +1620,8 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
         if order and order.user_id == user.id:
             order_info = {
                 "id": str(order.id),
+                "number": order.number,
+                "quantity": order.quantity,
                 "client_name": order.client_name,
                 "contact": order.contact,
                 "status": order.status,
@@ -1756,6 +1760,7 @@ def add_project_material(item_id: str, body: ProjectMaterialIn, db: Session = De
         planned_unit_cost=body.planned_unit_cost, comment=body.comment)
     db.add(pm)
     db.flush()
+    inv.price_plan_by_stock(db, pm)
     refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
     return ser(pm)
@@ -1933,7 +1938,11 @@ def complete_ep(item_id: str, body: CompleteIn, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
     complete_project(db, user_id=user.id, project=p,
-                     consumptions=[c.model_dump() for c in body.consumptions])
+                     consumptions=[c.model_dump() for c in body.consumptions], preview=body.preview)
+    if body.preview:
+        materials = project_cost(db, user.id, p)["fact_materials"]
+        db.rollback()
+        return {"materials": materials}
     db.commit()
     snap = db.execute(select(ProjectCostSnapshot).where(
         ProjectCostSnapshot.project_id == p.id)).scalar_one_or_none()
@@ -2259,6 +2268,9 @@ def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict
         "prepayment": Decimal(prepay) if prepay is not None else None,
         "currency": currency[:8],
         "notes": data.get("notes") or "",
+        "quantity": data.get("quantity") or 1,
+        "address": (data.get("address") or "").strip(),
+        "assignee": (data.get("assignee") or "").strip(),
     }
 
 
@@ -2339,17 +2351,24 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
     if q:
         rows = [o for o in rows if q in o.client_name.lower()
                 or contact_matches(q, o.contact) or q in (o.description or "").lower()
-                or q in (o.notes or "").lower()]
+                or q in (o.notes or "").lower() or q in (o.address or "").lower() or q in (o.assignee or "").lower()
+                or q.lstrip("№# ") == str(o.number)]
     precomputed_extras: dict[uuid.UUID, dict] | None = None
     active_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
     if flt == "overdue":
         rows = [o for o in rows if is_overdue(o)]
     elif flt == "debt":
         rows = [o for o in rows if (balance_due(o) or 0) > 0]
+    elif flt == "issued_debt":
+        rows = [o for o in rows if o.status == "issued" and (balance_due(o) or 0) > 0]
     elif flt in ("today", "week"):
-        # Сдача или примерка в этот день по часам мастерской; порядок по ближайшему событию
-        tz = user_tz(user)
-        today = datetime.now(tz).date()
+        # Сдача или примерка в этот день по часам устройства, как их показывает экран; порядок по ближайшему событию
+        try:
+            tz = ZoneInfo(request.query_params["tz"])
+        except (KeyError, ZoneInfoNotFoundError, ValueError, OSError):
+            tz = user_tz(user)
+        now = datetime.now(tz)
+        today = now.date()
         last = today + timedelta(days=0 if flt == "today" else 6)
         events: dict[uuid.UUID, list[datetime]] = defaultdict(list)
         for v in db.execute(select(OrderVisit).where(OrderVisit.user_id == user.id, ~OrderVisit.done)).scalars().all():
@@ -2360,6 +2379,13 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
             hits = [d for d in days if today <= d.astimezone(tz).date() <= last]
             if o.status in active_statuses and hits:
                 nearest[o.id] = min(hits)
+            elif o.status == "issued" and (ahead := [d for d in events[o.id]
+                                                     if d >= now and d.astimezone(tz).date() <= last]):
+                # Отдали, а монтаж ещё впереди
+                nearest[o.id] = min(ahead)
+            elif is_overdue(o):
+                # Просроченное всё ещё надо сшить, в плане оно первым
+                nearest[o.id] = inv.aware(o.deadline)
         rows = sorted((o for o in rows if o.id in nearest), key=lambda o: nearest[o.id])
     elif flt in ("unplanned", "unlinked"):
         rows = [o for o in rows if not o.archived and o.status in active_statuses]
@@ -2383,6 +2409,9 @@ def list_orders(request: Request, db: Session = Depends(get_db), user: User = De
                 inv.aware(o.deadline) if o.deadline is not None else datetime.max.replace(tzinfo=UTC),
             )
         )
+    if q:
+        # Набрали номер: этот заказ первым, совпадения по телефону ниже
+        rows.sort(key=lambda o: q.lstrip("№# ") != str(o.number))
     page, size = page_params(request)
     sliced = rows[(page - 1) * size: page * size]
     extras_map = precomputed_extras if precomputed_extras is not None else orders_extra_bulk(db, user, sliced)
@@ -2460,7 +2489,7 @@ def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depe
     else:
         client_obj = _find_or_create_client(db, user.id, data["client_name"], data["contact"])
     paid = data.pop("prepayment") or Decimal(0)
-    o = Order(user_id=user.id, client_id=client_obj.id, archived=bool(body.archived), **data)
+    o = Order(user_id=user.id, number=next_number(db, user.id), client_id=client_obj.id, archived=bool(body.archived), **data)
     db.add(o)
     db.flush()
     if paid:
@@ -2471,6 +2500,26 @@ def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depe
     except IntegrityError:
         db.rollback()
         raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
+    return ser(o, order_extra(db, user, o))
+
+
+@router.post("/orders/{item_id}/repeat")
+def repeat_order(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Такой же заказ тому же клиенту: изделия копируются с материалами, деньги, срок и встречи нет."""
+    src = own(db, Order, user.id, item_id, "Заказ")
+    o = Order(user_id=user.id, number=next_number(db, user.id), status="new", **{
+        k: getattr(src, k) for k in ("client_id", "client_name", "contact", "description", "total_price", "currency",
+                                     "notes", "quantity", "address", "assignee")})
+    db.add(o)
+    db.flush()
+    ids = []
+    for link in order_project_links(db, src.id):
+        p = get_project(db, user.id, link.project_id)
+        copy = duplicate_project(db, user_id=user.id, project=p)
+        copy.name = p.name
+        ids.append(copy.id)
+    sync_order_projects(db, user, o, ids, ids[0] if ids else None)
+    db.commit()
     return ser(o, order_extra(db, user, o))
 
 
@@ -2517,6 +2566,13 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
     issuing = data["status"] == "issued" and o.status != "issued"
     reviving = o.status == "cancelled" and data["status"] != "cancelled"
     reopening = o.status == "issued" and data["status"] == "in_work"
+    factor = Decimal(data["quantity"]) / Decimal(o.quantity or 1)
+    if o.address and data["address"] != o.address:
+        # Адрес поменяли: иначе в уже записанный выезд уедут по старому
+        for v in db.execute(select(OrderVisit).where(OrderVisit.order_id == o.id, ~OrderVisit.done)).scalars().all():
+            v.note = v.note.replace(o.address, data["address"]).strip()
+    if issuing and body.drop_visits:
+        db.execute(delete(OrderVisit).where(OrderVisit.order_id == o.id, OrderVisit.id.in_(body.drop_visits)))
     for k, v in data.items():
         setattr(o, k, v)
     if paid_diff and "prepayment" in updates:
@@ -2546,6 +2602,9 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
             if p.status == "completed":
                 change_status(db, user_id=user.id, project=p, new_status="in_progress")
     sync_order_projects(db, user, o, project_ids, current_id)
+    if body.scale_projects and factor != 1:
+        for pid in project_ids:
+            scale_plan(db, get_project(db, user.id, pid), factor)
     if issuing and body.complete_projects:
         for pid in project_ids:
             p = get_project(db, user.id, pid)
@@ -5172,9 +5231,8 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     labor_value = sum((Decimal(elapsed_seconds(s)) / Decimal(3600) * Decimal(s.hourly_rate)
                        for s in sessions if s.hourly_rate is not None), Decimal(0))
     active_order_statuses = ("new", "confirmed", "waiting_materials", "in_work", "ready")
-    non_archived_orders = db.execute(
-        select(Order).where(Order.user_id == user.id, ~Order.archived)
-    ).scalars().all()
+    all_orders = db.execute(select(Order).where(Order.user_id == user.id)).scalars().all()
+    non_archived_orders = [o for o in all_orders if not o.archived]
     non_cancelled_orders = [o for o in non_archived_orders if o.status != "cancelled"]
     active_orders = [o for o in non_archived_orders if o.status in active_order_statuses]
     active_revenue = sum(
@@ -5188,18 +5246,29 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
         (balance_due(o) or Decimal(0) for o in non_cancelled_orders),
         Decimal(0),
     )
-    period_orders = [o for o in non_cancelled_orders if in_period(o.created_at)]
+    # Архив прячет заказ из списка, но не отменяет сделанную работу и полученные деньги
+    period_orders = [o for o in all_orders if in_period(o.created_at) and o.status != "cancelled"
+                     and (not o.archived or o.status == "issued")]
     orders_issued = sum(1 for o in period_orders if o.status == "issued")
     orders_revenue = sum(
         (Decimal(o.total_price) for o in period_orders if o.total_price is not None),
         Decimal(0),
     )
     # Деньги считаем по дате оплаты, и удержанная предоплата отменённого заказа тоже получена
-    kept_order_ids = {o.id for o in non_archived_orders}
+    kept_orders = {o.id: o for o in all_orders}
+    period_payments: list[dict] = []
     paid_by_method: dict[str, Decimal] = defaultdict(Decimal)
-    for pay in db.execute(select(OrderPayment).where(OrderPayment.user_id == user.id)).scalars().all():
-        if pay.order_id in kept_order_ids and in_period(pay.paid_at):
+    for pay in db.execute(select(OrderPayment).where(OrderPayment.user_id == user.id)
+                          .order_by(OrderPayment.paid_at.desc(), OrderPayment.created_at.desc())).scalars().all():
+        if pay.order_id in kept_orders and in_period(pay.paid_at):
             paid_by_method[pay.method or ""] += Decimal(pay.amount)
+            # Кассу сверяют по строкам; за долгий период всё есть в выгрузке
+            if len(period_payments) < 100:
+                paid_order = kept_orders[pay.order_id]
+                period_payments.append({
+                    "id": str(pay.id), "order_id": str(paid_order.id), "number": paid_order.number,
+                    "client_name": paid_order.client_name, "amount": float(money(pay.amount)),
+                    "method": pay.method or "", "paid_at": inv.aware(pay.paid_at).isoformat()})
     orders_paid = sum(paid_by_method.values(), Decimal(0))
     orders_for_extras = list({o.id: o for o in [*period_orders, *active_orders]}.values())
     order_links: list[OrderProject] = []
@@ -5342,6 +5411,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             "issued": orders_issued,
             "revenue": float(money(orders_revenue)),
             "paid": float(money(orders_paid)),
+            "payments": period_payments,
             "paid_by_method": {k: float(money(v)) for k, v in paid_by_method.items() if v},
             "balance_due": float(money(orders_balance_due)),
             "profit": float(money(orders_profit)) if orders_has_profit else None,
@@ -5450,11 +5520,13 @@ def export_projects_csv(db: Session = Depends(get_db), user: User = Depends(get_
 
 @router.get("/export/orders.csv")
 def export_orders_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = [["Клиент", "Контакт", "Заказ", "Статус", "Создан", "Срок", "Цена", "Оплачено", "Долг",
+    rows = [["Номер", "Клиент", "Контакт", "Адрес", "Заказ", "Количество", "Исполнитель", "Статус", "Создан", "Срок", "Цена за штуку", "Цена", "Оплачено", "Долг",
              "Валюта", "Заметки", "Архив"]]
     for o in db.execute(select(Order).where(Order.user_id == user.id).order_by(Order.created_at)).scalars().all():
-        rows.append([o.client_name, o.contact, o.description, ORDER_STATUS_NAMES.get(o.status, o.status),
+        rows.append([o.number or "", o.client_name, o.contact, o.address, o.description, o.quantity, o.assignee,
+                     ORDER_STATUS_NAMES.get(o.status, o.status),
                      _csv_date(o.created_at, user), _csv_date(o.deadline, user),
+                     money(Decimal(o.total_price) / (o.quantity or 1)) if o.total_price is not None else "",
                      Decimal(o.total_price) if o.total_price is not None else "", Decimal(o.prepayment or 0),
                      balance_due(o) if o.total_price is not None else "", o.currency, o.notes,
                      "да" if o.archived else "нет"])
@@ -5463,10 +5535,10 @@ def export_orders_csv(db: Session = Depends(get_db), user: User = Depends(get_cu
 
 @router.get("/export/payments.csv")
 def export_payments_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = [["Дата", "Клиент", "Контакт", "Заказ", "Сумма", "Валюта", "Способ", "Комментарий"]]
+    rows = [["Дата", "Номер заказа", "Клиент", "Контакт", "Заказ", "Сумма", "Валюта", "Способ", "Комментарий"]]
     for pay, o in db.execute(select(OrderPayment, Order).join(Order, Order.id == OrderPayment.order_id)
                              .where(OrderPayment.user_id == user.id).order_by(OrderPayment.paid_at)).all():
-        rows.append([_csv_date(pay.paid_at, user), o.client_name, o.contact, o.description, Decimal(pay.amount),
+        rows.append([_csv_date(pay.paid_at, user), o.number or "", o.client_name, o.contact, o.description, Decimal(pay.amount),
                      o.currency, PAYMENT_METHOD_NAMES.get(pay.method, pay.method), pay.note])
     return _csv_response(rows, "payments.csv")
 

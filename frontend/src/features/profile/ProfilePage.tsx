@@ -409,6 +409,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           const hasFact = a.orders.profit_fact != null;
           const hasPlan = a.orders.profit_planned != null;
           const byMethod: Record<string, number> = a.orders.paid_by_method || {};
+          const payments: AnyRec[] = a.orders.payments || [];
           const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
           const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
           const unplanned = Number(a.orders.unplanned_active_orders || 0);
@@ -532,6 +533,27 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                           <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{value}</Typography>
                         </Stack>
                       ))}
+                      {payments.length > 0 && (
+                        <>
+                          <Typography variant="subtitle2" sx={{ fontWeight: 600, pt: 1 }}>{t("Оплаты за период")}</Typography>
+                          {payments.map((pay) => (
+                            <Stack key={pay.id} direction="row" justifyContent="space-between" spacing={2}>
+                              <Typography variant="caption" color="text.secondary">
+                                {[
+                                  dateRu(pay.paid_at),
+                                  `${pay.client_name}${pay.number != null ? ` №${pay.number}` : ""}`,
+                                  Number(pay.amount) < 0 ? t("возврат") : "",
+                                  (payMethods.find(([k]) => k === pay.method)?.[1] ?? t("Способ не указан")).toLocaleLowerCase(),
+                                ].filter(Boolean).join(", ")}
+                              </Typography>
+                              <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{money(pay.amount, a.currency)}</Typography>
+                            </Stack>
+                          ))}
+                          {payments.length === 100 && (
+                            <Typography variant="caption" color="text.secondary">{t("Показаны последние 100, все оплаты есть в экспорте таблиц")}</Typography>
+                          )}
+                        </>
+                      )}
                       {unplanned > 0 && (
                         <Button
                           size="small"

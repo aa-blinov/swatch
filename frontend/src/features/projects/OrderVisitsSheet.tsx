@@ -12,7 +12,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
@@ -44,11 +44,22 @@ export function OrderVisitsSheet({
   const [date, setDate] = useState("");
   const [time, setTime] = useState("12:00");
   const [note, setNote] = useState("");
+  const home = String(order.address || "");
+  /** Едем к клиенту: адрес заказа подставляется сам, к примерке в мастерской он не нужен. */
+  const pickTitle = (next: string) => {
+    setTitle(next);
+    const away = [t("Замер"), t("Выезд"), t("Монтаж")].some((x) => next.toLowerCase().includes(x.toLowerCase()));
+    if (away && !note.trim()) setNote(home);
+    else if (!away && home && note === home) setNote("");
+  };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AnyRec | null>(null);
   const visits: AnyRec[] = order.visits || [];
+  // Открыли встречу на правку: поля сменились сами, это ещё не правка человека
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => ({}), [order.visits, editId]);
   const url = `/api/v1/orders/${order.id}/visits`;
 
   const run = async (call: () => Promise<AnyRec>, done?: () => void) => {
@@ -117,7 +128,7 @@ export function OrderVisitsSheet({
       onClose={onClose}
       title={`${t("Примерки и встречи")}: ${order.client_name}`}
       maxWidth="xs"
-      saved={order.visits}
+      saved={saved}
       footer={
         <Stack spacing={1}>
           <Button variant="contained" fullWidth disabled={busy} onClick={add}>
@@ -189,14 +200,14 @@ export function OrderVisitsSheet({
         )}
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
           {[t("Примерка"), t("Замер"), t("Выезд"), t("Монтаж")].map((x) => (
-            <Chip key={x} size="small" clickable label={x} color={title === x ? "primary" : "default"} onClick={() => setTitle(x)} />
+            <Chip key={x} size="small" clickable label={x} color={title === x ? "primary" : "default"} onClick={() => pickTitle(x)} />
           ))}
         </Stack>
         <TextField
           label={t("Что за встреча")}
           placeholder={t("Примерка")}
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => pickTitle(e.target.value)}
           fullWidth
         />
         <Stack direction="row" spacing={1.5}>

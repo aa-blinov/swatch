@@ -42,28 +42,32 @@ export function buildOrderClientMessage(order: AnyRec, currency = "KZT"): string
   const firstName = String(order.client_name || "").trim().split(/\s+/)[0] || "";
   const greet = firstName ? `Здравствуйте, ${firstName}!` : "Здравствуйте!";
   const what = String(order.description || order.project_name || "").replace(" (копия)", "").trim();
+  // Бирка в мастерской по номеру: клиент назовёт его у стойки
+  const which = `${order.number != null ? ` №${order.number}` : ""}${what ? ` «${what}»` : ""}`;
   const cancelled = order.status === "cancelled";
   const bal = order.total_price != null && !cancelled ? Number(order.balance_due ?? 0) : 0;
   const balText = bal > 0 ? ` Остаток к оплате: ${money(bal, currency)}.` : "";
 
   if (order.status === "ready") {
-    return `${greet} ${what ? `Ваш заказ «${what}»` : "Ваш заказ"} готов ✨${balText} Подскажите, когда удобно забрать?`;
+    return `${greet} Ваш заказ${which} готов ✨${balText} Подскажите, когда удобно забрать?`;
   }
-  if (cancelled) return `${greet} Заказ${what ? ` «${what}»` : ""} отменён.`;
+  if (cancelled) return `${greet} Заказ${which} отменён.`;
   if (order.status === "issued") {
-    return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}!${balText} С радостью сошью для вас снова.`;
+    return `${greet} Спасибо за заказ${which}!${balText} С радостью сошью для вас снова.`;
   }
   // «16 янв. 2027 г.» уже с точкой
   const deadlinePart = order.deadline ? ` Срок: ${dateRu(order.deadline).replace(/\.$/, "")}.` : "";
   const visit = ((order.visits || []) as AnyRec[]).find((v) => !v.done && new Date(v.starts_at).getTime() > Date.now());
   const visitPart = visit ? ` ${visit.title}: ${visitWhen(visit.starts_at)}.` : "";
-  return `${greet} Пишу по заказу${what ? ` «${what}»` : ""}.${visitPart}${deadlinePart}${balText}`;
+  return `${greet} Пишу по заказу${which}.${visitPart}${deadlinePart}${balText}`;
 }
 
 export function buildOrderShareText(order: AnyRec, currency = "KZT"): string {
   const lines: string[] = [];
-  lines.push(`Заказ: ${order.client_name}`);
+  lines.push(`Заказ${order.number != null ? ` №${order.number}` : ""}: ${order.client_name}`);
   if (order.description) lines.push(String(order.description));
+  if (Number(order.quantity) > 1) lines.push(`Количество: ${order.quantity} шт.`);
+  if (order.address) lines.push(`Адрес: ${order.address}`);
   const projs: AnyRec[] = order.projects || [];
   if (projs.length > 0) {
     lines.push(`Изделия: ${projs.map((p) => p.name).join(", ")}`);

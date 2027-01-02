@@ -117,6 +117,7 @@ export function PriceCard({
           <Stack spacing={0.5} sx={{ mt: 2 }}>
             {row(t("Цена в заказе"), money(agreed, cost.currency))}
             {planned > 0 && row(t("Прибыль по плану"), money(agreed - planned, cost.currency))}
+            {Number(order?.quantity) > 1 && row(t("Себестоимость одной штуки"), money((finished ? actual : base) / Number(order?.quantity), cost.currency))}
             {finished && row(t("Прибыль по факту"), money(agreed - actual, cost.currency))}
             {fromPlan && (
               <Typography variant="caption" color="text.secondary">

@@ -1,6 +1,7 @@
 """Деньги заказа: история оплат, выдача с долгом, отмена, поиск, планы на день."""
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -169,7 +170,9 @@ def test_issue_completes_projects_and_revive_restores(auth_client):
     assert (got["projects"][0]["status"], got["profit"], got["balance_due"]) == ("completed", 700, 0)
     m = c.get(f"{API}/materials/{mat['id']}").json()
     assert (float(m["actual_qty"]), float(m["reserved_qty"])) == (7, 0)
-    by = c.get(f"{API}/analytics?period=day").json()["orders"]["paid_by_method"]
+    day = c.get(f"{API}/analytics?period=day").json()["orders"]
+    by = day["paid_by_method"]
+    assert sum(x["amount"] for x in day["payments"]) == day["paid"]
     assert by["cash"] >= 600 and by["card"] >= 400
 
 
@@ -316,6 +319,11 @@ def test_plan_price_follows_reserved_batches(auth_client):
         p = c.post(f"{API}/projects", json={"name": "Шторы"}).json()
         pm = c.post(f"{API}/projects/{p['id']}/materials", json={
             "material_id": m["id"], "planned_qty": "26", "unit": "m", "planned_unit_cost": price}).json()
+        # отложить ещё не успели, а цена уже честная
+        before = c.get(f"{API}/projects/{p['id']}").json()["cost"]["planned_materials"]
+        assert round(before) == (110000 if price == "4000" else 106600)
+        copy = c.post(f"{API}/projects/{p['id']}/duplicate", json={}).json()
+        assert c.get(f"{API}/projects/{copy['id']}").json()["cost"]["planned_materials"] >= 106600
         for q in ("10", "16"):
             r = c.post(f"{API}/reservations", json={"project_id": p["id"], "material_id": m["id"], "qty": q, "unit": "m",
                                                     "project_material_id": pm["id"]})
@@ -329,3 +337,203 @@ def test_plan_price_follows_reserved_batches(auth_client):
     assert planned("4000") == (110000, 4230.7692)
     # цену, введённую руками, не переписываем
     assert planned("4100")[0] == 106600
+
+
+def test_number_repeat_overdue_and_issued_debt(auth_client):
+    c = auth_client
+    p = c.post(f"{API}/projects", json={"name": "Халаты"}).json()
+    c.post(f"{API}/projects/{p['id']}/materials", json={"temp_name": "ТиСи", "planned_qty": "60", "unit": "m"})
+    a = make(c, project_ids=[p["id"]], quantity=12, address="Абая 15", assignee="Айша", deadline="2020-01-05T12:00:00Z")
+    b = c.post(f"{API}/orders/{a['id']}/repeat").json()
+    assert (a["number"], b["number"]) == (1, 2)
+    assert (b["client_id"], b["quantity"], b["address"], b["assignee"]) == (a["client_id"], 12, "Абая 15", "Айша")
+    assert (b["prepayment"], b["payments"], b["deadline"], b["total_price"]) == (None, [], None, 100) or not b["prepayment"]
+    assert [x["name"] for x in b["projects"]] == ["Халаты"] and b["project_ids"] != a["project_ids"]
+    assert len(c.get(f"{API}/projects/{b['project_ids'][0]}").json()["materials"]) == 1
+
+    def ids(**q):
+        return [x["id"] for x in c.get(f"{API}/orders", params=q).json()["items"]]
+    assert ids(q="№2") == [b["id"]] and ids(q="абая") and ids(q="айша")
+    assert ids(filter="today") == [a["id"]] and ids(filter="week") == [a["id"]]
+    assert ids(filter="issued_debt") == []
+    # правка без новых полей их не стирает
+    assert c.patch(f"{API}/orders/{a['id']}", json={"status": "issued"}).json()["quantity"] == 12
+    assert ids(filter="issued_debt") == [a["id"]] and ids(filter="week") == []
+    assert c.post(f"{API}/orders", json={"client_name": "Б", "quantity": 0}).status_code == 422
+    assert "Абая 15" in c.get(f"{API}/export/orders.csv").text
+
+
+def test_quantity_scales_plan_and_number_goes_first(auth_client):
+    c = auth_client
+    p = c.post(f"{API}/projects", json={"name": "Халаты", "planned_duration_seconds": 36000}).json()
+    c.post(f"{API}/projects/{p['id']}/materials", json={"temp_name": "ТиСи", "planned_qty": "64", "unit": "m"})
+    a = make(c, project_ids=[p["id"]], quantity=40, contact="+7 701 222 22 22")
+    b = make(c)
+    url = f"{API}/orders/{a['id']}"
+
+    def plan():
+        full = c.get(f"{API}/projects/{p['id']}").json()
+        return full["materials"][0]["planned_qty"], full["planned_duration_seconds"]
+    c.patch(url, json={"quantity": 20})
+    assert plan() == (64, 36000)
+    c.patch(url, json={"quantity": 60, "scale_projects": True})
+    assert plan() == (192, 108000)
+    assert [x["id"] for x in c.get(f"{API}/orders", params={"q": "2"}).json()["items"]] == [b["id"], a["id"]]
+
+
+def test_consume_takes_shortest_fitting_cut(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "Тюль", "material_type": "fabric", "unit": "m", "qty": 10,
+                                               "cuts": [{"length_mm": x, "width_mm": 3000} for x in (6000, 4000)]}).json()
+    mine, other = (c.post(f"{API}/projects", json={"name": n}).json()["id"] for n in ("Шторы", "Чужое"))
+
+    def cuts():
+        return sorted((x["remaining_length_mm"], x["id"]) for x in c.get(f"{API}/materials/{m['id']}").json()["all_cuts"])
+
+    def take(qty):
+        r = c.post(f"{API}/projects/{mine}/consumptions", json={"material_id": m["id"], "actual_qty": qty, "unit": "m"})
+        assert r.status_code == 200, r.text
+    take(3)
+    assert [x for x, _ in cuts()] == [1000, 6000]
+    # отрез, отложенный под другое изделие, не трогаем
+    r = c.post(f"{API}/reservations", json={"project_id": other, "material_id": m["id"], "cut_id": cuts()[0][1], "qty": 1, "unit": "m"})
+    assert r.status_code == 200, r.text
+    take(1)
+    assert [x for x, _ in cuts()] == [1000, 5000]
+    # целиком не хватает ни одного: чужой метр цел, остальное сходится со складом
+    c.post(f"{API}/reservations", json={"project_id": other, "material_id": m["id"], "cut_id": cuts()[1][1], "qty": 1, "unit": "m"})
+    take(4)
+    assert [x for x, _ in cuts()] == [1000, 1000]
+
+
+def test_consume_collects_from_several_cuts(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "Бортовка", "material_type": "fabric", "unit": "m", "qty": 3,
+                                               "cuts": [{"length_mm": x, "width_mm": 900} for x in (1200, 1000, 800)]}).json()
+    p = c.post(f"{API}/projects", json={"name": "Пиджак"}).json()
+    r = c.post(f"{API}/projects/{p['id']}/consumptions", json={"material_id": m["id"], "actual_qty": 2.5, "unit": "m"})
+    assert r.status_code == 200, r.text
+    assert sum(x["remaining_length_mm"] for x in c.get(f"{API}/materials/{m['id']}").json()["all_cuts"]) == 500
+
+
+def test_smaller_quantity_returns_reserved_fabric(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "ТиСи", "material_type": "fabric", "unit": "m", "qty": 100, "unit_cost": "1000"}).json()
+    p = c.post(f"{API}/projects", json={"name": "Халаты", "planned_duration_seconds": 352000}).json()
+    pm = c.post(f"{API}/projects/{p['id']}/materials", json={"material_id": m["id"], "planned_qty": "64", "unit": "m"}).json()
+    for q in ("40", "24"):
+        r = c.post(f"{API}/reservations", json={"project_id": p["id"], "material_id": m["id"], "qty": q, "unit": "m",
+                                                "project_material_id": pm["id"]})
+        assert r.status_code == 200, r.text
+    o = make(c, project_ids=[p["id"]], quantity=40)
+    url = f"{API}/orders/{o['id']}"
+
+    def reserved():
+        return c.get(f"{API}/projects/{p['id']}").json()["materials"][0]["reserved_qty"]
+    c.patch(url, json={"quantity": 30, "scale_projects": True})
+    assert reserved() == 48
+    c.patch(url, json={"quantity": 20, "scale_projects": True})
+    assert reserved() == 32
+    c.patch(url, json={"quantity": 60, "scale_projects": True})
+    assert reserved() == 32
+    assert c.get(f"{API}/projects/{p['id']}").json()["planned_duration_seconds"] == 528000
+    c.patch(url, json={"quantity": 20, "scale_projects": True})
+    c.patch(url, json={"status": "issued", "complete_projects": True})
+    assert c.get(f"{API}/materials/{m['id']}").json()["actual_qty"] == 68
+
+
+def test_visits_follow_address_timezone_and_issue(auth_client):
+    c = auth_client
+    o = make(c, address="Достык 97")
+    url = f"{API}/orders/{o['id']}"
+    soon = datetime.now(UTC) + timedelta(hours=2)
+    c.post(f"{url}/visits", json={"title": "Монтаж", "starts_at": soon.isoformat(), "note": "Достык 97, стремянка"})
+    assert c.patch(url, json={"address": "Сатпаева 90"}).json()["visits"][0]["note"] == "Сатпаева 90, стремянка"
+
+    def shown(**q):
+        return len(c.get(f"{API}/orders", params=q).json()["items"])
+    # отдали шторы, монтаж впереди: из плана он не пропадает
+    c.patch(url, json={"status": "issued"})
+    assert shown(filter="week", tz="Asia/Almaty") == 1 and shown(filter="week", tz="../etc") == 1
+    c.patch(url, json={"status": "in_work"})
+    full = c.post(f"{url}/visits", json={"title": "Примерка", "starts_at": soon.isoformat()}).json()
+    fitting = next(v["id"] for v in full["visits"] if v["title"] == "Примерка")
+    left = c.patch(url, json={"status": "issued", "drop_visits": [fitting]}).json()["visits"]
+    assert [v["title"] for v in left] == ["Монтаж"]
+    c.delete(f"{url}/visits/{left[0]['id']}")
+    assert shown(filter="week") == 0
+    # 23:30 по часам устройства это ещё сегодня, хотя в мастерской уже завтра
+    far = make(c)
+    now = datetime.now(ZoneInfo("Pacific/Honolulu"))
+    late = now.replace(hour=23, minute=30)
+    c.post(f"{API}/orders/{far['id']}/visits", json={"title": "Выезд", "starts_at": late.isoformat()})
+    assert shown(filter="today", tz="Pacific/Honolulu") == 1
+
+
+def test_reserved_batches_are_consumed_and_priced(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "Саржа", "material_type": "fabric", "unit": "m", "qty": 34, "unit_cost": "2500"}).json()
+    r = c.post(f"{API}/materials/{m['id']}/batches", json={"qty": "60", "unit": "m", "unit_cost": "3000"})
+    assert r.status_code == 200, r.text
+    batches = {b["unit_cost"]: b["id"] for b in c.get(f"{API}/materials/{m['id']}").json()["batches"]}
+    p = c.post(f"{API}/projects", json={"name": "Комбинезоны"}).json()
+    pm = c.post(f"{API}/projects/{p['id']}/materials", json={"material_id": m["id"], "planned_qty": "80", "unit": "m"}).json()
+    o = make(c, project_ids=[p["id"]], quantity=50)
+    for cost, q in ((2500, "34"), (3000, "46")):
+        r = c.post(f"{API}/reservations", json={"project_id": p["id"], "material_id": m["id"], "qty": q, "unit": "m",
+                                                "batch_id": batches[cost], "project_material_id": pm["id"]})
+        assert r.status_code == 200, r.text
+
+    def cost(key):
+        return round(c.get(f"{API}/projects/{p['id']}").json()["cost"][key])
+    assert cost("planned_materials") == 34 * 2500 + 46 * 3000
+    c.patch(f"{API}/orders/{o['id']}", json={"quantity": 25, "scale_projects": True})
+    assert cost("planned_materials") == 103000
+    # окно завершения партию не называет: уйти должно отложенное, хотя вторая вместила бы всё
+    def finish(qty, **kw):
+        r = c.post(f"{API}/projects/{p['id']}/complete", json={**kw, "consumptions": [
+            {"material_id": m["id"], "actual_qty": qty, "unit": "m", "project_material_id": pm["id"]}]})
+        assert r.status_code == 200, r.text
+        return r.json()
+    # окно обещает ровно то, что спишется, и само ничего не списывает
+    assert finish(50, preview=True)["materials"] == 34 * 2500 + 16 * 3000
+    assert cost("actual_materials") == 0 and c.get(f"{API}/materials/{m['id']}").json()["actual_qty"] == 94
+    finish(40)
+    assert cost("actual_materials") == 103000
+
+
+def test_archive_keeps_money_and_profit(auth_client):
+    c = auth_client
+    p = c.post(f"{API}/projects", json={"name": "Юбка"}).json()
+    o = make(c, project_ids=[p["id"]])
+    c.post(f"{API}/orders/{o['id']}/payments", json={"amount": 70, "method": "cash"})
+    c.patch(f"{API}/orders/{o['id']}", json={"status": "issued", "complete_projects": True})
+
+    def totals():
+        x = c.get(f"{API}/analytics?period=day").json()["orders"]
+        return [x[k] for k in ("paid", "paid_by_method", "revenue", "profit_fact")] + [len(x["payments"])]
+    before = totals()
+    assert before[0] == 100
+    c.patch(f"{API}/orders/{o['id']}", json={"archived": True})
+    assert totals() == before
+
+
+def test_purchase_reprices_automatic_plan_only(auth_client):
+    c = auth_client
+    m = c.post(f"{API}/materials/quick", json={"name": "Сукно", "material_type": "fabric", "unit": "m", "qty": 30, "unit_cost": "8000"}).json()
+    ids = []
+    for price in (None, "9000"):
+        p = c.post(f"{API}/projects", json={"name": "Кафе"}).json()
+        c.post(f"{API}/projects/{p['id']}/materials", json={
+            "material_id": m["id"], "planned_qty": "60", "unit": "m", "planned_unit_cost": price})
+        ids.append(p["id"])
+    c.post(f"{API}/reservations", json={"project_id": ids[0], "material_id": m["id"], "qty": "30", "unit": "m"})
+
+    def plan(pid):
+        return round(c.get(f"{API}/projects/{pid}").json()["cost"]["planned_materials"])
+    assert [plan(x) for x in ids] == [480000, 540000]
+    for q, cost in (("20", "3000"), ("25", "4000")):
+        r = c.post(f"{API}/materials/{m['id']}/batches", json={"qty": q, "unit": "m", "unit_cost": cost})
+        assert r.status_code == 200, r.text
+    # автоматическая цена следует за складом, введённая руками остаётся
+    assert [plan(x) for x in ids] == [340000, 540000]

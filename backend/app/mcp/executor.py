@@ -856,13 +856,14 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             order_fields = [
                 "client_id", "client_name", "contact", "description", "project_id", "project_ids",
                 "current_project_id", "status", "deadline", "total_price", "prepayment", "currency", "notes", "archived",
+                "quantity", "address", "assignee",
             ]
             if act == "create":
                 return _text_result(await c.post_json("/orders", _pick(a, order_fields)))
             oid = _require(a, "order_id", "найдите ID через list_orders")
             if act == "update":
                 body = _pick_present(a, order_fields)
-                _normalize_nullable(body, str_keys=("contact", "description", "notes"))
+                _normalize_nullable(body, str_keys=("contact", "description", "notes", "address", "assignee"))
                 if a.get("add_payment") is not None:
                     cur = await c.get_json(f"/orders/{oid}")
                     cur_prep = Decimal(str(cur.get("prepayment") or 0))

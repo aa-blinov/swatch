@@ -495,9 +495,13 @@ class Order(Base):
     id = id_col()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("clients.id"), index=True, nullable=True)
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)  # свой счёт у каждой мастерской
     client_name: Mapped[str] = mapped_column(String(200), nullable=False)
     contact: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    address: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    assignee: Mapped[str] = mapped_column(String(120), default="", server_default="")
     status: Mapped[str] = mapped_column(String(24), default="new")
     # new|confirmed|in_work|waiting_materials|ready|issued|cancelled
     deadline = mapped_column(DateTime(timezone=True), nullable=True)

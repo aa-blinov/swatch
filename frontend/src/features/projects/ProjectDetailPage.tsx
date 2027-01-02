@@ -52,7 +52,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
@@ -138,13 +138,15 @@ function AddMaterialDialog({
   const curSym = currencySymbol();
 
   const catalog = useQuery({
-    queryKey: ["materials-picker-all"],
+    queryKey: ["materials", "picker-all"],
     queryFn: () => get<AnyRec>("/api/v1/materials?page_size=200"),
     enabled: open,
   });
 
   const [mode, setMode] = useState<"catalog" | "temp">("catalog");
-  const [selected, setSelected] = useState<AnyRec | null>(null);
+  const [picked, setSelected] = useState<AnyRec | null>(null);
+  // Остаток мог обновиться, пока окно открыто: берём свежую запись
+  const selected = picked && (((catalog.data?.items || []) as AnyRec[]).find((x) => x.id === picked.id) ?? picked);
   const [pickerQ, setPickerQ] = useState("");
   const [onlyStock, setOnlyStock] = useState(false);
   const [qty, setQty] = useState("");
@@ -171,7 +173,6 @@ function AddMaterialDialog({
     qc.invalidateQueries({ queryKey: ["shopping"] });
     qc.invalidateQueries({ queryKey: ["materials"] });
     qc.invalidateQueries({ queryKey: ["material"] });
-    qc.invalidateQueries({ queryKey: ["materials-picker-all"] });
     qc.invalidateQueries({ queryKey: ["orders"] });
     qc.invalidateQueries({ queryKey: ["analytics"] });
   };
@@ -598,6 +599,27 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const [journalLightbox, setJournalLightbox] = useState<number | null>(null);
   const { isPending: isUndoPending, flushAll: flushPendingDeletes, scheduleDelete } = useUndoDelete();
 
+  const completeRows = (project?: AnyRec) =>
+    ((project?.materials || []) as AnyRec[])
+      .filter((pm) => pm.material_id && (parseDecimal(completeQtys[pm.id]) ?? 0) > 0)
+      .map((pm) => ({
+        material_id: pm.material_id,
+        project_material_id: pm.id,
+        actual_qty: String(parseDecimal(completeQtys[pm.id])),
+        unit: pm.unit,
+        cut_id: completeCuts[pm.id] || null,
+        idempotency_key: completeKeysRef.current[pm.id],
+      }));
+  // Сумму в окне считает то же завершение на сервере, только без записи: партии и цены совпадут
+  const completePreview = useQuery({
+    queryKey: ["project", id, "complete-preview", completeQtys, completeCuts],
+    queryFn: () =>
+      post<AnyRec>(`/api/v1/projects/${id}/complete`, { consumptions: completeRows(p), preview: true }, { silent: true }),
+    enabled: completeOpen && !!p,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
   // Загружаем детали выбранного материала при резерве и списании, чтобы дать выбор партии/отреза
   const consumeMatQuery = useQuery({
     queryKey: ["material", rowAction?.pm?.material_id],
@@ -864,7 +886,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const laborPreviewFromPlan =
     !finished && !mine && Number(cost.actual_duration_seconds || 0) < 60 && Number(cost.planned_labor || 0) > 0;
   const laborPreview = Number((laborPreviewFromPlan ? cost.planned_labor : cost.labor_cost) || 0);
-  const livePreviewTotal = Number(cost.actual_total || 0) - Number(cost.labor_cost || 0) + laborPreview + extraConsumedCost;
+  const materialsPreview = completePreview.data?.materials ?? Number(cost.actual_materials || 0) + extraConsumedCost;
+  const livePreviewTotal =
+    Number(cost.actual_total || 0) - Number(cost.labor_cost || 0) - Number(cost.actual_materials || 0) + laborPreview + Number(materialsPreview);
 
   const startTimerForThis = async () => {
     try {
@@ -930,20 +954,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       if (mine) {
         await actTimer("complete", { session_id: mine.id }, null);
       }
-      const consumptions = (p.materials || [])
-        .filter((pm: AnyRec) => {
-          const v = parseDecimal(completeQtys[pm.id]);
-          return pm.material_id && v !== null && v > 0;
-        })
-        .map((pm: AnyRec) => ({
-          material_id: pm.material_id,
-          project_material_id: pm.id,
-          actual_qty: String(parseDecimal(completeQtys[pm.id])),
-          unit: pm.unit,
-          cut_id: completeCuts[pm.id] || null,
-          idempotency_key: completeKeysRef.current[pm.id],
-        }));
-      await post(`/api/v1/projects/${id}/complete`, { consumptions });
+      await post(`/api/v1/projects/${id}/complete`, { consumptions: completeRows(p) });
       setCompleteOpen(false);
       celebrate();
       const linkedOrder = p.order;
@@ -2767,7 +2778,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       value={rowBatchId}
                       onChange={(e) => setRowBatchId(String(e.target.value))}
                     >
-                      <MenuItem value="">{t("Автоматически (сначала ранняя)")}</MenuItem>
+                      <MenuItem value="">{t("Автоматически (ранняя, где хватает)")}</MenuItem>
                       {availableBatchesForReserve.map((b) => {
                         const bUnit = UNITS[b.unit] || b.unit;
                         const freeB = Math.max(0, Number(b.remaining_qty ?? b.qty_received) - Number(b.reserved_qty || 0));
@@ -3232,7 +3243,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <Stack direction="row" justifyContent="space-between">
                 <Typography variant="body2" color="text.secondary">{t("Материалы (факт)")}</Typography>
                 <Typography variant="body2" className="tabular-nums">
-                  {money(Number(cost.actual_materials || 0) + extraConsumedCost, cost.currency)}
+                  {money(materialsPreview, cost.currency)}
                 </Typography>
               </Stack>
               <Stack direction="row" justifyContent="space-between">

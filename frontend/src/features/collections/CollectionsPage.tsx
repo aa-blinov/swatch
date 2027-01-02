@@ -1191,7 +1191,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   );
 
   const materials = useQuery({
-    queryKey: ["materials-picker-all"],
+    queryKey: ["materials", "picker-all"],
     queryFn: () => get<AnyRec>("/api/v1/materials?page_size=200"),
     enabled: addOpen && tab === "material",
   });

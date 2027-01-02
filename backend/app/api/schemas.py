@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -194,6 +195,8 @@ class ConsumptionIn(BaseModel):
 
 class CompleteIn(BaseModel):
     consumptions: list[ConsumptionIn] = Field(default_factory=list)
+    # Только посчитать: то же завершение, но без записи
+    preview: bool = False
 
 
 class ExpenseIn(BaseModel):
@@ -395,6 +398,9 @@ class OrderIn(BaseModel):
     prepayment: Decimal | None = None
     currency: str = "KZT"
     notes: str = ""
+    quantity: int = Field(default=1, ge=1, le=100000)
+    address: str = Field(default="", max_length=300)
+    assignee: str = Field(default="", max_length=120)
     archived: bool | None = None
     payment_method: PayMethod = ""
 
@@ -413,12 +419,19 @@ class OrderPatch(BaseModel):
     prepayment: Decimal | None = None
     currency: str | None = None
     notes: str | None = None
+    quantity: int | None = Field(default=None, ge=1, le=100000)
+    address: str | None = Field(default=None, max_length=300)
+    assignee: str | None = Field(default=None, max_length=120)
     archived: bool | None = None
     # Только вместе со status=cancelled
     refund: bool = False
     cancel_projects: bool = False
     # Только вместе со status=issued: завершить изделия и списать отложенное под них
     complete_projects: bool = False
+    # Только вместе с quantity: во столько же раз изменить ткань и часы изделий
+    scale_projects: bool = False
+    # Только вместе со status=issued: какие встречи больше не нужны
+    drop_visits: list[uuid.UUID] = []
     payment_method: PayMethod = ""
 
 

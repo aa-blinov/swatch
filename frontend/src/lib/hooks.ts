@@ -44,10 +44,10 @@ export interface ToastOptions {
   durationMs?: number;
 }
 
-export function usePersistentState<T>(key: string, initial: T) {
+export function usePersistentState<T>(key: string, initial: T, storage: Storage = sessionStorage) {
   const [value, setValue] = useState<T>(() => {
     try {
-      const raw = sessionStorage.getItem(key);
+      const raw = storage.getItem(key);
       return raw ? (JSON.parse(raw) as T) : initial;
     } catch {
       return initial;
@@ -55,11 +55,11 @@ export function usePersistentState<T>(key: string, initial: T) {
   });
   useEffect(() => {
     try {
-      sessionStorage.setItem(key, JSON.stringify(value));
+      storage.setItem(key, JSON.stringify(value));
     } catch {
       /* noop */
     }
-  }, [key, value]);
+  }, [key, value, storage]);
   return [value, setValue] as const;
 }
 

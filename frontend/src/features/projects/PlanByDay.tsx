@@ -6,9 +6,9 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import type { AnyRec } from "../../lib/api";
-import { dayInput, dayName } from "../../lib/format";
+import { dateRu, dayInput, dayName } from "../../lib/format";
 import { useTranslation } from "../../lib/i18n";
-import { planByDay } from "../../lib/plan";
+import { OVERDUE, planByDay } from "../../lib/plan";
 
 /** Кто и когда придёт: примерки и выезды по часам, потом сдачи этого дня. */
 export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: number; onOpen: (order: AnyRec, visitId?: string) => void }) {
@@ -21,8 +21,8 @@ export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: nu
         <Stack spacing={2}>
           {plan.map(([day, rows]) => (
             <Box key={day}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                {dayName(day)}
+              <Typography variant="subtitle2" color={day === OVERDUE ? "error" : undefined} sx={{ fontWeight: 600, mb: 0.5 }}>
+                {day === OVERDUE ? t("Просроченные") : dayName(day)}
               </Typography>
               {rows.map((r) => (
                 <ButtonBase
@@ -36,7 +36,19 @@ export function PlanByDay({ orders, days, onOpen }: { orders: AnyRec[]; days: nu
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="body2">
                       {[r.title, r.order.client_name].filter(Boolean).join(", ")}
+                      {r.order.number != null && ` №${r.order.number}`}
+                      {r.order.status === "issued" && `, ${t("заказ выдан")}`}
                     </Typography>
+                    {day === OVERDUE && (
+                      <Typography variant="body2" color="text.secondary">
+                        {t("orders.deadline")}: {dateRu(r.order.deadline)}
+                      </Typography>
+                    )}
+                    {!r.visitId && r.order.assignee && (
+                      <Typography variant="body2" color="text.secondary">
+                        {t("шьёт {{name}}", { name: r.order.assignee })}
+                      </Typography>
+                    )}
                     {r.note && (
                       <Typography variant="body2" color="text.secondary">
                         {r.note}

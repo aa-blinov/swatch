@@ -143,6 +143,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["material", id] });
     qc.invalidateQueries({ queryKey: ["materials"] });
+    qc.invalidateQueries({ queryKey: ["project"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
   };
 
