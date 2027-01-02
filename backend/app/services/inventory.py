@@ -303,6 +303,20 @@ def stock_price(db: Session, user_id, project_id, material_id, qty: Decimal, *, 
     return average_cost(rows)
 
 
+def plan_price(db: Session, pm: ProjectMaterial) -> Decimal | None:
+    """Честная цена строки плана: списанное по факту, остальное по партиям, из которых его возьмут."""
+    spent = [(Decimal(c.actual_qty), c.unit_cost_snapshot) for c in db.execute(select(MaterialConsumption).where(
+        MaterialConsumption.project_id == pm.project_id, MaterialConsumption.material_id == pm.material_id)).scalars().all()]
+    left = Decimal(pm.planned_qty or 0) - sum(q for q, _ in spent)
+    rest = stock_price(db, pm.user_id, pm.project_id, pm.material_id, left) if left > 0 or not spent else None
+    if not spent:
+        return rest
+    rows = [(q, Decimal(c)) for q, c in spent if c is not None]
+    if left > 0 and rest is not None:
+        rows.append((left, rest))
+    return average_cost(rows) if rows else rest
+
+
 def price_plan_by_stock(db: Session, pm: ProjectMaterial, *, copied=False) -> None:
     """Ткань ещё не отложена: цену партии, где её не хватит, заменяем настоящей. Ручную цену не трогаем."""
     if not pm.material_id or pm.batch_id:

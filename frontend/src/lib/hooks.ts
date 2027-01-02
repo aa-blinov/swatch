@@ -12,6 +12,9 @@ export function useMe() {
   });
 }
 
+/** Помощник: принимает заказы и оплаты, денег внутри мастерской не видит. Запреты держит сервер, здесь только прячем лишнее. */
+export const useIsStaff = () => useMe().data?.role === "staff";
+
 export function useCategories() {
   return useQuery({
     queryKey: ["categories"],

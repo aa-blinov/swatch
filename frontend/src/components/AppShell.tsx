@@ -48,7 +48,7 @@ import { del, get, type AnyRec } from "../lib/api";
 import { coalesceBootstrap } from "../lib/bootstrap";
 import { setCurrency } from "../lib/currency";
 import { clock } from "../lib/format";
-import { toast, toastError, useMe, useStages } from "../lib/hooks";
+import { toast, toastError, useIsStaff, useMe, useStages } from "../lib/hooks";
 import {
   listQueuedMutations,
   pendingMutationsCount,
@@ -105,6 +105,7 @@ export function AppShell() {
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const { setMode } = useAppTheme();
   const me = useMe();
+  const staff = useIsStaff();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const locationSearch = useRouterState({ select: (s) => s.location.search as { tab?: string } });
@@ -128,7 +129,7 @@ export function AppShell() {
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<unknown> } | null>(null);
   const [installVisible, setInstallVisible] = useState(false);
 
-  const stages = useStages(timerSheetOpen || !!session);
+  const stages = useStages(!staff && (timerSheetOpen || !!session));
 
   useEffect(() => {
     if (!me.data) return;
@@ -264,7 +265,7 @@ export function AppShell() {
   const onboardMaterials = useQuery({
     queryKey: ["onboarding-materials"],
     queryFn: () => get<AnyRec>("/api/v1/materials?page_size=1"),
-    enabled: !!me.data && installVisible,
+    enabled: !!me.data && !staff && installVisible,
   });
 
   const ordersSummary = useQuery({
@@ -390,7 +391,7 @@ export function AppShell() {
     }
   };
 
-  const railDestinations: { value: string; label: string; icon: React.ReactNode; to: string; search?: Record<string, string>; badge?: number }[] = [
+  const allDestinations: { value: string; label: string; icon: React.ReactNode; to: string; search?: Record<string, string>; badge?: number }[] = [
     { value: "materials", label: t("nav.materials"), icon: <LayersOutlinedIcon />, to: "/" },
     { value: "collections", label: t("nav.collections"), icon: <FolderOutlinedIcon />, to: "/collections" },
     { value: "projects", label: t("nav.projects"), icon: <ContentCutOutlinedIcon />, to: "/projects", search: { tab: "projects" } },
@@ -408,6 +409,7 @@ export function AppShell() {
       : []),
     { value: "profile", label: t("nav.profile"), icon: <PersonOutlineIcon />, to: "/profile" },
   ];
+  const railDestinations = staff ? allDestinations.filter((d) => ["orders", "profile"].includes(d.value)) : allDestinations;
 
   // На телефоне верхняя полоса нужна только для состояния сети и очереди: название экрана и так есть на странице
   const showTopBar = isDesktop || (!isDetailRoute && (!online || queueCount.total > 0));
@@ -604,7 +606,7 @@ export function AppShell() {
 
             <Box sx={{ flex: 1 }} />
 
-            {isDesktop && (
+            {isDesktop && !staff && (
               <Button
                 variant={session ? "contained" : "outlined"}
                 size="small"

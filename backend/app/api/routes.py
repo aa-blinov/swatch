@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -55,6 +55,7 @@ from app.api.schemas import (
     PatternIn,
     PatternToProjectIn,
     PaymentMethodIn,
+    PieceworkPayIn,
     PinterestLinkCreateIn,
     PinterestLinkPatchIn,
     PinterestOAuthStartIn,
@@ -75,6 +76,8 @@ from app.api.schemas import (
     SessionStartIn,
     SettingsPatch,
     ShoppingIn,
+    StaffIn,
+    StaffPatch,
     StageChangeIn,
     TestEmailIn,
     TimerEventIn,
@@ -89,12 +92,14 @@ from app.core.security import (
     token_hash,
     verify_password,
 )
+from app.core.staff import StaffRoute
 from app.database.models import (
     Category,
     Client,
     Collection,
     CollectionItem,
     FabricCut,
+    IdempotentRequest,
     JournalEntry,
     Material,
     MaterialBatch,
@@ -142,7 +147,9 @@ from app.services.orders import (
     is_overdue,
     mark_started,
     next_number,
+    piecework_due,
     refund_all,
+    sync_piecework,
     sync_status,
 )
 from app.services.pinterest import (
@@ -178,6 +185,7 @@ from app.services.projects import (
     duplicate_project,
     get_project,
     refresh_cost_snapshot_if_completed,
+    release_surplus,
     scale_plan,
 )
 from app.services.timer import (
@@ -193,7 +201,7 @@ from app.services.timer import (
     start_session,
 )
 
-router = APIRouter(dependencies=[Depends(verify_csrf)])
+router = APIRouter(dependencies=[Depends(verify_csrf)], route_class=StaffRoute)
 login_attempts: dict[str, list[datetime]] = {}
 
 
@@ -462,8 +470,85 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db),
 @router.get("/auth/me")
 def me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     s = user.settings
-    return {"id": str(user.id), "username": user.username, "email": user.email,
+    if staff := db.info.get("staff"):
+        # Помощник работает только с заказами, знакомство с приложением ему не нужно
+        return {"id": str(staff.id), "username": staff.username, "display_name": staff.display_name, "role": "staff",
+                "studio_name": user.display_name,
+                "settings": {**(ser(s) if s else {}), "work_mode": "orders", "onboarding_done": True}}
+    return {"id": str(user.id), "username": user.username, "email": user.email, "role": "owner",
             "display_name": user.display_name, "settings": ser(s) if s else {}}
+
+
+# ---------------------------------------------------------------- staff
+def staff_out(x: User) -> dict:
+    return {"id": str(x.id), "username": x.username, "display_name": x.display_name,
+            "created_at": inv.aware(x.created_at).isoformat()}
+
+
+def own_staff(db: Session, user: User, staff_id: str) -> User:
+    x = db.get(User, uq(staff_id))
+    if not x or x.owner_id != user.id:
+        raise err("not_found", "Помощник не найден", 404)
+    return x
+
+
+def sign_out_everywhere(db: Session, user_id) -> None:
+    db.execute(delete(UserSession).where(UserSession.user_id == user_id))
+
+
+@router.get("/staff")
+def list_staff(db: Session = Depends(get_db), user: User = Depends(get_current_user),
+               _cookie: None = Depends(require_cookie_session)):
+    return [staff_out(x) for x in db.execute(
+        select(User).where(User.owner_id == user.id).order_by(User.created_at)).scalars().all()]
+
+
+@router.post("/staff")
+def create_staff(body: StaffIn, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                 _cookie: None = Depends(require_cookie_session)):
+    username = body.username.strip()
+    if len(username) < 2:
+        raise err("invalid_username", "Логин должен содержать не менее 2 символов")
+    if len(body.password) < 8:
+        raise err("weak_password", "Пароль должен содержать не менее 8 символов")
+    x = User(username=username, password_hash=hash_password(body.password), owner_id=user.id,
+             display_name=body.display_name.strip() or username)
+    db.add(x)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise err("username_taken", "Этот логин уже занят", 409)
+    return staff_out(x)
+
+
+@router.patch("/staff/{item_id}")
+def patch_staff(item_id: str, body: StaffPatch, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user), _cookie: None = Depends(require_cookie_session)):
+    x = own_staff(db, user, item_id)
+    if body.display_name is not None and body.display_name.strip():
+        x.display_name = body.display_name.strip()
+    if body.password is not None:
+        if len(body.password) < 8:
+            raise err("weak_password", "Пароль должен содержать не менее 8 символов")
+        x.password_hash = hash_password(body.password)
+        sign_out_everywhere(db, x.id)
+    x.version += 1
+    db.commit()
+    return staff_out(x)
+
+
+@router.delete("/staff/{item_id}")
+def delete_staff(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user),
+                 _cookie: None = Depends(require_cookie_session)):
+    """Вход закрывается сразу на всех устройствах. Заказы и отметки «кто принял оплату» остаются."""
+    x = own_staff(db, user, item_id)
+    sign_out_everywhere(db, x.id)
+    db.execute(delete(IdempotentRequest).where(IdempotentRequest.user_id == x.id))
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == x.id))
+    db.execute(delete(User).where(User.id == x.id))
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/auth/test-email")
@@ -1191,6 +1276,18 @@ def add_batch(item_id: str, body: BatchIn, db: Session = Depends(get_db),
     return ser(batch)
 
 
+@router.get("/materials/{item_id}/take")
+def preview_take(item_id: str, qty: Decimal, project_id: str | None = None, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    """Из каких партий уйдёт расход, если партию не выбирать: говорим до списания, а не после."""
+    m = own(db, Material, user.id, item_id, "Материал")
+    parts, missing = inv.take_from_batches(db, user.id, m.id, max(Decimal(0), qty), uq(project_id))
+    return {"missing": float(missing), "parts": [{
+        "batch_id": str(bid), "qty": float(part), "unit_cost": float(b.unit_cost) if b.unit_cost is not None else None,
+        "currency": b.currency, "purchased_at": inv.aware(b.purchased_at).isoformat() if b.purchased_at else None}
+        for bid, part in parts if (b := db.get(MaterialBatch, bid))]}
+
+
 @router.get("/materials/{item_id}/batches")
 def list_batches(item_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
@@ -1632,6 +1729,7 @@ def get_project_ep(item_id: str, db: Session = Depends(get_db), user: User = Dep
                 "currency": order.currency,
                 "archived": bool(order.archived),
                 "is_current": bool(link.is_current),
+                "item_price": float(link.price) if link.price is not None else None,
                 "projects_count": db.scalar(select(func.count()).select_from(OrderProject).where(
                     OrderProject.order_id == order.id)),
             }
@@ -1775,16 +1873,17 @@ def patch_project_material(item_id: str, pm_id: str, body: ProjectMaterialIn,
         raise err("not_found", "Материал изделия не найден", 404)
     # Цена от склада зависит от количества: поправили только метры, значит её надо посчитать заново, а ручную оставить
     by_stock = pm.material_id and body.planned_unit_cost is not None and inv.same_cost(
-        pm.planned_unit_cost, body.planned_unit_cost) and inv.same_cost(
-        pm.planned_unit_cost, inv.stock_price(db, user.id, p.id, pm.material_id, Decimal(pm.planned_qty or 0)))
+        pm.planned_unit_cost, body.planned_unit_cost) and inv.same_cost(pm.planned_unit_cost, inv.plan_price(db, pm))
+    old_qty = Decimal(pm.planned_qty or 0)
     for k, v in body.model_dump().items():
         if v is not None or k in ("material_id", "batch_id", "cut_id", "planned_unit_cost"):
             if k in ("material_id", "batch_id", "cut_id"):
                 v = uq(v)
             setattr(pm, k, v)
+    if Decimal(pm.planned_qty or 0) < old_qty:
+        release_surplus(db, p, pm)
     if pm.material_id and not pm.batch_id and (by_stock or pm.planned_unit_cost is None):
-        pm.planned_unit_cost = inv.stock_price(
-            db, user.id, p.id, pm.material_id, Decimal(pm.planned_qty or 0)) or pm.planned_unit_cost
+        pm.planned_unit_cost = inv.plan_price(db, pm) or pm.planned_unit_cost
     db.flush()
     refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
     db.commit()
@@ -1901,6 +2000,8 @@ def patch_expense(item_id: str, exp_id: str, body: ExpensePatch, db: Session = D
     e = own(db, ProjectExpense, user.id, exp_id, "Расход")
     if e.project_id != p.id or e.archived:
         raise err("not_found", "Расход не найден", 404)
+    if e.order_id:
+        raise err("piecework_expense", "Сдельная оплата меняется в заказе", 409)
     updates = body.model_dump(exclude_unset=True)
     if "name" in updates:
         nm = (updates["name"] or "").strip()
@@ -1926,6 +2027,8 @@ def delete_expense(item_id: str, exp_id: str, db: Session = Depends(get_db),
     e = own(db, ProjectExpense, user.id, exp_id, "Расход")
     if e.project_id != p.id:
         raise err("not_found", "Расход не найден", 404)
+    if e.order_id:
+        raise err("piecework_expense", "Сдельная оплата меняется в заказе", 409)
     e.archived = True
     e.archived_at = datetime.now(UTC)
     db.flush()
@@ -2184,6 +2287,7 @@ def orders_extra_bulk(
             "client_has_measurements": client_has_meas_map.get(o.client_id, False) if o.client_id else False,
             "payments": payments_by_order.get(o.id, []), "visits": visits_by_order.get(o.id, []),
         }
+        extra["assignee_due"] = float(money(piecework_due(o)))
         if o.total_price is not None:
             extra["balance_due"] = float(money(balance_due(o)))
         links = links_by_order.get(o.id, [])
@@ -2213,6 +2317,7 @@ def orders_extra_bulk(
             extra["projects"].append({
                 "id": str(p.id), "project_id": str(p.id), "name": p.name, "status": p.status,
                 "is_current": bool(link.is_current), "sort_order": link.sort_order,
+                "price": float(link.price) if link.price is not None else None, "quantity": link.quantity,
                 "planned_cost": float(money(planned)), "actual_cost": float(money(actual)),
                 "has_snapshot": snap is not None,
                 "primary_media_url": (
@@ -2278,6 +2383,8 @@ def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict
         "quantity": data.get("quantity") or 1,
         "address": (data.get("address") or "").strip(),
         "assignee": (data.get("assignee") or "").strip(),
+        "assignee_rate": data.get("assignee_rate"),
+        "windows": [w for w in data.get("windows") or [] if w["name"].strip() or w["width"] or w["height"]],
     }
 
 
@@ -2324,16 +2431,25 @@ def resolve_order_projects(db: Session, user: User, data: dict, current_order_id
 
 
 def sync_order_projects(db: Session, user: User, order: Order,
-                        ids: list[uuid.UUID], current_id) -> None:
+                        ids: list[uuid.UUID], current_id, prices: dict | None = None,
+                        quantities: dict | None = None) -> None:
+    prices = {**{x.project_id: x.price for x in order_project_links(db, order.id)}, **(prices or {})}
+    quantities = {**{x.project_id: x.quantity for x in order_project_links(db, order.id)}, **(quantities or {})}
     for link in order_project_links(db, order.id):
         db.delete(link)
     db.flush()
     for idx, pid in enumerate(ids):
         db.add(OrderProject(
             user_id=user.id, order_id=order.id, project_id=pid,
-            sort_order=idx, is_current=(pid == current_id)))
+            sort_order=idx, is_current=(pid == current_id), price=prices.get(pid),
+            quantity=quantities.get(pid)))
     db.flush()
     sync_status(db, order)
+
+
+def save_piecework(db: Session, user: User, o: Order) -> None:
+    for p in sync_piecework(db, o):
+        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
 
 
 def user_tz(user: User) -> ZoneInfo:
@@ -2488,6 +2604,8 @@ def _client_detail_payload(db: Session, user_id: uuid.UUID, c: Client) -> dict:
 @router.post("/orders")
 def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     payload = body.model_dump()
+    if db.info.get("staff"):
+        payload["assignee_rate"] = None
     data = validate_order(db, user, payload)
     project_ids, current_id = resolve_order_projects(
         db, user, payload, current_explicit="current_project_id" in payload)
@@ -2501,7 +2619,8 @@ def create_order(body: OrderIn, db: Session = Depends(get_db), user: User = Depe
     db.flush()
     if paid:
         add_payment(db, o, paid, method=body.payment_method, note="Предоплата")
-    sync_order_projects(db, user, o, project_ids, current_id)
+    sync_order_projects(db, user, o, project_ids, current_id, body.project_prices, body.project_quantities)
+    save_piecework(db, user, o)
     try:
         db.commit()
     except IntegrityError:
@@ -2520,11 +2639,11 @@ def repeat_order(item_id: str, body: OrderPatch | None = None, db: Session = Dep
     src = own(db, Order, user.id, item_id, "Заказ")
     o = Order(user_id=user.id, number=next_number(db, user.id), status="new", **{
         k: getattr(src, k) for k in ("client_id", "client_name", "contact", "description", "total_price", "currency",
-                                     "notes", "quantity", "address", "assignee")})
+                                     "notes", "quantity", "address", "assignee", "assignee_rate", "windows")})
     db.add(o)
     db.flush()
     wanted = None if body is None or body.project_ids is None else {str(x) for x in body.project_ids}
-    copies = {}
+    copies, prices, quantities = {}, {}, {}
     for link in order_project_links(db, src.id):
         if wanted is not None and str(link.project_id) not in wanted:
             continue
@@ -2532,15 +2651,21 @@ def repeat_order(item_id: str, body: OrderPatch | None = None, db: Session = Dep
         copy = duplicate_project(db, user_id=user.id, project=p)
         copy.name = p.name
         copies[str(p.id)] = copy.id
+        prices[copy.id] = link.price
+        quantities[copy.id] = link.quantity
     ids = list(copies.values())
-    sync_order_projects(db, user, o, ids, ids[0] if ids else None)
+    sync_order_projects(db, user, o, ids, ids[0] if ids else None, prices, quantities)
     if body is not None:
-        swap = {}
+        if "total_price" in body.model_fields_set:
+            o.total_price = body.total_price
+        swap = {"project_prices": {copies.get(str(k), k): v for k, v in body.project_prices.items()},
+                "project_quantities": {copies.get(str(k), k): v for k, v in body.project_quantities.items()}}
         if body.project_ids is not None:
             swap["project_ids"] = [str(copies.get(str(x), x)) for x in body.project_ids]
         if body.current_project_id:
             swap["current_project_id"] = str(copies.get(str(body.current_project_id), body.current_project_id))
         return patch_order(str(o.id), body.model_copy(update=swap), db, user)
+    save_piecework(db, user, o)
     db.commit()
     return ser(o, order_extra(db, user, o))
 
@@ -2573,6 +2698,8 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
     o = own(db, Order, user.id, item_id, "Заказ")
     updates = body.model_dump(exclude_unset=True)
+    if db.info.get("staff"):
+        updates.pop("assignee_rate", None)
     merged = {**{c.name: getattr(o, c.name) for c in o.__table__.columns}, **updates}
     data = validate_order(db, user, merged, current_id=o.id)
     links = order_project_links(db, o.id)
@@ -2588,6 +2715,8 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
     issuing = data["status"] == "issued" and o.status != "issued"
     reviving = o.status == "cancelled" and data["status"] != "cancelled"
     reopening = o.status == "issued" and data["status"] == "in_work"
+    if o.assignee_paid and data["assignee"].casefold() != o.assignee.casefold():
+        raise err("piecework_paid", f"Уже отмечена выплата: {o.assignee}. Сначала отмените её в «Сдельной оплате»", 409)
     factor = Decimal(data["quantity"]) / Decimal(o.quantity or 1)
     if o.address and data["address"] != o.address:
         # Адрес поменяли: иначе в уже записанный выезд уедут по старому
@@ -2595,11 +2724,17 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
             v.note = v.note.replace(o.address, data["address"]).strip()
     if issuing and body.drop_visits:
         db.execute(delete(OrderVisit).where(OrderVisit.order_id == o.id, OrderVisit.id.in_(body.drop_visits)))
+    if o.total_price is not None and data["total_price"] != o.total_price:
+        # След для владельца: цену мог снизить помощник, а деньги взять по прежней
+        staff = db.info.get("staff")
+        o.price_log = [*(o.price_log or []), {
+            "at": datetime.now(UTC).isoformat(), "author": (staff.display_name or staff.username) if staff else "",
+            "old": float(o.total_price), "new": None if data["total_price"] is None else float(data["total_price"])}]
     for k, v in data.items():
         setattr(o, k, v)
     if paid_diff and "prepayment" in updates:
         add_payment(db, o, paid_diff, method=body.payment_method)
-    if cancelling and body.refund and o.prepayment:
+    if o.status == "cancelled" and body.refund and o.prepayment:
         refund_all(db, o)
     if "client_id" in updates:
         if updates["client_id"]:
@@ -2623,7 +2758,7 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
             p = get_project(db, user.id, pid)
             if p.status == "completed":
                 change_status(db, user_id=user.id, project=p, new_status="in_progress")
-    sync_order_projects(db, user, o, project_ids, current_id)
+    sync_order_projects(db, user, o, project_ids, current_id, body.project_prices, body.project_quantities)
     if body.scale_projects and factor != 1:
         for pid in project_ids:
             scale_plan(db, get_project(db, user.id, pid), factor)
@@ -2640,12 +2775,55 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
             p = get_project(db, user.id, pid)
             if p.status not in ("completed", "cancelled", "archived"):
                 change_status(db, user_id=user.id, project=p, new_status="cancelled")
+    save_piecework(db, user, o)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
     return ser(o, order_extra(db, user, o))
+
+
+@router.get("/piecework")
+def piecework_report(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Кому сколько за сдельную работу: к выплате за готовые и выданные заказы, отдельно то, что ещё шьётся."""
+    people: dict[str, dict] = {}
+    for o in db.execute(select(Order).where(Order.user_id == user.id, Order.assignee != "", or_(
+            Order.assignee_rate > 0, Order.assignee_paid > 0)).order_by(Order.created_at.desc())).scalars().all():
+        due, paid = piecework_due(o), Decimal(o.assignee_paid or 0)
+        finished = o.status in ("ready", "issued", "cancelled")
+        x = people.setdefault((o.assignee.strip().casefold(), o.currency), {
+            "name": o.assignee.strip(), "currency": o.currency, "unpaid": Decimal(0), "in_work": Decimal(0),
+            "paid": Decimal(0), "orders": []})
+        x["paid"] += paid
+        x["unpaid" if finished else "in_work"] += due - paid
+        x["orders"].append({
+            "id": str(o.id), "number": o.number, "client_name": o.client_name, "description": o.description,
+            "status": o.status, "quantity": o.quantity, "rate": float(o.assignee_rate or 0), "due": float(money(due)),
+            "paid": float(money(paid)), "paid_at": o.assignee_payouts[-1]["at"] if o.assignee_payouts else None,
+            "last_paid": o.assignee_payouts[-1]["amount"] if o.assignee_payouts else float(money(paid)),
+            "can_pay": finished and due > paid})
+    return [{**x, **{k: float(money(x[k])) for k in ("unpaid", "in_work", "paid")}}
+            for x in sorted(people.values(), key=lambda x: (-x["unpaid"], x["name"]))]
+
+
+@router.post("/piecework/pay")
+def pay_piecework(body: PieceworkPayIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    for order_id in dict.fromkeys(body.order_ids):
+        o = own(db, Order, user.id, order_id, "Заказ")
+        if not body.undo and o.status not in ("ready", "issued"):
+            raise err("piecework_not_ready", f"Заказ №{o.number} ещё не готов", 409)
+        payouts, paid = list(o.assignee_payouts or []), Decimal(o.assignee_paid or 0)
+        if body.undo:
+            # Отменяем только последнюю выплату, прежние остаются
+            o.assignee_paid = paid - Decimal(str(payouts.pop()["amount"])) if payouts else Decimal(0)
+        elif piecework_due(o) > paid:
+            payouts.append({"at": datetime.now(UTC).isoformat(), "amount": float(piecework_due(o) - paid)})
+            o.assignee_paid = piecework_due(o)
+        o.assignee_payouts = payouts
+        save_piecework(db, user, o)
+    db.commit()
+    return piecework_report(db=db, user=user)
 
 
 @router.post("/orders/{item_id}/payments")
@@ -2856,6 +3034,8 @@ def patch_client(item_id: str, body: ClientPatch, db: Session = Depends(get_db),
         c.measurements = dict(updates["measurements"])
     if "notes" in updates and updates["notes"] is not None:
         c.notes = updates["notes"]
+    if updates.get("requisites") is not None:
+        c.requisites = updates["requisites"].strip()
     if "archived" in updates and updates["archived"] is not None:
         c.archived = bool(updates["archived"])
         c.archived_at = datetime.now(UTC) if c.archived else None
@@ -4916,6 +5096,9 @@ def app_bootstrap(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if db.info.get("staff"):
+        return {"me": me(db=db, user=user), "active_session": None, "orders_summary": _orders_badge_summary(db, user.id),
+                "shopping_summary": {"count": 0}, "categories": [], "materials": None, "onboarding_progress": None}
     materials_page = (
         _query_materials_page(db, user, page=1, size=48, sort="created_desc")
         if include_materials
@@ -5280,18 +5463,20 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     # Деньги считаем по дате оплаты, и удержанная предоплата отменённого заказа тоже получена
     kept_orders = {o.id: o for o in all_orders}
     period_payments: list[dict] = []
+    shown_by_method: dict[str, int] = defaultdict(int)
     paid_by_method: dict[str, Decimal] = defaultdict(Decimal)
     for pay in db.execute(select(OrderPayment).where(OrderPayment.user_id == user.id)
                           .order_by(OrderPayment.paid_at.desc(), OrderPayment.created_at.desc())).scalars().all():
         if pay.order_id in kept_orders and in_period(pay.paid_at):
             paid_by_method[pay.method or ""] += Decimal(pay.amount)
             # Кассу сверяют по строкам; за долгий период всё есть в выгрузке
-            if len(period_payments) < 100:
+            shown_by_method[pay.method or ""] += 1
+            if shown_by_method[pay.method or ""] <= 100:
                 paid_order = kept_orders[pay.order_id]
                 period_payments.append({
                     "id": str(pay.id), "order_id": str(paid_order.id), "number": paid_order.number,
                     "client_name": paid_order.client_name, "amount": float(money(pay.amount)),
-                    "method": pay.method or "", "paid_at": inv.aware(pay.paid_at).isoformat()})
+                    "method": pay.method or "", "author": pay.author, "paid_at": inv.aware(pay.paid_at).isoformat()})
     orders_paid = sum(paid_by_method.values(), Decimal(0))
     orders_for_extras = list({o.id: o for o in [*period_orders, *active_orders]}.values())
     order_links: list[OrderProject] = []
@@ -5543,10 +5728,11 @@ def export_projects_csv(db: Session = Depends(get_db), user: User = Depends(get_
 
 @router.get("/export/orders.csv")
 def export_orders_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = [["Номер", "Клиент", "Контакт", "Адрес", "Заказ", "Количество", "Исполнитель", "Статус", "Создан", "Срок", "Цена за штуку", "Цена", "Оплачено", "Долг",
+    rows = [["Номер", "Клиент", "Контакт", "Адрес", "Заказ", "Количество", "Исполнитель", "Сдельно за штуку", "Сдельно всего", "Сдельно выплачено", "Статус", "Создан", "Срок", "Цена за штуку", "Цена", "Оплачено", "Долг",
              "Валюта", "Заметки", "Архив"]]
     for o in db.execute(select(Order).where(Order.user_id == user.id).order_by(Order.created_at)).scalars().all():
         rows.append([o.number or "", o.client_name, o.contact, o.address, o.description, o.quantity, o.assignee,
+                     Decimal(o.assignee_rate) if o.assignee_rate is not None else "", piecework_due(o), Decimal(o.assignee_paid or 0),
                      ORDER_STATUS_NAMES.get(o.status, o.status),
                      _csv_date(o.created_at, user), _csv_date(o.deadline, user),
                      money(Decimal(o.total_price) / (o.quantity or 1)) if o.total_price is not None else "",
@@ -5558,11 +5744,11 @@ def export_orders_csv(db: Session = Depends(get_db), user: User = Depends(get_cu
 
 @router.get("/export/payments.csv")
 def export_payments_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    rows = [["Дата", "Номер заказа", "Клиент", "Контакт", "Заказ", "Сумма", "Валюта", "Способ", "Комментарий"]]
+    rows = [["Дата", "Номер заказа", "Клиент", "Контакт", "Заказ", "Сумма", "Валюта", "Способ", "Кто принял", "Комментарий"]]
     for pay, o in db.execute(select(OrderPayment, Order).join(Order, Order.id == OrderPayment.order_id)
                              .where(OrderPayment.user_id == user.id).order_by(OrderPayment.paid_at)).all():
         rows.append([_csv_date(pay.paid_at, user), o.number or "", o.client_name, o.contact, o.description, Decimal(pay.amount),
-                     o.currency, PAYMENT_METHOD_NAMES.get(pay.method, pay.method), pay.note])
+                     o.currency, PAYMENT_METHOD_NAMES.get(pay.method, pay.method), pay.author, pay.note])
     return _csv_response(rows, "payments.csv")
 
 

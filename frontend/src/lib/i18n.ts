@@ -191,7 +191,7 @@ const ruExtra = {
     makeCurrent: "В работу",
     createAnotherProject: "Ещё изделие",
     selectProjectsHint: "Отметьте все изделия этого заказа и выберите текущее.",
-    noProjectsAvailable: "Изделий пока нет — создайте прямо из карточки заказа.",
+    noProjectsAvailable: "Изделий пока нет. После сохранения добавьте их из карточки заказа.",
     currentChanged: "Текущее изделие переключено",
     createProject: "Создать изделие",
     deadline: "Срок",

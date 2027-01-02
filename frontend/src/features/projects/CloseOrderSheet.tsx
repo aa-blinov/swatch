@@ -12,6 +12,7 @@ import { useState } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { api, type AnyRec } from "../../lib/api";
 import { money, num, unitFor, visitWhen } from "../../lib/format";
+import { useIsStaff } from "../../lib/hooks";
 import { useTranslation } from "../../lib/i18n";
 import { PayMethodChips, lastPayMethod, usePayMethods } from "./PayMethodChips";
 
@@ -53,7 +54,8 @@ export function CloseOrderSheet({
   onSubmit: (body: AnyRec) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [refund, setRefund] = useState<"" | "yes" | "no">("");
+  const staff = useIsStaff();
+  const [refund, setRefund] = useState<"" | "yes" | "no">(staff ? "no" : "");
   const [closeProjects, setCloseProjects] = useState(true);
   const [method, setMethod] = useState(lastPayMethod);
   // Примерка после выдачи не нужна, а монтаж и выезд бывают и потом
@@ -73,7 +75,7 @@ export function CloseOrderSheet({
 
   // Спишется только отложенное: о недостающем говорим до выдачи, пока расход можно дописать
   const full = useQueries({
-    queries: (status === "issued" ? open : []).map((p) => ({
+    queries: (status === "issued" && !staff ? open : []).map((p) => ({
       queryKey: ["project", String(p.project_id)],
       queryFn: () => api<AnyRec>(`/api/v1/projects/${p.project_id}`),
     })),
@@ -167,7 +169,12 @@ export function CloseOrderSheet({
       }
     >
       <Stack spacing={2}>
-        {paid > 0 && (
+        {paid > 0 && staff && (
+          <Typography variant="body2">
+            {t("Оплата {{sum}} останется в мастерской. Возврат оформляет владелец.", { sum: money(paid, cur) })}
+          </Typography>
+        )}
+        {paid > 0 && !staff && (
           <Stack>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
               {t("Что с оплатой {{sum}}?", { sum: money(paid, cur) })}

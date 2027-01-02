@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -42,6 +43,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), default="")
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True, nullable=True)  # помощник этой мастерской
     created_at = ts_col()
     version: Mapped[int] = mapped_column(Integer, default=1)
     settings: Mapped["UserSettings"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
@@ -92,6 +94,8 @@ class UserSettings(Base):
     long_session_warn_hours: Mapped[int] = mapped_column(Integer, default=8)
     onboarding_done: Mapped[bool] = mapped_column(Boolean, default=False)
     work_mode: Mapped[str] = mapped_column(String(16), default="both")  # self|orders|both
+    requisites: Mapped[str] = mapped_column(Text, default="", server_default="")  # шапка квитанций и счетов
+    markup: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)  # последняя наценка, %
     demo_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
     user: Mapped[User] = relationship(back_populates="settings")
@@ -274,6 +278,7 @@ class Project(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     hourly_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     planned_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    markup: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     primary_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("media_assets.id"), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -356,6 +361,7 @@ class ProjectExpense(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), default="KZT")
     comment: Mapped[str] = mapped_column(Text, default="")
+    order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True, nullable=True)  # сдельная из этого заказа
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     occurred_at = ts_col()
@@ -480,6 +486,7 @@ class Client(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     contact: Mapped[str] = mapped_column(String(300), default="")
     measurements: Mapped[dict] = mapped_column(JSON, default=dict)
+    requisites: Mapped[str] = mapped_column(Text, default="", server_default="")  # для счёта и акта
     notes: Mapped[str] = mapped_column(Text, default="")
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -502,6 +509,11 @@ class Order(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     address: Mapped[str] = mapped_column(String(300), default="", server_default="")
     assignee: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    assignee_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)  # сдельно за штуку
+    assignee_paid: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=0, server_default="0")
+    assignee_payouts: Mapped[list] = mapped_column(JSON, default=list, server_default=text("'[]'"))  # at, amount
+    windows: Mapped[list] = mapped_column(JSON, default=list, server_default=text("'[]'"))  # name, width, height в см
+    price_log: Mapped[list] = mapped_column(JSON, default=list, server_default=text("'[]'"))  # at, author, old, new
     status: Mapped[str] = mapped_column(String(24), default="new")
     # new|confirmed|in_work|waiting_materials|ready|issued|cancelled
     deadline = mapped_column(DateTime(timezone=True), nullable=True)
@@ -530,6 +542,8 @@ class OrderProject(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)  # price за все штуки
+    price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     created_at = ts_col()
 
 
@@ -543,6 +557,7 @@ class OrderPayment(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     method: Mapped[str] = mapped_column(String(16), default="")  # ""|cash|card|transfer
     note: Mapped[str] = mapped_column(String(300), default="")
+    author: Mapped[str] = mapped_column(String(120), default="", server_default="")  # помощник, который принял
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at = ts_col()
 

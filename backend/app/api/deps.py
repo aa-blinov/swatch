@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import err
+from app.core.staff import check_access
 from app.database.models import McpToken, User, UserSession
 from app.database.session import get_db
 from app.services.inventory import aware
@@ -77,6 +78,11 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise err("unauthorized", "Сессия истекла", 401)
     request.state.auth_kind = "cookie"
     request.state.session = session
+    if user.owner_id:
+        check_access(request)
+        request.state.staff = db.info["staff"] = user
+        # Дальше всё работает с данными мастерской, ограничивает список доступа и чистка ответа
+        return db.execute(select(User).options(joinedload(User.settings)).where(User.id == user.owner_id)).scalar_one()
     return user
 
 

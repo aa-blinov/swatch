@@ -8,6 +8,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import EventOutlinedIcon from "@mui/icons-material/EventOutlined";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import PaymentsOutlinedIcon from "@mui/icons-material/PaymentsOutlined";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
@@ -61,10 +62,11 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { api, del, get, patch, post, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
+import { windowText } from "../../lib/orderDocument";
 import { ORDER_STATUSES, PROJECT_STATUSES, dateRu, dayIso, dayInput, money, num, visitWhen } from "../../lib/format";
 import { DEFAULT_PROJECT_TYPES, guessProjectType } from "../../lib/projectTypes";
 import { useDraft } from "../../lib/useDraft";
-import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
+import { toast, toastError, useIsStaff, useMe, usePersistentState } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import {
   buildOrderClientMessage,
@@ -79,6 +81,7 @@ import { CloseOrderSheet, needsCloseQuestion, openProjects, visitsAhead } from "
 import { OrderVisitsSheet } from "./OrderVisitsSheet";
 import { PayMethodChips, lastPayMethod, usePayMethods } from "./PayMethodChips";
 import { PlanByDay } from "./PlanByDay";
+import { badSize, WindowFields, windowPayload, windowRows, type WindowRow } from "./WindowFields";
 
 export type OrderFilter = "" | "today" | "week" | "overdue" | "debt" | "issued_debt" | "unplanned" | "unlinked";
 
@@ -118,6 +121,7 @@ export function OrdersSection({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const me = useMe();
+  const staff = useIsStaff();
   const curSym = currencySymbol();
 
   const [status, setStatus] = usePersistentState("swatch.orders.status", "");
@@ -176,10 +180,18 @@ export function OrdersSection({
   const [unitPrice, setUnitPrice] = useState("");
   const [address, setAddress] = useState("");
   const [assignee, setAssignee] = useState("");
+  const [assigneeRate, setAssigneeRate] = useState("");
+  const [windows, setWindows] = useState<WindowRow[]>([]);
+  const [refunding, setRefunding] = useState(false);
+  const [itemPrices, setItemPrices] = useState<Record<string, string>>({});
+  const [itemQty, setItemQty] = useState<Record<string, string>>({});
+  // Пара «сумма изделий и цена заказа», про которую уже ответили, что разница верная
+  const [keptDiff, setKeptDiff] = useState("");
+  const [askDiff, setAskDiff] = useState(false);
   const [scalePlan, setScalePlan] = useState<boolean | null>(null);
   const unitTyped = useRef(false);
   const [confirmArchive, setConfirmArchive] = useState<AnyRec | null>(null);
-  const [errors, setErrors] = useState<{ client?: string; price?: string; prepay?: string }>({});
+  const [errors, setErrors] = useState<{ client?: string; price?: string; prepay?: string; rate?: string }>({});
 
   const archivedView = status === "archived";
   const listParams = new URLSearchParams({ page_size: "100", sort });
@@ -293,6 +305,12 @@ export function OrdersSection({
     setUnitPrice("");
     setAddress("");
     setAssignee("");
+    setAssigneeRate("");
+    setWindows([]);
+    setItemPrices({});
+    setItemQty({});
+    setKeptDiff("");
+    setAskDiff(false);
     setErrors({});
   };
 
@@ -300,10 +318,10 @@ export function OrdersSection({
     sheetOpen && !editing ? "order" : null,
     {
       clientId, client, contact, description, selectedProjectIds, currentProjectId,
-      orderStatus, deadline, price, prepayment, notes, quantity, unitPrice, address, assignee,
+      orderStatus, deadline, price, prepayment, notes, quantity, unitPrice, address, assignee, assigneeRate, windows, itemPrices, itemQty,
     },
     // Одни галочки изделий не черновик: их ставит и переход «создать заказ» из изделия
-    ![client, contact, description, deadline, price, prepayment, notes, quantity, address, assignee].some((v) => v.trim()),
+    ![client, contact, description, deadline, price, prepayment, notes, quantity, address, assignee].some((v) => v.trim()) && !windows.length,
     (d) => {
       setClientId(d.clientId ?? null);
       setClient(d.client ?? "");
@@ -314,7 +332,7 @@ export function OrdersSection({
         setCurrentProjectId(d.currentProjectId ?? "");
       }
       setOrderStatus(d.orderStatus ?? "new");
-      if (d.notes || d.quantity || d.address || d.assignee || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
+      if (d.notes || d.quantity || d.address || d.assignee || d.windows?.length || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
       setDeadline(d.deadline ?? "");
       setPrice((v) => v || (d.price ?? ""));
       setPrepayment(d.prepayment ?? "");
@@ -324,6 +342,10 @@ export function OrdersSection({
       setUnitPrice(d.unitPrice ?? "");
       setAddress(d.address ?? "");
       setAssignee(d.assignee ?? "");
+      setAssigneeRate(d.assigneeRate ?? "");
+      setWindows(d.windows ?? []);
+      setItemPrices(d.itemPrices ?? {});
+      setItemQty(d.itemQty ?? {});
     },
   );
 
@@ -369,6 +391,8 @@ export function OrdersSection({
 
   useEffect(() => {
     if (!focusOrderId) return;
+    // Оплата могла быть по заказу из архива: там его и показываем
+    void get<AnyRec>(`/api/v1/orders/${focusOrderId}`).then((o) => o.archived && setStatus("archived"), () => {});
     setStatus("");
     setSpecialFilter("");
     setQ("");
@@ -409,6 +433,12 @@ export function OrdersSection({
     setUnitPrice(qty > 1 && o.total_price != null ? String(Math.round((Number(o.total_price) / qty) * 100) / 100) : "");
     setAddress(o.address || "");
     setAssignee(o.assignee || "");
+    setAssigneeRate(o.assignee_rate != null ? String(o.assignee_rate) : "");
+    setWindows(windowRows(o.windows));
+    setItemPrices(Object.fromEntries((o.projects || []).filter((p: AnyRec) => p.price != null).map((p: AnyRec) => [String(p.project_id), String(p.price)])));
+    setItemQty(Object.fromEntries((o.projects || []).filter((p: AnyRec) => p.quantity).map((p: AnyRec) => [String(p.project_id), String(p.quantity)])));
+    setAskDiff(false);
+    setKeptDiff(`${Math.round((o.projects || []).reduce((s: number, p: AnyRec) => s + Number(p.price || 0), 0) * 100) / 100}|${o.total_price}`);
     setScalePlan(null);
     setErrors({});
     setSheetOpen(true);
@@ -416,7 +446,7 @@ export function OrdersSection({
 
   // Выдача, отмена и возврат меняют и изделия, и склад: забытый кеш показывал бы старый статус
   const invalidate = () => {
-    for (const key of ["orders", "orders-all-links", "analytics", "projects", "project", "materials", "material", "shopping", "movements"])
+    for (const key of ["orders", "orders-all-links", "analytics", "projects", "project", "materials", "material", "shopping", "movements", "piecework"])
       qc.invalidateQueries({ queryKey: [key] });
   };
 
@@ -553,6 +583,31 @@ export function OrdersSection({
     else void sendStatus(target, { status: next });
   };
 
+  // Цены изделий: когда они заполнены у всех, цена заказа складывается сама, пока её не поправили руками
+  const priced = selectedProjectIds.length > 1;
+  const itemsSum = (prices: Record<string, string>, ids = selectedProjectIds) => {
+    const all = ids.map((id) => parseDecimal(prices[id] || ""));
+    return ids.length > 1 && all.every((v) => v !== null && v >= 0) ? Math.round(all.reduce<number>((s, v) => s + v!, 0) * 100) / 100 : null;
+  };
+  const itemsTotal = itemsSum(itemPrices);
+  const totalNow = price.trim() ? parseDecimal(price) : null;
+  const diffKey = `${itemsTotal}|${totalNow}`;
+  // Разницу клиент увидит в документах как скидку или доплату, поэтому о ней спрашиваем
+  const diffOpen = itemsTotal !== null && itemsTotal !== totalNow && keptDiff !== diffKey;
+  const setTotal = (sum: number) => {
+    unitTyped.current = false;
+    setPrice(String(sum));
+    setUnitPrice(newQty > 1 ? String(Math.round((sum / newQty) * 100) / 100) : "");
+    setErrors((x) => ({ ...x, price: undefined }));
+  };
+  const changeItemPrice = (pid: string, value: string) => {
+    const next = { ...itemPrices, [pid]: value };
+    setItemPrices(next);
+    setAskDiff(false);
+    const sum = itemsSum(next);
+    if (sum !== null && (!price.trim() || parseDecimal(price) === itemsTotal)) setTotal(sum);
+  };
+
   const oldQty = Number(editing?.quantity || 1);
   const newQty = Math.max(1, Number(quantity) || 1);
   const oldPrice = Number(editing?.total_price || 0);
@@ -572,7 +627,11 @@ export function OrdersSection({
     askArchive({ ...target, fromForm: true, status: orderStatus, balance_due: total === null ? 0 : total - Number(target.prepayment || 0) });
   };
 
-  const submitOrder = (archived?: boolean) => {
+  // Поле с ошибкой может быть за краем длинной формы
+  const showBadField = () =>
+    window.setTimeout(() => document.querySelector('[role="dialog"] [aria-invalid="true"]')?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+
+  const submitOrder = (archived?: boolean, then?: (saved: AnyRec) => void) => {
     const total = price.trim() ? parseDecimal(price) : null;
     const prepay = prepayment.trim() ? parseDecimal(prepayment) : null;
     const next: typeof errors = {};
@@ -580,14 +639,27 @@ export function OrdersSection({
     if (price.trim() && (total === null || total < 0)) next.price = t("orders.badMoney");
     if (prepayment.trim() && (prepay === null || prepay < 0)) next.prepay = t("orders.badMoney");
     else if (total !== null && prepay !== null && prepay > total) next.prepay = t("orders.prepayTooBig");
+    const rate = assignee.trim() && assigneeRate.trim() ? parseDecimal(assigneeRate) : null;
+    const badRate = !!assignee.trim() && !!assigneeRate.trim() && (rate === null || rate < 0);
+    const badNumber = (v: string) => !!v.trim() && !(Number(parseDecimal(v) ?? -1) >= 0);
+    if (badRate) next.rate = t("orders.badMoney");
+    if (badRate || windows.some((w) => badSize(w.width) || badSize(w.height)) || (priced && selectedProjectIds.some((id) => badNumber(itemPrices[id] || "")))) {
+      setMoreOpen(true);
+      if (!badRate) toast(t("Проверьте размеры окон и цены изделий"), "error");
+      setErrors(next);
+      showBadField();
+      return;
+    }
     setErrors(next);
+    if (diffOpen) return setAskDiff(true);
     if (scaling === null) {
       setAskScale(true);
       scaleRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     // Чипы способа уже подсвечены как незаполненные
-    if (Object.keys(next).length || (!editing && prepay && !payMethod)) return;
+    if (Object.keys(next).length) return void showBadField();
+    if (!editing && prepay && !payMethod) return;
     const asksFirst =
       editing &&
       editing.status !== orderStatus &&
@@ -610,7 +682,11 @@ export function OrdersSection({
       ...(archived === undefined ? {} : { archived }),
       address: address.trim(),
       assignee: assignee.trim(),
-    });
+      ...(staff ? {} : { assignee_rate: rate }),
+      windows: windowPayload(windows),
+      project_quantities: Object.fromEntries(selectedProjectIds.map((id) => [id, priced ? Number(itemQty[id]) || null : null])),
+      project_prices: Object.fromEntries(selectedProjectIds.map((id) => [id, priced ? parseDecimal(itemPrices[id] || "") : null])),
+    }, { onSuccess: (saved) => !asksFirst && then?.(saved) });
   };
 
   const isOverdue = (o: AnyRec) => {
@@ -1058,6 +1134,11 @@ export function OrdersSection({
                             .join(", ")}
                         </Typography>
                       )}
+                      {o.windows?.length > 0 && (
+                        <Typography variant="body2" color="text.secondary" className="tap" onClick={() => openEdit(o)} sx={{ mt: 0.25, cursor: "pointer", display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                          {t("Окна")}: {(o.windows as AnyRec[]).map((w) => windowText(w, t("см"))).join(", ")}
+                        </Typography>
+                      )}
                       {o.notes && (
                         <Typography
                           variant="body2"
@@ -1148,7 +1229,7 @@ export function OrdersSection({
                   </Stack>
 
                   {/* Изделие(я) сразу под статусом и сроком */}
-                  {activeOrder && orderProjects.length === 0 && (
+                  {activeOrder && !staff && orderProjects.length === 0 && (
                     <Button
                       size="small"
                       variant="text"
@@ -1177,10 +1258,9 @@ export function OrdersSection({
                         return (
                           <Stack key={p.project_id} direction="row" alignItems="center" spacing={1}>
                             <Box
-                              component="button"
-                              type="button"
-                              className="tap"
-                              onClick={() => void navigate({ to: "/projects/$id", params: { id: p.project_id } })}
+                              {...(staff
+                                ? {}
+                                : { component: "button", type: "button", className: "tap", onClick: () => void navigate({ to: "/projects/$id", params: { id: p.project_id } }) })}
                               sx={{
                                 flex: 1,
                                 minWidth: 0,
@@ -1194,14 +1274,19 @@ export function OrdersSection({
                                 alignItems: "center",
                                 gap: 0.75,
                                 textAlign: "left",
-                                cursor: "pointer",
+                                cursor: staff ? "default" : "pointer",
                               }}
                             >
                               <ContentCutOutlinedIcon sx={{ fontSize: 16, flexShrink: 0, color: "text.secondary" }} />
                               <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
                                 {p.name}
                               </Typography>
-                              {!(several && open) && <ChevronRightIcon sx={{ fontSize: 16, flexShrink: 0, color: "text.secondary" }} />}
+                              {several && p.price != null && (
+                                <Typography variant="body2" color="text.secondary" className="tabular-nums" sx={{ flexShrink: 0 }}>
+                                  {p.quantity > 1 && `${t("{{n}} шт.", { n: num(p.quantity) })}, `}{money(p.price, ordCur)}
+                                </Typography>
+                              )}
+                              {!staff && !(several && open) && <ChevronRightIcon sx={{ fontSize: 16, flexShrink: 0, color: "text.secondary" }} />}
                             </Box>
                             {/* Выбор текущего изделия нужен, только когда их в заказе несколько */}
                             {several && open && p.is_current ? (
@@ -1329,9 +1414,10 @@ export function OrdersSection({
                 : t("orders.profitPlanned"),
             money(o.profit, cur),
           ]);
-        } else if (o.projects?.length && o.status !== "cancelled" && !noPrice) {
+        } else if (!staff && o.projects?.length && o.status !== "cancelled" && !noPrice) {
           rows.push([t("orders.profitPlanned"), t("нет цен материалов")]);
         }
+        if (Number(o.assignee_due) > 0) rows.push([t("Сдельно, {{name}}", { name: o.assignee }), money(o.assignee_due, cur)]);
         return (
           <ResponsiveSheet open onClose={() => setMoneyOrder(null)} title={o.number != null ? `№${o.number}, ${o.client_name}` : o.client_name} maxWidth="xs">
             <Stack spacing={2}>
@@ -1355,27 +1441,71 @@ export function OrdersSection({
                   {payments.map((pay) => (
                     <Stack key={pay.id} direction="row" alignItems="center" spacing={1}>
                       <Typography
-                        component="button"
-                        type="button"
+                        {...(staff
+                          ? {}
+                          : {
+                              component: "button",
+                              type: "button",
+                              "aria-label": t("Изменить способ оплаты"),
+                              onClick: (e: React.MouseEvent<HTMLElement>) => setMethodMenu({ anchor: e.currentTarget, order: o, pay }),
+                            })}
                         variant="body2"
                         color="text.secondary"
-                        aria-label={t("Изменить способ оплаты")}
-                        onClick={(e) => setMethodMenu({ anchor: e.currentTarget, order: o, pay })}
-                        sx={{ flex: 1, minWidth: 0, minHeight: 36, border: 0, p: 0, bgcolor: "transparent", fontFamily: "inherit", textAlign: "left", cursor: "pointer" }}
+                        sx={{ flex: 1, minWidth: 0, minHeight: 36, border: 0, p: 0, bgcolor: "transparent", fontFamily: "inherit", textAlign: "left", cursor: staff ? "default" : "pointer" }}
                       >
-                        {[dateRu(pay.paid_at), payMethods.find(([k]) => k === pay.method)?.[1] || t("Способ не указан").toLocaleLowerCase(), pay.note || (Number(pay.amount) < 0 ? t("Возврат") : "")]
+                        {[dateRu(pay.paid_at), payMethods.find(([k]) => k === pay.method)?.[1] || t("Способ не указан").toLocaleLowerCase(), pay.note || (Number(pay.amount) < 0 ? t("Возврат") : ""), pay.author && t("приём: {{name}}", { name: pay.author })]
                           .filter(Boolean)
                           .join(", ")}
                       </Typography>
                       <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                         {money(pay.amount, cur)}
                       </Typography>
-                      <IconButton size="small" aria-label={t("Удалить оплату")} onClick={() => setDeletePayment({ order: o, pay })}>
-                        <DeleteOutlineIcon fontSize="small" />
-                      </IconButton>
+                      {!staff && (
+                        <IconButton size="small" aria-label={t("Удалить оплату")} onClick={() => setDeletePayment({ order: o, pay })}>
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      )}
                     </Stack>
                   ))}
                 </Stack>
+              )}
+              {!staff && o.price_log?.length > 0 && (
+                <Stack spacing={0.5}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                    {t("Цена менялась")}
+                  </Typography>
+                  {(o.price_log as AnyRec[]).map((x) => (
+                    <Stack key={x.at} direction="row" justifyContent="space-between" spacing={2}>
+                      <Typography variant="body2" color="text.secondary">
+                        {[dateRu(x.at), x.author || t("вы")].join(", ")}
+                      </Typography>
+                      <Typography variant="body2" className="tabular-nums" sx={{ textAlign: "right" }}>
+                        {money(x.old, cur)} → {x.new == null ? t("не указана") : money(x.new, cur)}
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
+              {!staff && o.status === "cancelled" && Number(o.prepayment) > 0 && (
+                <Button
+                  variant="outlined"
+                  fullWidth
+                  disabled={refunding}
+                  onClick={async () => {
+                    setRefunding(true);
+                    try {
+                      setMoneyOrder(await patch<AnyRec>(`/api/v1/orders/${o.id}`, { refund: true }, { silent: true }));
+                      invalidate();
+                      toast(t("Возврат записан"));
+                    } catch (e) {
+                      toastError(e, t("common.error"));
+                    } finally {
+                      setRefunding(false);
+                    }
+                  }}
+                >
+                  {t("Записать возврат {{sum}}", { sum: money(o.prepayment, cur) })}
+                </Button>
               )}
               {canPay && (
                 <>
@@ -1744,6 +1874,23 @@ export function OrdersSection({
         title={repeating ? t("Повтор заказа №{{n}}", { n: editing?.number }) : editing ? t("orders.editOrder") : t("orders.newOrder")}
         footer={
           <Stack spacing={1}>
+            {diffOpen && (
+              <Stack spacing={1} role="status">
+                <Typography variant="body2" color={askDiff ? "error" : undefined}>
+                  {totalNow === null
+                    ? t("По изделиям выходит {{items}}, цена заказа не указана", { items: money(itemsTotal, editing?.currency) })
+                    : t("По изделиям выходит {{items}}, а цена заказа {{total}}", { items: money(itemsTotal, editing?.currency), total: money(totalNow, editing?.currency) })}
+                </Typography>
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" variant="outlined" fullWidth onClick={() => setTotal(itemsTotal!)}>
+                    {t("Поставить {{sum}}", { sum: money(itemsTotal, editing?.currency) })}
+                  </Button>
+                  <Button size="small" variant="text" fullWidth onClick={() => setKeptDiff(diffKey)}>
+                    {totalNow === null ? t("Без цены") : totalNow < itemsTotal! ? t("Это скидка") : t("Это доплата")}
+                  </Button>
+                </Stack>
+              </Stack>
+            )}
             {editing && !repeating && (
               <Button
                 variant="outlined"
@@ -1872,7 +2019,7 @@ export function OrdersSection({
             </>
           )}
 
-          <DetailsToggle label={t("Ещё: количество, адрес, кто шьёт, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+          <DetailsToggle label={t("Ещё: количество, адрес, кто шьёт, окна, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
           <Stack spacing={2}>
           <Stack direction="row" spacing={1.5}>
             <FormControl fullWidth>
@@ -1951,6 +2098,28 @@ export function OrdersSection({
               ))}
             </Stack>
           )}
+          {!staff && assignee.trim() && (
+            <TextField
+              label={t("Сдельно за штуку, {{currency}}", { currency: curSym })}
+              value={assigneeRate}
+              onChange={(e) => {
+                setAssigneeRate(e.target.value);
+                setErrors((x) => ({ ...x, rate: undefined }));
+              }}
+              error={!!errors.rate}
+              helperText={
+                errors.rate ||
+                (Number(parseDecimal(assigneeRate)) > 0
+                  ? t("Всего {{sum}}, войдёт в себестоимость. Часы этой работы в таймер не пишите, иначе она посчитается дважды", {
+                      sum: money(Number(parseDecimal(assigneeRate)) * newQty, editing?.currency),
+                    })
+                  : t("Если платите за изделие, а не за часы"))
+              }
+              slotProps={{ htmlInput: { inputMode: "decimal" } }}
+              fullWidth
+            />
+          )}
+          <WindowFields rows={windows} onChange={setWindows} />
 
           <TextField
             label={t("orders.notes")}
@@ -1966,15 +2135,13 @@ export function OrdersSection({
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
                 {t("orders.projects")}
               </Typography>
-              {editing && !repeating && (
+              {editing && !repeating && !staff && (
                 <Button
                   size="small"
                   variant="text"
-                  onClick={() => {
-                    const target = editing;
-                    setSheetOpen(false);
-                    openCreateProject(target);
-                  }}
+                  disabled={save.isPending}
+                  // Форма закроется, поэтому правки сначала сохраняем
+                  onClick={() => submitOrder(undefined, openCreateProject)}
                 >
                   {t("+ Новое изделие")}
                 </Button>
@@ -1985,7 +2152,7 @@ export function OrdersSection({
             </Typography>
             {selectableProjects.length === 0 ? (
               <Typography variant="body2" color="text.secondary">
-                {t("orders.noProjectsAvailable")}
+                {staff ? t("Изделий пока нет, их заводит владелец мастерской") : t("orders.noProjectsAvailable")}
               </Typography>
             ) : (
               <Stack spacing={0.75}>
@@ -1999,7 +2166,10 @@ export function OrdersSection({
                       direction="row"
                       alignItems="center"
                       spacing={1}
+                      useFlexGap
                       sx={{
+                        // На телефоне цена встаёт строкой ниже, иначе от названия остаётся пара букв
+                        flexWrap: { xs: "wrap", sm: "nowrap" },
                         px: 1,
                         py: 0.5,
                         borderRadius: "12px",
@@ -2019,10 +2189,30 @@ export function OrdersSection({
                           {PROJECT_STATUSES[p.status] || p.status}
                         </Typography>
                       </Box>
+                      {selected && priced && (
+                        <Stack direction="row" spacing={1} sx={{ order: { xs: 1, sm: 0 }, width: { xs: "calc(100% - 50px)", sm: 208 }, ml: { xs: "50px", sm: 0 }, mb: { xs: 0.5, sm: 0 }, flexShrink: 0 }}>
+                          <TextField
+                            size="small"
+                            label={t("Штук")}
+                            value={itemQty[pid] || ""}
+                            onChange={(e) => setItemQty((v) => ({ ...v, [pid]: e.target.value.replace(/\D/g, "").slice(0, 5) }))}
+                            slotProps={{ htmlInput: { inputMode: "numeric", "aria-label": t("Штук: {{name}}", { name: p.name }) } }}
+                            sx={{ width: 72, flexShrink: 0 }}
+                          />
+                          <TextField
+                            size="small"
+                            label={Number(itemQty[pid]) > 1 ? t("За все, {{currency}}", { currency: curSym }) : t("Цена, {{currency}}", { currency: curSym })}
+                            value={itemPrices[pid] || ""}
+                            onChange={(e) => changeItemPrice(pid, e.target.value)}
+                            slotProps={{ htmlInput: { inputMode: "decimal", "aria-label": t("Цена: {{name}}", { name: p.name }) } }}
+                            sx={{ flex: 1, minWidth: 0 }}
+                          />
+                        </Stack>
+                      )}
                       {isCurrent ? (
-                        <Chip size="small" label={t("orders.currentNow")} color="primary" />
+                        <Chip size="small" label={t("orders.currentNow")} color="primary" sx={{ minWidth: 92, flexShrink: 0 }} />
                       ) : selected ? (
-                        <Button size="small" variant="text" onClick={() => setCurrentProjectId(pid)}>
+                        <Button size="small" variant="text" onClick={() => setCurrentProjectId(pid)} sx={{ minWidth: 92, px: 1, flexShrink: 0 }}>
                           {t("orders.makeCurrent")}
                         </Button>
                       ) : null}
@@ -2121,6 +2311,14 @@ export function OrdersSection({
               <ShareOutlinedIcon fontSize="small" />
             </ListItemIcon>
             <ListItemText>{t("Поделиться заказом")}</ListItemText>
+          </MenuItem>
+        )}
+        {orderMenu && (
+          <MenuItem onClick={() => void navigate({ to: "/documents/$id", params: { id: orderMenu.order.id } })}>
+            <ListItemIcon>
+              <DescriptionOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{t("Квитанция, счёт, акт")}</ListItemText>
           </MenuItem>
         )}
         {orderMenu && (

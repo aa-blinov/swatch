@@ -9,12 +9,13 @@ import Typography from "@mui/material/Typography";
 import { useState } from "react";
 
 import type { AnyRec } from "../../lib/api";
-import { parseDecimal } from "../../lib/decimal";
+import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { durationRu, money } from "../../lib/format";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useTranslation } from "../../lib/i18n";
 import { clientPrice } from "../../lib/projectTypes";
 
+// Раньше наценка жила на устройстве: старое значение ещё подхватываем, новое хранит сервер
 const MARKUP = "swatch.price.markup";
 
 export function fromPlanText(labor: boolean, materials: boolean, t: (key: string) => string): string {
@@ -55,31 +56,36 @@ export function PriceCard({
   order,
   canEdit,
   finished,
+  saved,
+  onMarkup,
   onApply,
 }: {
+  /** Наценка изделия, а если её не меняли, последняя по мастерской */
+  saved?: number | null;
+  onMarkup: (markup: number) => void;
   projectId: string;
   cost: AnyRec;
   materials: AnyRec[];
   order: AnyRec | null;
   canEdit: boolean;
   finished: boolean;
-  onApply: (price: number) => void;
+  onApply: (price: number, markup: number) => void;
 }) {
   const { t } = useTranslation();
-  const [markup, setMarkup] = useState(() => localStorage.getItem(`${MARKUP}.${projectId}`) || localStorage.getItem(MARKUP) || "30");
+  const [markup, setMarkup] = useState(() => saved != null ? formatEditableDecimal(saved, 2) : localStorage.getItem(`${MARKUP}.${projectId}`) || localStorage.getItem(MARKUP) || "30");
   const [confirm, setConfirm] = useState(false);
   const planned = Number(cost.planned_total || 0);
   const actual = Number(cost.actual_total || 0);
   const base = planned || actual;
   const price = clientPrice(base, parseDecimal(markup) || 0);
-  const agreed = order?.total_price != null ? Number(order.total_price) : null;
-  // В заказе несколько изделий: цена одного это не цена заказа, прибыль тоже
+  // В заказе несколько изделий: сравниваем с ценой этого изделия, а не всего заказа
   const single = !order || Number(order.projects_count || 1) === 1;
+  const inOrder = single ? order?.total_price : order?.item_price;
+  const agreed = inOrder != null ? Number(inOrder) : null;
   if (base <= 0) return null;
 
   const apply = () => {
-    localStorage.setItem(MARKUP, markup);
-    onApply(price);
+    onApply(price, parseDecimal(markup) || 0);
   };
   const fromPlan = factFromPlanText(cost, finished, t);
   const cheap = finished ? [] : materials.filter((pm) => reservedAbovePlan(pm) > 0).map((pm) => pm.material_name || pm.temp_name);
@@ -105,9 +111,10 @@ export function PriceCard({
             size="small"
             label={t("Наценка")}
             value={markup}
-            onChange={(e) => {
-              setMarkup(e.target.value);
-              localStorage.setItem(`${MARKUP}.${projectId}`, e.target.value);
+            onChange={(e) => setMarkup(e.target.value)}
+            onBlur={() => {
+              const next = parseDecimal(markup);
+              if (next !== null && next >= 0 && next <= 10000 && next !== saved) onMarkup(next);
             }}
             slotProps={{
               htmlInput: { inputMode: "decimal" },
@@ -129,11 +136,11 @@ export function PriceCard({
             {t("Отложенное стоит дороже, чем в плане: {{names}}. Цена для клиента занижена", { names: cheap.join(", ") })}
           </Typography>
         )}
-        {agreed !== null && single && order?.status !== "cancelled" && (
+        {agreed !== null && order?.status !== "cancelled" && (
           <Stack spacing={0.5} sx={{ mt: 2 }}>
-            {row(t("Цена в заказе"), money(agreed, cost.currency))}
+            {row(single ? t("Цена в заказе") : t("Цена изделия в заказе"), money(agreed, cost.currency))}
             {planned > 0 && row(t("Прибыль по плану"), money(agreed - planned, cost.currency))}
-            {Number(order?.quantity) > 1 && row(t("Себестоимость одной штуки"), money((finished ? actual : base) / Number(order?.quantity), cost.currency))}
+            {single && Number(order?.quantity) > 1 && row(t("Себестоимость одной штуки"), money((finished ? actual : base) / Number(order?.quantity), cost.currency))}
             {finished && row(t("Прибыль по факту"), money(agreed - actual, cost.currency))}
             {fromPlan && (
               <Typography variant="caption" color="text.secondary">
@@ -142,15 +149,15 @@ export function PriceCard({
             )}
           </Stack>
         )}
-        {canEdit && single && price !== agreed && !(order && ["issued", "cancelled"].includes(order.status)) && (
+        {canEdit && price !== agreed && !(order && ["issued", "cancelled"].includes(order.status)) && (
           <Button variant="outlined" fullWidth onClick={() => (agreed !== null ? setConfirm(true) : apply())} sx={{ mt: 2 }}>
-            {order ? t("Поставить эту цену в заказ") : t("Создать заказ с этой ценой")}
+            {order ? (single ? t("Поставить эту цену в заказ") : t("Поставить эту цену изделию")) : t("Создать заказ с этой ценой")}
           </Button>
         )}
         <ConfirmDialog
           open={confirm}
           destructive={false}
-          title={t("Изменить цену заказа?")}
+          title={single ? t("Изменить цену заказа?") : t("Изменить цену изделия?")}
           text={t("Сейчас {{old}}, станет {{next}}.", { old: money(agreed, cost.currency), next: money(price, cost.currency) })}
           confirmLabel={t("Изменить")}
           onCancel={() => setConfirm(false)}

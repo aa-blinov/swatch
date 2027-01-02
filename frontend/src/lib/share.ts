@@ -3,6 +3,7 @@ import type { AnyRec } from "./api";
 import { ORDER_STATUSES, UNITS, dateRu, money, num, visitWhen } from "./format";
 import { toast } from "./hooks";
 import i18n from "./i18n";
+import { windowText } from "./orderDocument";
 
 export function normalizePhoneDigits(raw: string): string | null {
   const value = (raw || "").trim();
@@ -68,6 +69,7 @@ export function buildOrderShareText(order: AnyRec, currency = "KZT"): string {
   if (order.description) lines.push(String(order.description));
   if (Number(order.quantity) > 1) lines.push(`Количество: ${order.quantity} шт.`);
   if (order.address) lines.push(`Адрес: ${order.address}`);
+  if (order.windows?.length) lines.push(`Окна: ${(order.windows as AnyRec[]).map((w) => windowText(w, "см")).join(", ")}`);
   const projs: AnyRec[] = order.projects || [];
   if (projs.length > 0) {
     lines.push(`Изделия: ${projs.map((p) => p.name).join(", ")}`);

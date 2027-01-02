@@ -955,7 +955,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
               <Stack direction="row" spacing={1} sx={{ mt: 1.25 }} alignItems="flex-start">
                 <TextField
                   size="small"
-                  label={t("Новая часть, см")}
+                  label={t("Новая часть, м")}
                   value={splitCm}
                   onChange={(e) => {
                     setSplitCm(e.target.value);
@@ -970,7 +970,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   variant="contained"
                   size="small"
                   onClick={async () => {
-                    const mm = cmToMm(splitCm);
+                    const mm = metersToMm(splitCm);
                     if (!mm) {
                       setSplitError(t("Укажите длину"));
                       return;

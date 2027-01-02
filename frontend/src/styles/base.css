@@ -385,3 +385,16 @@ button,
 html[data-kb] .hide-on-keyboard {
   display: none;
 }
+
+/* Поля листа для квитанций, счетов и актов */
+@page {
+  margin: 15mm;
+}
+
+/* Фон страницы на бумаге лишний, даже если в печати включили фон */
+@media print {
+  html,
+  body {
+    background: none !important;
+  }
+}

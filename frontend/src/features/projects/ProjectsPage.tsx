@@ -52,7 +52,7 @@ import { ALLOWED_PROJECT_TRANSITIONS, PROJECT_STATUSES, UNITS, dateRu, durationR
 import { DEFAULT_PROJECT_TYPES, guessProjectType } from "../../lib/projectTypes";
 import type { OrderFilter } from "./OrdersSection";
 import { useDraft } from "../../lib/useDraft";
-import { toast, toastError, useMe, usePersistentState } from "../../lib/hooks";
+import { toast, toastError, useIsStaff, useMe, usePersistentState } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { apiUrl } from "../../platform";
@@ -84,8 +84,9 @@ export function ProjectsPage() {
     "swatch.projects.tab",
     search.tab === "orders" ? "orders" : "projects",
   );
+  const staff = useIsStaff();
   const activeTab: "projects" | "orders" =
-    search.tab === "orders" || search.add === "order" || search.orderId || search.filter
+    staff || search.tab === "orders" || search.add === "order" || search.orderId || search.filter
       ? "orders"
       : search.tab === "projects" || search.add === "project"
         ? "projects"
@@ -130,7 +131,8 @@ export function ProjectsPage() {
     if (search.orderId) {
       setFocusOrderId(search.orderId);
       setOrderFilter("");
-      void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true });
+      // resetScroll: иначе роутер вернёт наверх и оборвёт прокрутку к заказу
+      void navigate({ to: "/projects", search: { tab: "orders" } as never, replace: true, resetScroll: false });
     } else if (search.add === "order") {
       setPreselectProjectId(search.projectId || undefined);
       setPreselectPrice(String(search.price ?? ""));

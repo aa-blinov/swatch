@@ -856,7 +856,7 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
             order_fields = [
                 "client_id", "client_name", "contact", "description", "project_id", "project_ids",
                 "current_project_id", "status", "deadline", "total_price", "prepayment", "currency", "notes", "archived",
-                "quantity", "address", "assignee",
+                "quantity", "address", "assignee", "assignee_rate", "windows", "project_prices", "project_quantities",
             ]
             if act == "create":
                 return _text_result(await c.post_json("/orders", _pick(a, order_fields)))

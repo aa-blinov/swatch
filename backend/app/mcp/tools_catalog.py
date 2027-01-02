@@ -541,6 +541,11 @@ TOOLS: list[dict[str, Any]] = [
             "quantity": {"type": "integer", "description": "Number of items, total_price is for all of them"},
             "address": _nullable({"type": "string"}),
             "assignee": _nullable({"type": "string", "description": "Who sews the order"}),
+            "assignee_rate": _nullable({"type": "number", "description": "Piecework pay per item, counted as an expense"}),
+            "windows": {"type": "array", "description": "Window sizes in cm for curtain orders; replaces the whole list", "items": {
+                "type": "object", "properties": {"name": {"type": "string"}, "width": {"type": "number"}, "height": {"type": "number"}}}},
+            "project_prices": {"type": "object", "description": "Price of each linked project for all its pieces: {project_id: price or null}"},
+            "project_quantities": {"type": "object", "description": "Pieces of each linked project: {project_id: integer or null}"},
             "add_payment": {"type": "number", "description": "On update, adds this amount to current prepayment"},
             "currency": {"type": "string"},
             "notes": _nullable({"type": "string"}),

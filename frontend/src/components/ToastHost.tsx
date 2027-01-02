@@ -1,5 +1,7 @@
+import CloseIcon from "@mui/icons-material/Close";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import Paper from "@mui/material/Paper";
 import Snackbar from "@mui/material/Snackbar";
 import Typography from "@mui/material/Typography";
@@ -7,6 +9,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useEffect, useRef, useState } from "react";
 
+import { useTranslation } from "../lib/i18n";
 import type { ToastKind, ToastOptions } from "../lib/hooks";
 
 interface ToastItem {
@@ -22,6 +25,7 @@ interface ToastItem {
 type ToastDetail = string | ({ message: string; kind?: ToastKind } & Omit<ToastOptions, "kind">);
 
 export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
+  const { t } = useTranslation();
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const [queue, setQueue] = useState<ToastItem[]>([]);
@@ -153,6 +157,11 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
             >
               {current.actionLabel}
             </Button>
+            {calm && (
+              <IconButton size="small" color="inherit" aria-label={t("common.close")} onClick={closeCurrent} sx={{ ml: -1, mr: -1 }}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            )}
           </Paper>
         ) : (
           <Alert

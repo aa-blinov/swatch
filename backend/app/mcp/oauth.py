@@ -153,7 +153,7 @@ def _session_user_from_cookie(request: Request, db: Session) -> User | None:
     if not row:
         return None
     sess, user = row
-    if aware(sess.expires_at) < datetime.now(UTC):
+    if aware(sess.expires_at) < datetime.now(UTC) or user.owner_id:
         return None
     return user
 

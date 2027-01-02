@@ -86,6 +86,7 @@ import {
   unitFor,
 } from "../../lib/format";
 import { DEFAULT_PROJECT_TYPES } from "../../lib/projectTypes";
+import { TakePreview } from "./TakePreview";
 import { PriceCard, factFromPlanText, fromPlanText, reservedAbovePlan } from "./PriceCard";
 import { toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
@@ -2235,16 +2236,26 @@ export function ProjectDetailPage({ id }: { id: string }) {
             canEdit={!p.order?.archived}
             finished={finished}
             materials={p.materials || []}
-            onApply={async (price) => {
+            saved={p.markup ?? me.data?.settings?.markup}
+            onMarkup={(markup) =>
+              void patch(`/api/v1/projects/${id}`, { markup }, { silent: true }).then(
+                () => qc.invalidateQueries({ queryKey: ["project", id] }),
+                (e) => toastError(e, t("common.error")),
+              )
+            }
+            onApply={async (price, markup) => {
+              // С этой же наценкой откроется следующее изделие, на любом устройстве
+              void patch("/api/v1/settings", { markup }, { silent: true }).then(() => qc.invalidateQueries({ queryKey: ["me"] }), () => {});
               if (!p.order) {
                 void navigate({ to: "/projects", search: { tab: "orders", add: "order", projectId: id, price: String(price) } as never });
                 return;
               }
               try {
-                await patch(`/api/v1/orders/${p.order.id}`, { total_price: String(price) });
+                const single = Number(p.order.projects_count || 1) === 1;
+                await patch(`/api/v1/orders/${p.order.id}`, single ? { total_price: String(price) } : { project_prices: { [id]: String(price) } });
                 invalidate();
                 qc.invalidateQueries({ queryKey: ["orders"] });
-                toast(t("Цена заказа обновлена"));
+                toast(single ? t("Цена заказа обновлена") : t("Цена изделия записана, проверьте сумму заказа"));
               } catch (e) {
                 toastError(e, t("common.error"));
               }
@@ -2270,7 +2281,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       divider={i < visibleExpenses.length - 1}
                       disableGutters
                       secondaryAction={
-                        canEdit ? (
+                        canEdit && !ex.order_id ? (
                           <IconButton
                             size="small"
                             color="default"
@@ -2294,7 +2305,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     >
                       <ListItemText
                         primary={ex.name}
-                        secondary={money(ex.amount, ex.currency)}
+                        secondary={ex.order_id ? `${money(ex.amount, ex.currency)}, ${t("меняется в заказе")}` : money(ex.amount, ex.currency)}
                         slotProps={{ secondary: { className: "tabular-nums" } }}
                       />
                     </ListItem>
@@ -2869,6 +2880,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </FormControl>
                 )}
               </>
+            )}
+            {rowAction.kind !== "plan" && rowAction.pm.material_id && !rowBatchId && !rowCutId && (
+              <TakePreview
+                materialId={rowAction.pm.material_id}
+                projectId={rowAction.kind === "consume" ? id : undefined}
+                qty={rowQty}
+                unit={rowAction.pm.unit}
+              />
             )}
           </Stack>
         )}

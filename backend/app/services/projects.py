@@ -132,6 +132,21 @@ def refresh_cost_snapshot_if_completed(
     return snap
 
 
+def release_surplus(db: Session, project: Project, pm) -> None:
+    """Отложено больше, чем нужно по плану: лишнее возвращаем на склад, иначе при выдаче спишется прежний объём."""
+    used = db.scalar(select(func.coalesce(func.sum(MaterialConsumption.actual_qty), 0)).where(
+        MaterialConsumption.project_material_id == pm.id))
+    need = max(Decimal(0), Decimal(pm.planned_qty) - Decimal(used))
+    for res in active_reservations(db, project.user_id, project.id):
+        if res.project_material_id != pm.id:
+            continue
+        if need <= 0:
+            release_reservation(db, res)
+        res.qty = min(Decimal(res.qty), need) if need > 0 else res.qty
+        need = max(Decimal(0), need - Decimal(res.qty))
+    db.flush()
+
+
 def scale_plan(db: Session, project: Project, factor: Decimal) -> None:
     """Штук в заказе стало больше или меньше: ткань и часы изделия меняем во столько же раз."""
     from app.database.models import ProjectMaterial
@@ -139,18 +154,7 @@ def scale_plan(db: Session, project: Project, factor: Decimal) -> None:
         return
     for pm in db.execute(select(ProjectMaterial).where(ProjectMaterial.project_id == project.id)).scalars().all():
         pm.planned_qty = (Decimal(pm.planned_qty or 0) * factor).quantize(Decimal("0.01"))
-        # Лишнее отложенное возвращаем на склад, иначе при выдаче спишется прежний объём
-        used = db.scalar(select(func.coalesce(func.sum(MaterialConsumption.actual_qty), 0)).where(
-            MaterialConsumption.project_material_id == pm.id))
-        need = max(Decimal(0), pm.planned_qty - Decimal(used))
-        for res in active_reservations(db, project.user_id, project.id):
-            if res.project_material_id != pm.id:
-                continue
-            if need <= 0:
-                release_reservation(db, res)
-            res.qty = min(Decimal(res.qty), need) if need > 0 else res.qty
-            need = max(Decimal(0), need - Decimal(res.qty))
-        db.flush()
+        release_surplus(db, project, pm)
         price_plan_by_stock(db, pm, copied=True)
     if project.planned_duration_seconds:
         project.planned_duration_seconds = round(project.planned_duration_seconds * factor)
@@ -162,7 +166,7 @@ def duplicate_project(db: Session, *, user_id, project: Project) -> Project:
         user_id=user_id, name=f"{project.name} (копия)", project_type=project.project_type,
         size=project.size, description=project.description, status="idea",
         tags=list(project.tags or []), notes=project.notes,
-        hourly_rate=project.hourly_rate,
+        hourly_rate=project.hourly_rate, markup=project.markup,
         planned_duration_seconds=project.planned_duration_seconds,
         primary_media_id=project.primary_media_id)
     db.add(new)

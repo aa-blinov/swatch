@@ -70,7 +70,7 @@ import { attachFiles } from "../../lib/attach";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
-import { toast, toastError, useCategories, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
+import { toast, toastError, useCategories, useIsStaff, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { DetailsToggle } from "../../components/DetailsToggle";
 import { clearDrafts } from "../../lib/draftStore";
@@ -86,6 +86,8 @@ import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { PinterestIntegrationPanel } from "../collections/PinterestIntegrationPanel";
 import { McpIntegrationPanel } from "./McpIntegrationPanel";
+import { PieceworkCard } from "./PieceworkCard";
+import { StaffPanel } from "./StaffPanel";
 import { PatternDetailSheet } from "../patterns/PatternDetailSheet";
 import { PatternFormSheet } from "../patterns/PatternFormSheet";
 import { buildShoppingShareText, relativeDaysLabel, shareOrCopy, shareOrDownloadBackup } from "../../lib/share";
@@ -273,6 +275,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [showDetails, setShowDetails] = useState(false);
+  const [payFilter, setPayFilter] = useState<string | null>(null);
 
   const analyticsUrl =
     period === "custom" && customFrom && customTo
@@ -409,7 +412,11 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           const hasFact = a.orders.profit_fact != null;
           const hasPlan = a.orders.profit_planned != null;
           const byMethod: Record<string, number> = a.orders.paid_by_method || {};
-          const payments: AnyRec[] = a.orders.payments || [];
+          const allPayments: AnyRec[] = a.orders.payments || [];
+          const payKinds = [...payMethods, ["", t("Способ не указан")]].filter(([k]) => allPayments.some((x) => (x.method || "") === k));
+          // За другой период такого способа может не быть, тогда показываем всё
+          const payKind = payKinds.some(([k]) => k === payFilter) ? payFilter : null;
+          const payments = allPayments.filter((x) => payKind === null || (x.method || "") === payKind).slice(0, 100);
           const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
           const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
           const unplanned = Number(a.orders.unplanned_active_orders || 0);
@@ -533,21 +540,46 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                           <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{value}</Typography>
                         </Stack>
                       ))}
-                      {payments.length > 0 && (
+                      {allPayments.length > 0 && (
                         <>
                           <Typography variant="subtitle2" sx={{ fontWeight: 600, pt: 1 }}>{t("Оплаты за период")}</Typography>
+                          {payKinds.length > 1 && (
+                            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                              {[[null, t("Все")] as const, ...payKinds.map(([k, label]) => [k, label] as const)].map(([k, label]) => (
+                                <Chip
+                                  key={k ?? "all"}
+                                  size="small"
+                                  clickable
+                                  label={label}
+                                  aria-pressed={payKind === k}
+                                  color={payKind === k ? "primary" : "default"}
+                                  onClick={() => setPayFilter(k)}
+                                />
+                              ))}
+                            </Stack>
+                          )}
                           {payments.map((pay) => (
-                            <Stack key={pay.id} direction="row" justifyContent="space-between" spacing={2}>
+                            <Box
+                              key={pay.id}
+                              component="button"
+                              type="button"
+                              onClick={() => void navigate({ to: "/projects", search: { tab: "orders", orderId: pay.order_id } as never })}
+                              sx={{
+                                border: 0, p: 0, minHeight: 32, width: "100%", bgcolor: "transparent", color: "inherit", fontFamily: "inherit", textAlign: "left", cursor: "pointer",
+                                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2, "&:hover": { textDecoration: "underline" },
+                              }}
+                            >
                               <Typography variant="caption" color="text.secondary">
                                 {[
                                   dateRu(pay.paid_at),
                                   `${pay.client_name}${pay.number != null ? ` №${pay.number}` : ""}`,
                                   Number(pay.amount) < 0 ? t("возврат") : "",
                                   (payMethods.find(([k]) => k === pay.method)?.[1] ?? t("Способ не указан")).toLocaleLowerCase(),
+                                  pay.author && t("приём: {{name}}", { name: pay.author }),
                                 ].filter(Boolean).join(", ")}
                               </Typography>
                               <Typography variant="caption" className="tabular-nums" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{money(pay.amount, a.currency)}</Typography>
-                            </Stack>
+                            </Box>
                           ))}
                           {payments.length === 100 && (
                             <Typography variant="caption" color="text.secondary">{t("Показаны последние 100, все оплаты есть в экспорте таблиц")}</Typography>
@@ -673,6 +705,10 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
             </Grid>
           );
         })()}
+
+        <Grid size={{ xs: 12 }} sx={{ "&:empty": { display: "none" } }}>
+          <PieceworkCard />
+        </Grid>
 
         {showRest && (<>
         <Grid size={{ xs: 12, md: 6 }}>
@@ -2333,6 +2369,17 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
         </AccordionDetails>
       </Accordion>
 
+      <Accordion slotProps={{ transition: { unmountOnExit: true } }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {t("Помощники")}
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <StaffPanel />
+        </AccordionDetails>
+      </Accordion>
+
       {/* Справочники свёрнуты в чистые аккордеоны, категории в порядке дерева! */}
       <Accordion>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
@@ -2587,6 +2634,7 @@ export function ProfilePage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { tab?: string; fromProject?: string };
   const me = useMe();
+  const staff = useIsStaff();
 
   const validTab = (v?: string) => {
     const idx = TABS.findIndex(([k]) => k === v);
@@ -2628,6 +2676,35 @@ export function ProfilePage() {
   });
 
   const activeKey = TABS[tabIdx]?.[0] || "stats";
+
+  if (staff) {
+    return (
+      <Stack spacing={2.5} sx={{ maxWidth: 480 }}>
+        <Box>
+          <Typography variant="h1">{t("Профиль")}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {me.data?.display_name || me.data?.username}
+          </Typography>
+        </Box>
+        <Typography variant="body2">{t("Вам открыты заказы, клиенты и приём оплаты. Остальное, в том числе новый пароль, у владельца мастерской.")}</Typography>
+        <FormControl fullWidth>
+          <InputLabel id="staff-lang-label">{t("settings.language")}</InputLabel>
+          <Select
+            labelId="staff-lang-label"
+            label={t("settings.language")}
+            value={i18n.language.startsWith("ru") ? "ru" : "en"}
+            onChange={(e) => changeLanguage(String(e.target.value))}
+          >
+            <MenuItem value="ru">Русский</MenuItem>
+            <MenuItem value="en">English</MenuItem>
+          </Select>
+        </FormControl>
+        <Button variant="outlined" startIcon={<LogoutOutlinedIcon />} onClick={() => logout.mutate()} sx={{ alignSelf: "flex-start" }}>
+          {t("Выйти")}
+        </Button>
+      </Stack>
+    );
+  }
 
   return (
     <Box>

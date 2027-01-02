@@ -29,7 +29,10 @@ const loaders = {
   orders: () => import("../features/projects/OrdersSection"),
   projectDetail: () => import("../features/projects/ProjectDetailPage"),
   profile: () => import("../features/profile/ProfilePage"),
+  document: () => import("../features/projects/OrderDocument"),
 };
+
+const isStaff = () => queryClient.getQueryData<{ role?: string }>(["me"])?.role === "staff";
 
 export function preloadRouteChunk(target: string) {
   if (target === "/") {
@@ -126,6 +129,7 @@ export function prefetchRoute(target: string) {
     });
   } else if (target === "/profile") {
     void loaders.profile();
+    if (isStaff()) return;
     void queryClient.prefetchQuery({
       queryKey: ["analytics", "/api/v1/analytics?period=month"],
       queryFn: () => get("/api/v1/analytics?period=month"),
@@ -139,6 +143,7 @@ export function scheduleIdlePrefetch() {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     const path = window.location.pathname;
     const isOrdersTab = path === "/projects" && new URLSearchParams(window.location.search).get("tab") === "orders";
+    if (isStaff()) return prefetchRoute("/orders");
     if (path !== "/collections") prefetchRoute("/collections");
     if (path !== "/projects" || isOrdersTab) prefetchRoute("/projects");
     if (!isOrdersTab) prefetchRoute("/orders");
@@ -190,6 +195,13 @@ function startOnOrders({ location, preload }: { location: { pathname: string; se
   }
 }
 
+/** Помощнику открыты заказы и профиль, остальное сервер всё равно не отдаст. */
+function keepStaffOnOrders({ location }: { location: { pathname: string } }) {
+  if (isStaff() && !["/projects", "/profile"].includes(location.pathname)) {
+    throw redirect({ to: "/projects", search: { tab: "orders" } as never, replace: true });
+  }
+}
+
 const rootRoute = createRootRoute();
 
 const layoutRoute = createRoute({
@@ -197,6 +209,7 @@ const layoutRoute = createRoute({
   id: "app",
   beforeLoad: async (ctx) => {
     await requireAuth();
+    keepStaffOnOrders(ctx);
     startOnOrders(ctx);
   },
   component: AppShell,
@@ -261,8 +274,17 @@ const profileRoute = createRoute({
   component: lazyRouteComponent(loaders.profile, "ProfilePage"),
 });
 
+// Вне общей оболочки: на лист не должны попасть меню и шапка
+const documentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/documents/$id",
+  beforeLoad: requireAuth,
+  component: lazyRouteComponent(loaders.document, "OrderDocument"),
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  documentRoute,
   layoutRoute.addChildren([
     materialsRoute,
     materialRoute,

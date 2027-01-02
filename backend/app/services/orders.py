@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import err
-from app.database.models import Order, OrderPayment, OrderProject, Project
+from app.database.models import Order, OrderPayment, OrderProject, Project, ProjectExpense
 from app.services.inventory import aware
 
 ACTIVE = ("new", "confirmed", "waiting_materials", "in_work", "ready")
@@ -30,14 +30,48 @@ def is_overdue(o: Order, now: datetime | None = None) -> bool:
 
 
 def add_payment(db: Session, o: Order, amount: Decimal, *, method="", note="", paid_at=None) -> None:
+    staff = db.info.get("staff")
+    if staff and amount < 0:
+        raise err("owner_only", "Возврат оформляет владелец мастерской", 403)
     paid = Decimal(o.prepayment or 0) + amount
     if paid < 0:
         raise err("invalid_payment", "Вернуть можно не больше, чем оплачено", 400)
     if amount > 0 and o.total_price is not None and paid > Decimal(o.total_price):
         raise err("prepayment_exceeds_price", "Сумма больше остатка по заказу", 400)
     db.add(OrderPayment(user_id=o.user_id, order_id=o.id, amount=amount, method=method, note=note,
+                        author=(staff.display_name or staff.username) if staff else "",
                         paid_at=paid_at or datetime.now(UTC)))
     o.prepayment = paid
+
+
+def piecework_due(o: Order) -> Decimal:
+    """Сколько положено швее. За отменённый заказ остаётся только то, что уже отдали."""
+    if o.status == "cancelled":
+        return Decimal(o.assignee_paid or 0)
+    return Decimal(o.assignee_rate or 0) * (o.quantity or 1) if o.assignee else Decimal(0)
+
+
+def sync_piecework(db: Session, o: Order) -> list[Project]:
+    """Сдельная оплата это расход изделий заказа, иначе прибыль завышена. Делим по числу штук, остаток последнему."""
+    db.flush()
+    rows = db.execute(select(Project, OrderProject.quantity).join(OrderProject, OrderProject.project_id == Project.id).where(
+        OrderProject.order_id == o.id).order_by(OrderProject.sort_order)).all()
+    pieces = sum(n or 1 for _, n in rows)
+    old = {e.project_id: e for e in db.execute(select(ProjectExpense).where(ProjectExpense.order_id == o.id)).scalars().all()}
+    due = piecework_due(o)
+    left = due
+    touched = {pid for pid in old}
+    for i, (p, n) in enumerate(rows if due > 0 else []):
+        amount = left if i == len(rows) - 1 else (due * (n or 1) / pieces).quantize(Decimal("0.01"))
+        left -= amount
+        e = old.pop(p.id, None) or ProjectExpense(user_id=o.user_id, project_id=p.id, order_id=o.id, name="", amount=0)
+        e.name, e.amount, e.currency, e.archived = f"Сдельная оплата: {o.assignee}"[:200], amount, o.currency, False
+        db.add(e)
+        touched.add(p.id)
+    for e in old.values():
+        db.delete(e)
+    db.flush()
+    return [p for pid in touched if (p := db.get(Project, pid))]
 
 
 def next_number(db: Session, user_id) -> int:

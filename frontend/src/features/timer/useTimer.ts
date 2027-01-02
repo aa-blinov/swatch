@@ -11,6 +11,7 @@ import {
   saveLocalTimer,
   syncOutbox,
 } from "../../lib/offline";
+import { useIsStaff } from "../../lib/hooks";
 import { elapsedSeconds, type TimerSnapshot } from "../../lib/timer";
 
 export function useNowTicking(active: boolean): number {
@@ -25,6 +26,7 @@ export function useNowTicking(active: boolean): number {
 
 export function useActiveSession() {
   const qc = useQueryClient();
+  const staff = useIsStaff();
   const server = useQuery({
     queryKey: ["active-session"],
     queryFn: () =>
@@ -32,6 +34,7 @@ export function useActiveSession() {
         (d) => (d.active_session ?? null) as TimerSnapshot | null,
         () => get<TimerSnapshot | null>("/api/v1/work-sessions/active"),
       ),
+    enabled: !staff,
     refetchInterval: 30000,
     retry: false,
   });

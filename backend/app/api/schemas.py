@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -50,6 +50,30 @@ class SettingsPatch(BaseModel):
     long_session_warn_hours: int | None = None
     onboarding_done: bool | None = None
     work_mode: str | None = None
+    requisites: str | None = Field(default=None, max_length=1000)
+    markup: Decimal | None = Field(default=None, ge=0, le=10000)
+
+
+class StaffIn(BaseModel):
+    username: str = Field(max_length=64)
+    password: str
+    display_name: str = Field(default="", max_length=120)
+
+
+class StaffPatch(BaseModel):
+    password: str | None = None
+    display_name: str | None = Field(default=None, max_length=120)
+
+
+class WindowIn(BaseModel):
+    name: str = Field(default="", max_length=80)
+    width: float | None = Field(default=None, gt=0, le=100000)
+    height: float | None = Field(default=None, gt=0, le=100000)
+
+
+class PieceworkPayIn(BaseModel):
+    order_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    undo: bool = False
 
 
 class NameIn(BaseModel):
@@ -167,6 +191,7 @@ class ProjectPatch(BaseModel):
     notes: str | None = None
     hourly_rate: Decimal | None = None
     planned_duration_seconds: int | None = None
+    markup: Decimal | None = Field(default=None, ge=0, le=10000)
     primary_media_id: str | None = None
     archived: bool | None = None
 
@@ -342,6 +367,7 @@ class ClientPatch(BaseModel):
     contact: str | None = None
     measurements: dict[str, Any] | None = None
     notes: str | None = None
+    requisites: str | None = Field(default=None, max_length=1000)
     archived: bool | None = None
 
 
@@ -401,6 +427,11 @@ class OrderIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=100000)
     address: str = Field(default="", max_length=300)
     assignee: str = Field(default="", max_length=120)
+    assignee_rate: Decimal | None = Field(default=None, ge=0)
+    windows: list[WindowIn] = Field(default_factory=list, max_length=50)
+    # Цена каждого изделия, ключ: его id. Сумма с ценой заказа может не совпадать: бывает скидка или доставка
+    project_prices: dict[uuid.UUID, Annotated[Decimal, Field(ge=0)] | None] = Field(default_factory=dict)
+    project_quantities: dict[uuid.UUID, Annotated[int, Field(ge=1, le=100000)] | None] = Field(default_factory=dict)
     archived: bool | None = None
     payment_method: PayMethod = ""
 
@@ -422,8 +453,12 @@ class OrderPatch(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=100000)
     address: str | None = Field(default=None, max_length=300)
     assignee: str | None = Field(default=None, max_length=120)
+    assignee_rate: Decimal | None = Field(default=None, ge=0)
+    windows: list[WindowIn] | None = Field(default=None, max_length=50)
+    project_prices: dict[uuid.UUID, Annotated[Decimal, Field(ge=0)] | None] = Field(default_factory=dict)
+    project_quantities: dict[uuid.UUID, Annotated[int, Field(ge=1, le=100000)] | None] = Field(default_factory=dict)
     archived: bool | None = None
-    # Только вместе со status=cancelled
+    # Для отменённого заказа: сразу при отмене или позже
     refund: bool = False
     cancel_projects: bool = False
     # Только вместе со status=issued: завершить изделия и списать отложенное под них
