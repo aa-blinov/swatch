@@ -705,7 +705,7 @@ export function AppShell() {
             <Paper
               sx={{
                 mb: 2,
-                px: 1.75,
+                px: 1.5,
                 py: 1.25,
                 borderRadius: "16px",
                 bgcolor: theme.md3.primaryContainer,
@@ -869,7 +869,7 @@ export function AppShell() {
                 {localPending ? ` — ${t("timer.offlineSuffix")}` : ""}
               </Typography>
             </Box>
-            <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700, flexShrink: 0 }}>
+            <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 600, flexShrink: 0 }}>
               <LiveSessionClock session={session} />
             </Typography>
           </Box>

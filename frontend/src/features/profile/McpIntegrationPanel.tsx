@@ -112,7 +112,7 @@ function CopyBox({
               flex: 1,
               minWidth: 0,
               fontFamily: monospace ? monoFont : "inherit",
-              fontSize: monospace ? "0.8125rem" : "0.875rem",
+              fontSize: "0.875rem",
               overflowWrap: "anywhere",
             }}
           >
@@ -158,13 +158,13 @@ function StepRow({
           borderRadius: "50%",
           bgcolor: theme.md3.primaryContainer,
           color: theme.md3.onPrimaryContainer,
-          fontWeight: 700,
+          fontWeight: 600,
           fontSize: "0.75rem",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          mt: 0.15,
+          mt: 0.25,
         }}
       >
         {number}
@@ -296,7 +296,7 @@ export function McpIntegrationPanel() {
                 borderRadius: 999,
                 px: 1,
                 fontWeight: active ? 600 : 500,
-                fontSize: "0.8125rem",
+                fontSize: "0.875rem",
                 lineHeight: 1.2,
                 textTransform: "none",
                 bgcolor: active ? theme.palette.background.paper : "transparent",

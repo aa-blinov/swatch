@@ -147,7 +147,7 @@ export function LoginPage() {
   const flatToggleSx = {
     bgcolor: theme.md3.surfaceContainer,
     borderRadius: 999,
-    p: 0.35,
+    p: 0.5,
     border: 0,
     boxShadow: "none",
     "& .MuiToggleButtonGroup-grouped": {
@@ -221,8 +221,6 @@ export function LoginPage() {
           <Typography
             variant="h1"
             sx={{
-              fontSize: "clamp(1.18rem, 4.6vw, 1.45rem)",
-              lineHeight: 1.2,
               whiteSpace: { sm: "nowrap" },
             }}
           >
@@ -232,7 +230,7 @@ export function LoginPage() {
 
         {state.isPending ? (
           <Stack
-            spacing={1.75}
+            spacing={2}
             sx={{ flex: { xs: 1, sm: "0 0 auto" }, minHeight: 248 }}
           >
             <Skeleton variant="rounded" height={40} sx={{ borderRadius: 999 }} />
@@ -532,7 +530,7 @@ export function LoginPage() {
                     fullWidth
                     disableElevation
                     disabled={submit.isPending || (effectiveMode === "reset-request" && !resetEnabled)}
-                    sx={{ minHeight: { xs: 50, sm: 48 }, fontSize: "0.95rem", fontWeight: 600 }}
+                    sx={{ minHeight: { xs: 50, sm: 48 } }}
                   >
                     {submit.isPending
                       ? t("login.checking")

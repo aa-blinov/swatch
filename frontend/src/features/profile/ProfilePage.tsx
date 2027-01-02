@@ -120,7 +120,7 @@ function KpiItem({
 }) {
   return (
     <Box>
-      <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+      <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
         {value}
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
@@ -145,7 +145,7 @@ function KpiItem({
               border: 0,
               bgcolor: "transparent",
               p: 0,
-              mt: 0.15,
+              mt: 0.25,
               fontFamily: "inherit",
               color: "error.main",
               fontWeight: 600,
@@ -194,7 +194,7 @@ function PurchasesBarChart({
         }}
       >
         {ticks.map((tick) => (
-          <Typography key={tick} variant="caption" color="text.secondary" className="tabular-nums" sx={{ fontSize: "0.72rem", lineHeight: 1 }}>
+          <Typography key={tick} variant="caption" color="text.secondary" className="tabular-nums" sx={{ lineHeight: 1 }}>
             {fmtTick(tick)}
           </Typography>
         ))}
@@ -247,7 +247,7 @@ function PurchasesBarChart({
         </Box>
         <Box sx={{ display: "flex", justifyContent: "space-around", gap: 1.5, px: 1, pt: 1, height: 24 }}>
           {data.map((d) => (
-            <Typography key={d.month} variant="caption" color="text.secondary" noWrap sx={{ flex: 1, maxWidth: 44, textAlign: "center", fontSize: "0.72rem" }}>
+            <Typography key={d.month} variant="caption" color="text.secondary" noWrap sx={{ flex: 1, maxWidth: 44, textAlign: "center" }}>
               {d.month}
             </Typography>
           ))}
@@ -418,9 +418,9 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           return (
             <Grid size={{ xs: 12 }}>
               <Card>
-                <CardContent sx={{ p: 2.5 }}>
+                <CardContent>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                    <Typography variant="h3">
                       {t("Главное")}
                     </Typography>
                     <Button
@@ -539,7 +539,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       sx={{
                         mt: 1.25,
                         px: 1.25,
-                        py: 0.7,
+                        py: 0.75,
                         borderRadius: "12px",
                         bgcolor: theme.md3.surfaceContainerLow,
                         color: "text.secondary",
@@ -550,7 +550,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         flexWrap: "wrap",
                       }}
                     >
-                      <Typography variant="caption" sx={{ fontSize: "0.75rem", lineHeight: 1.35, color: "text.secondary", flex: 1, minWidth: 180 }}>
+                      <Typography variant="caption" sx={{ lineHeight: 1.35, color: "text.secondary", flex: 1, minWidth: 180 }}>
                         {t("Прибыль по активным предварительная: будущие часы работы ещё не вычтены.")}
                       </Typography>
                       <Box
@@ -645,9 +645,9 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
         {showRest && (<>
         <Grid size={{ xs: 12, md: 6 }}>
           <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-            <CardContent sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
+            <CardContent sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography variant="h3">
                   {t("Запасы")}
                 </Typography>
                 <Button size="small" onClick={() => void navigate({ to: "/" })}>
@@ -735,9 +735,9 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
 
         <Grid size={{ xs: 12, md: 6 }}>
           <Card sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-            <CardContent sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
+            <CardContent sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <Typography variant="h3">
                   {t("Работа и изделия")}
                 </Typography>
                 <Button
@@ -832,8 +832,8 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
 
         <Grid size={{ xs: 12, lg: 6 }}>
           <Card sx={{ height: "100%" }}>
-            <CardContent sx={{ p: 2.5 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+            <CardContent>
+              <Typography variant="h3" sx={{ mb: 1.5 }}>
                 {t("Покупки по месяцам, {{currency}}", { currency: curSym })}
               </Typography>
               {purchases.length ? (
@@ -849,8 +849,8 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
 
         <Grid size={{ xs: 12, lg: 6 }}>
           <Card sx={{ height: "100%" }}>
-            <CardContent sx={{ p: 2.5 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+            <CardContent>
+              <Typography variant="h3" sx={{ mb: 1.5 }}>
                 {t("Время по этапам, ч")}
               </Typography>
               {stages.length === 0 ? (
@@ -893,7 +893,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <Card>
                   <CardActionArea onClick={() => void navigate({ to: "/materials/$id", params: { id: m.id } })}>
                     <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="4 / 5" />
-                    <CardContent sx={{ p: 1.25 }}>
+                    <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
                       <Typography variant="subtitle2" noWrap sx={{ fontWeight: 600 }}>
                         {m.name}
                       </Typography>
@@ -1209,7 +1209,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                           className="tap"
                           size="small"
                           variant="contained"
-                          sx={{ minHeight: 36, px: 1.75, whiteSpace: "nowrap" }}
+                          sx={{ whiteSpace: "nowrap" }}
                           onClick={() => void buyWithPrice(d.name, d.unit, st.cost, (cost) => buyDeficit(d, st, cost))}
                         >
                           {t("Куплено")}
@@ -1272,7 +1272,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
 
       {/* Компактная 2-строчная форма ручной покупки */}
       <Card>
-        <CardContent sx={{ p: 2 }}>
+        <CardContent>
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: manualOpen || manualItems.length ? 1.5 : 0 }}>
             <Typography variant="h3">{t("Свои покупки")}</Typography>
             {!manualOpen && (
@@ -1851,7 +1851,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
   return (
     <Stack spacing={2}>
       <Card>
-        <CardContent sx={{ p: { xs: 2, md: 3 } }}>
+        <CardContent>
           <Typography variant="h3" sx={{ mb: 2 }}>
             {t("Профиль и деньги")}
           </Typography>
@@ -2102,7 +2102,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
 
       {/* Карточка доверия и резервной копии */}
       <Card>
-        <CardContent sx={{ p: { xs: 2, md: 2.5 }, "&:last-child": { pb: { xs: 2, md: 2.5 } } }}>
+        <CardContent>
           <Typography variant="h3" sx={{ mb: 1 }}>
             {t("Данные и резервная копия")}
           </Typography>
@@ -2120,7 +2120,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 variant="outlined"
                 size="small"
                 startIcon={<ShareOutlinedIcon />}
-                sx={{ whiteSpace: "nowrap", px: 1.75 }}
+                sx={{ whiteSpace: "nowrap" }}
                 onClick={async () => {
                   const res = await shareOrDownloadBackup("/api/v1/backup/export", "lapka-backup.zip", true);
                   if (res === "shared" || res === "downloaded") {
@@ -2142,7 +2142,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
               variant="contained"
               size="small"
               startIcon={<DownloadOutlinedIcon />}
-              sx={{ whiteSpace: "nowrap", px: 1.75 }}
+              sx={{ whiteSpace: "nowrap" }}
               onClick={async () => {
                 const ok = await downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip");
                 if (ok) {

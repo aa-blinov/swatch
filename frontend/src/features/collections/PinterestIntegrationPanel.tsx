@@ -578,13 +578,13 @@ export function PinterestIntegrationPanel({
                           size="small"
                           icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
                           label={t("Секретная")}
-                          sx={{ height: 22, fontSize: "0.7rem", bgcolor: theme.md3.surfaceContainerHigh }}
+                          sx={{ height: 22, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                         />
                       ) : isPublicLink ? (
                         <Chip
                           size="small"
                           label={t("По ссылке")}
-                          sx={{ height: 22, fontSize: "0.7rem", bgcolor: theme.md3.surfaceContainerHigh }}
+                          sx={{ height: 22, fontSize: "0.6875rem", bgcolor: theme.md3.surfaceContainerHigh }}
                         />
                       ) : null}
                     </Stack>

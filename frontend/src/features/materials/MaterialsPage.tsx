@@ -515,7 +515,7 @@ export function MaterialsPage() {
           />
         ) : (
           <Card sx={{ maxWidth: 460, mx: "auto", width: "100%" }}>
-            <CardContent sx={{ p: { xs: 2.5, sm: 3 } }}>
+            <CardContent>
               <Typography variant="h2" sx={{ mb: 0.5 }}>
                 {t("Добро пожаловать в Лапку")}
               </Typography>
@@ -827,15 +827,15 @@ export function MaterialsPage() {
                     ) : null}
                     <CardContent
                       sx={{
-                        p: { xs: 1.375, sm: 1.5 },
-                        "&:last-child": { pb: { xs: 1.375, sm: 1.5 } },
+                        p: 1.5,
+                        "&:last-child": { pb: 1.5 },
                         flex: 1,
                         display: "flex",
                         flexDirection: "column",
                       }}
                     >
                       {!m.primary_media_url && (
-                        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={0.5} sx={{ mb: 0.4 }}>
+                        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={0.5} sx={{ mb: 0.5 }}>
                           <Typography variant="caption" color="text.secondary" noWrap>
                             {MATERIAL_TYPES[m.material_type] || m.material_type}
                           </Typography>
@@ -915,7 +915,7 @@ export function MaterialsPage() {
                   divider={i < items.length - 1}
                   onClick={() => void navigate({ to: "/materials/$id", params: { id: m.id } })}
                   sx={{
-                    gap: 1.75,
+                    gap: 1.5,
                     py: 1.25,
                     ...(i >= 12 ? { contentVisibility: "auto", containIntrinsicSize: "auto 80px" } : {}),
                   }}
@@ -982,7 +982,7 @@ export function MaterialsPage() {
           </Stack>
         }
       >
-        <Stack spacing={2.25} data-draft="off">
+        <Stack spacing={2} data-draft="off">
           <CategorySelectPair
             value={draftCat}
             onChange={setDraftCat}

@@ -741,7 +741,7 @@ export function CollectionsPage() {
             <Grid key={i} size={{ xs: 6, sm: 4, lg: 3 }}>
               <Card>
                 <Skeleton variant="rectangular" sx={{ aspectRatio: "4 / 5", width: "100%", height: "auto" }} />
-                <CardContent sx={{ p: 1.5 }}>
+                <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
                   <Skeleton width="70%" />
                 </CardContent>
               </Card>
@@ -1778,7 +1778,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                       )}
 
                       {it.thumb_url && (it.ref_name || it.title) && it.kind !== "link" && (
-                        <CardContent sx={{ p: 1.25 }}>
+                        <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
                           <Typography
                             variant="body2"
                             sx={{
@@ -2025,7 +2025,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
               overflowX: "auto",
               pb: 0.25,
               "& .MuiChip-root": { fontSize: "0.75rem" },
-              "& .MuiChip-label": { px: 0.9 },
+              "& .MuiChip-label": { px: 1 },
             }}
           >
             {([

@@ -2,9 +2,23 @@
    Вся визуальная система и компоненты строятся на MUI Material Design 3. */
 
 :root {
+  --sw-card-pad: 16px;
+  --sw-chip-font: 0.75rem;
   --sw-fast: 150ms;
   --sw-move: 220ms;
   --sw-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (min-width: 600px) {
+  :root {
+    --sw-chip-font: 0.875rem;
+  }
+}
+
+@media (min-width: 900px) {
+  :root {
+    --sw-card-pad: 20px;
+  }
 }
 
 button,

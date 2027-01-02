@@ -282,7 +282,7 @@ export function OnboardingDialog({
                   sx={{
                     bgcolor: theme.md3.surfaceContainer,
                     borderRadius: 999,
-                    p: 0.35,
+                    p: 0.5,
                     "& .MuiToggleButtonGroup-grouped": {
                       border: 0,
                       borderRadius: "999px !important",
@@ -355,7 +355,7 @@ export function OnboardingDialog({
                     border: `1.5px solid ${selected ? theme.palette.primary.main : theme.md3.outlineVariant}`,
                     borderRadius: "16px",
                     bgcolor: selected ? alpha(theme.palette.primary.main, 0.08) : theme.md3.surfaceContainerLow,
-                    p: 1.75,
+                    p: 1.5,
                     cursor: "pointer",
                     textAlign: "left",
                     display: "flex",
@@ -396,7 +396,7 @@ export function OnboardingDialog({
         )}
 
         {step === 2 && (
-          <Stack spacing={1.75}>
+          <Stack spacing={1.5}>
             <Box>
               <Typography variant="h3" sx={{ mb: 0.25 }}>
                 {t("onboarding.step3Title")}

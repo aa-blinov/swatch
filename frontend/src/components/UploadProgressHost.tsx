@@ -96,7 +96,7 @@ export function UploadProgressHost({ bottomOffset = 88 }: { bottomOffset?: numbe
                       <ErrorOutlineIcon sx={{ fontSize: 16, color: theme.palette.error.main, flexShrink: 0 }} />
                     )}
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: "0.7rem" }}>
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: "0.6875rem" }}>
                     {item.fileName}
                   </Typography>
                   <LinearProgress

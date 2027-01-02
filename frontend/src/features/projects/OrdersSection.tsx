@@ -518,7 +518,6 @@ export function OrdersSection({
           pb: 0.25,
           "& .MuiChip-root": {
             height: 36,
-            fontSize: { xs: "0.75rem", sm: "0.8125rem" },
             flex: { xs: "1 0 auto", sm: "0 0 auto" },
           },
           "& .MuiChip-label": {
@@ -673,8 +672,8 @@ export function OrdersSection({
                 >
                   <CardContent
                     sx={{
-                      p: { xs: 1.75, sm: 2 },
-                      "&:last-child": { pb: { xs: 1.75, sm: 2 } },
+                      p: { xs: 1.5, sm: 2 },
+                      "&:last-child": { pb: { xs: 1.5, sm: 2 } },
                       flex: 1,
                       display: "flex",
                       flexDirection: "column",
@@ -688,7 +687,7 @@ export function OrdersSection({
                         alignItems="center"
                         flexWrap="wrap"
                         useFlexGap
-                        sx={{ columnGap: 1, rowGap: 0.15, minWidth: 0 }}
+                        sx={{ columnGap: 1, rowGap: 0.25, minWidth: 0 }}
                       >
                         <Box
                           className="tap"
@@ -725,7 +724,7 @@ export function OrdersSection({
                             "&:hover .client-name-text": { textDecoration: "underline" },
                           }}
                         >
-                          <Typography className="client-name-text" variant="h3" noWrap sx={{ fontSize: { xs: "1rem", sm: "1.0625rem" } }}>
+                          <Typography className="client-name-text" variant="h4" noWrap>
                             {o.client_name}
                           </Typography>
                           {o.client_has_measurements && (
@@ -744,12 +743,12 @@ export function OrdersSection({
                                 rel={cLink.external ? "noreferrer" : undefined}
                                 variant="body2"
                                 noWrap
-                                sx={{ fontSize: "0.78rem" }}
+                                sx={{ fontSize: "0.75rem" }}
                               >
                                 {o.contact}
                               </Link>
                             ) : (
-                              <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: "0.78rem" }}>
+                              <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: "0.75rem" }}>
                                 {o.contact}
                               </Typography>
                             )}
@@ -846,7 +845,7 @@ export function OrdersSection({
                         sx={{
                           display: "inline-flex",
                           alignItems: "center",
-                          gap: 0.4,
+                          gap: 0.5,
                           whiteSpace: "nowrap",
                           color: "text.secondary",
                         }}
@@ -872,7 +871,6 @@ export function OrdersSection({
                         minHeight: 36,
                         minWidth: 0,
                         alignSelf: "flex-start",
-                        fontSize: "0.8125rem",
                         whiteSpace: "nowrap",
                       }}
                     >
@@ -950,7 +948,7 @@ export function OrdersSection({
                       >
                         <Typography variant="body2" color="text.secondary" className="tabular-nums" sx={{ minWidth: 0 }}>
                           {Number(o.balance_due) > 0 ? t("Долг") : t("orders.prepaymentLabel")}{" "}
-                          <Box component="span" sx={{ fontWeight: 700, fontSize: "0.9375rem", color: "text.primary", whiteSpace: "nowrap" }}>
+                          <Box component="span" sx={{ fontWeight: 600, fontSize: "1rem", color: "text.primary", whiteSpace: "nowrap" }}>
                             {money(Number(o.balance_due) > 0 ? o.balance_due : o.prepayment || 0, ordCur)}
                           </Box>
                           {Number(o.balance_due) > 0 && Number(o.prepayment || 0) > 0 && (
@@ -964,7 +962,7 @@ export function OrdersSection({
                             variant="outlined"
                             size="small"
                             onClick={() => openMoney(o)}
-                            sx={{ minHeight: 36, px: 1.75, fontSize: "0.8125rem", flexShrink: 0, whiteSpace: "nowrap" }}
+                            sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                           >
                             {t("Оплата")}
                           </Button>

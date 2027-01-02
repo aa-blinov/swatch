@@ -291,7 +291,6 @@ export function ProjectsPage() {
               pb: 0.25,
               "& .MuiChip-root": {
                 height: 36,
-                fontSize: { xs: "0.75rem", sm: "0.8125rem" },
                 flex: { xs: "1 0 auto", sm: "0 0 auto" },
               },
               "& .MuiChip-label": {
@@ -454,7 +453,7 @@ export function ProjectsPage() {
                     }}
                     sx={{
                       height: 22,
-                      fontSize: "0.7rem",
+                      fontSize: "0.6875rem",
                       fontWeight: 600,
                       flexShrink: 0,
                       bgcolor:

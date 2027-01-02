@@ -405,7 +405,7 @@ export function PatternFormSheet({
             </Typography>
           </AccordionSummary>
           <AccordionDetails sx={{ pt: 0 }}>
-            <Stack spacing={1.75}>
+            <Stack spacing={2}>
               <Stack direction="row" spacing={1.5}>
                 <TextField
                   label={t("Тип изделия")}

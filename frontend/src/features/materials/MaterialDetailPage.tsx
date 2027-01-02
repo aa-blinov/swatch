@@ -418,7 +418,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
       {/* Компактная шапка просмотра: на телефоне 88px фото слева + статы и кнопки на всю ширину */}
       <Card sx={{ mb: 1.5 }}>
-        <CardContent sx={{ p: { xs: 1.25, sm: 2, md: 2 }, "&:last-child": { pb: { xs: 1.25, sm: 2, md: 2 } } }}>
+        <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
           {!isSmUp ? (
             <Stack spacing={1}>
               <Stack direction="row" spacing={1.5} alignItems="center">
@@ -466,7 +466,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     </Typography>
                   )}
                   {priceLabel && (
-                    <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700, mt: 0.5 }}>
+                    <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 600, mt: 0.5 }}>
                       {priceLabel}
                     </Typography>
                   )}
@@ -594,7 +594,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       borderLeft: idx > 0 ? `1px solid ${theme.md3.outlineVariant}` : "none",
                     }}
                   >
-                    <Typography variant="subtitle2" className="tabular-nums" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+                    <Typography variant="subtitle2" className="tabular-nums" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
                       {val}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
@@ -605,7 +605,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         variant="caption"
                         className="tabular-nums"
                         color="text.secondary"
-                        sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
+                        sx={{ display: "block", fontSize: "0.6875rem", lineHeight: 1.2, mt: 0.25 }}
                       >
                         {t("до")} {num(m.max_free_piece)} {unitLabel} {t("куском")}
                       </Typography>
@@ -795,7 +795,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                             justifyContent: "center",
                           }}
                         >
-                          <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700 }}>
+                          <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 600 }}>
                             {val}
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
@@ -806,7 +806,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                               variant="caption"
                               className="tabular-nums"
                               color="text.secondary"
-                              sx={{ display: "block", fontSize: "0.7rem", lineHeight: 1.2, mt: 0.15 }}
+                              sx={{ display: "block", fontSize: "0.6875rem", lineHeight: 1.2, mt: 0.25 }}
                             >
                               {t("до")} {num(m.max_free_piece)} {unitLabel} {t("куском")}
                             </Typography>
@@ -873,7 +873,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
           "& .MuiTab-root": {
             minWidth: 0,
             px: { xs: 0.75, sm: 2 },
-            fontSize: { xs: "0.78rem", sm: "0.875rem" },
+            fontSize: { xs: "0.75rem", sm: "0.875rem" },
             whiteSpace: "nowrap",
           },
         }}
@@ -986,7 +986,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         const renderBatchesSection = () => (
           <Stack spacing={2} sx={{ height: "100%" }}>
             <Card sx={{ flex: 1 }}>
-              <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+              <CardContent>
                 <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                   <Typography variant="h3">{t("Покупки и отрезы")}</Typography>
                   <Button
@@ -1029,7 +1029,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                               <Box sx={{ minWidth: 0 }}>
                                 <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                                  <Typography variant="body1" className="tabular-nums" sx={{ fontWeight: 700 }}>
+                                  <Typography variant="body1" className="tabular-nums" sx={{ fontWeight: 600 }}>
                                     {remQty > 0 ? `${t("Свободно")} ${num(freeQty)} ${bUnit}` : t("Израсходована")}
                                   </Typography>
                                   {isFifoNext && (
@@ -1103,7 +1103,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
             {orphanCuts.length > 0 && (
               <Card>
-                <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+                <CardContent>
                   <Typography variant="h3" sx={{ mb: 1.5 }}>
                     {t("Другие отрезы")}
                   </Typography>
@@ -1115,7 +1115,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         );
         const renderParamsCard = () => (
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 3 } }}>
+            <CardContent>
               {specRows.length === 0 ? (
                 <Stack spacing={1.5} alignItems="flex-start">
                   <Typography variant="body2" color="text.secondary">
@@ -1167,7 +1167,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
       {tab === 2 && !preview && (
         <Card>
-          <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+          <CardContent>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
               <Typography variant="h3">{t("История использования")}</Typography>
               <Button

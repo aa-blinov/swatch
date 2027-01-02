@@ -77,12 +77,17 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
     // 4 столбики графика, 8 чипы и миниатюры до 56px, 12 поля, строки и фото внутри карточек,
     // 16 карточки и блоки с кнопками внутри, 28 окна и шторки, 999 кнопки и переключатели
     shape: { borderRadius: 12 },
+    // Одна шкала текста, её и отступы сторожит theme/scale.test.ts:
+    // 11 метки на фото, 12 подписи и мелкие чипы, 14 обычный текст, кнопки и вкладки,
+    // 16 поля и имена в списках, 18 заголовки карточек и окон, 20 имя в шапке на телефоне, 22 крупные числа, 28 экран
     typography: {
       fontFamily: '"Roboto", "Noto Currency", system-ui, -apple-system, sans-serif',
       h1: { fontSize: "1.75rem", fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em" },
       h2: { fontSize: "1.375rem", fontWeight: 600, lineHeight: 1.25, letterSpacing: "-0.01em" },
       h3: { fontSize: "1.125rem", fontWeight: 600, lineHeight: 1.3 },
       h4: { fontSize: "1rem", fontWeight: 600, lineHeight: 1.35 },
+      // Заголовок окна, тот же размер, что у шторок
+      h6: { fontSize: "1.125rem", fontWeight: 600, lineHeight: 1.3 },
       button: { textTransform: "none", fontWeight: 500, letterSpacing: 0 },
     },
     components: {
@@ -142,6 +147,16 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
         },
       },
+      // Поля карточек: раздел 16/20. Плотные карточки списков задают 12/16, плитки 12
+      MuiCardContent: {
+        styleOverrides: {
+          root: {
+            // Переменная из base.css: @media прямо здесь перебивал бы отступы, заданные через sx
+            padding: "var(--sw-card-pad)",
+            "&:last-child": { paddingBottom: "var(--sw-card-pad)" },
+          },
+        },
+      },
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {
@@ -158,9 +173,11 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
           sizeSmall: {
             minHeight: 36,
-            paddingLeft: 14,
-            paddingRight: 14,
+            paddingLeft: 16,
+            paddingRight: 16,
+            fontSize: "0.875rem",
           },
+          sizeLarge: { fontSize: "1rem" },
           outlined: light
             ? {
                 borderColor: "transparent",
@@ -220,6 +237,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           root: {
             borderRadius: 8,
             fontWeight: 500,
+            fontSize: "var(--sw-chip-font)", // на телефоне мельче, как и вкладки
             height: 36,
             // Рисуем чип маленьким, а нажать на него можно по высоте пальца
             "&.MuiChip-clickable::after": {
@@ -371,6 +389,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           root: {
             textTransform: "none",
             fontWeight: 500,
+            fontSize: "0.875rem",
             minHeight: 40,
             paddingLeft: 16,
             paddingRight: 16,
@@ -453,7 +472,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
           label: {
             fontSize: "0.75rem",
-            "@media (max-width:359.95px)": { fontSize: "0.7rem" },
+            "@media (max-width:359.95px)": { fontSize: "0.6875rem" },
             marginTop: 4,
             fontWeight: 500,
             "&.Mui-selected": {

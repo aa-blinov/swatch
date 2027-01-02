@@ -44,7 +44,7 @@ export function MobileFab({
         // Плавно уступает место плашке таймера
         transition: "bottom var(--sw-move) var(--sw-ease), background-color var(--sw-fast) ease",
         zIndex: 1140,
-        px: 2.25,
+        px: 2,
         height: 48,
         textTransform: "none",
         fontWeight: 600,

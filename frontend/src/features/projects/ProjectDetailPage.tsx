@@ -1057,7 +1057,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       {/* Компактная шапка изделия: на телефоне минимизирована высота, чтобы видеть 2 карточки материалов сразу */}
       <Card sx={{ mb: { xs: 1.25, md: 2 } }}>
-        <CardContent sx={{ p: { xs: 1.25, md: 3 }, "&:last-child": { pb: { xs: 1.25, md: 3 } } }}>
+        <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
           <Stack direction="row" spacing={{ xs: 1.25, md: 3 }} alignItems="flex-start">
             <Box
               component="label"
@@ -1158,7 +1158,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <Box sx={{ flex: 1, minWidth: 0 }}>
               {isDesktop ? (
                 <>
-                  <Typography variant="h1" sx={{ fontSize: "1.75rem", lineHeight: 1.2 }}>
+                  <Typography variant="h1">
                     {p.name}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -1188,7 +1188,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       />
                     )}
                     {finished && p.cost_snapshot && (
-                      <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 700 }}>
+                      <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600 }}>
                         {money(p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
                       </Typography>
                     )}
@@ -1197,7 +1197,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               ) : (
                 <>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                    <Typography variant="h1" sx={{ fontSize: "1.18rem", lineHeight: 1.2, minWidth: 0 }}>
+                    <Typography variant="h1" sx={{ fontSize: "1.25rem", lineHeight: 1.2, minWidth: 0 }}>
                       {p.name}
                     </Typography>
                     <Chip
@@ -1227,7 +1227,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         sx={{ bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 }}
                       />
                       {p.cost_snapshot && (
-                        <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 700 }}>
+                        <Typography variant="body2" className="tabular-nums" sx={{ fontWeight: 600 }}>
                           {money(p.cost_snapshot.total_cost, p.cost_snapshot.currency)}
                         </Typography>
                       )}
@@ -1366,7 +1366,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
       {/* TAB 0: Материалы */}
       {!preview && tab === 0 && (
-        <Stack spacing={1.75}>
+        <Stack spacing={2}>
           {canEdit && (
             <Stack spacing={0.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center">
@@ -1531,7 +1531,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             </Box>
                           )}
                           <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.5, mt: 0.75 }}>
-                            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
+                            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                               {t("План")}{" "}
                               <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
                                 {num(plannedVal)} {unitLabel}
@@ -1540,7 +1540,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             {!isTemp && (
                               <>
                                 {reservedVal > 0 && (
-                                  <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
+                                  <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                                     {t("Отложено")}{" "}
                                     <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
                                       {num(reservedVal)} {unitLabel}
@@ -1548,7 +1548,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   </Typography>
                                 )}
                                 {done > 0 && (
-                                  <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", lineHeight: 1.3 }}>
+                                  <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
                                     {t("Потрачено")}{" "}
                                     <Box component="span" className="tabular-nums" sx={{ color: "text.primary", fontWeight: 500 }}>
                                       {num(done)} {unitLabel}
@@ -1592,11 +1592,11 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
           {/* Компактная карточка выкройки прямо на 1-й вкладке «Материалы» */}
           <Card>
-            <CardContent sx={{ p: { xs: 1.5, md: 2 }, "&:last-child": { pb: { xs: 1.5, md: 2 } } }}>
+            <CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: visiblePatternLinks.length > 0 ? 1 : 0 }}>
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <PictureAsPdfOutlinedIcon fontSize="small" color={visiblePatternLinks.length > 0 ? "primary" : "action"} />
-                  <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  <Typography variant="h3">
                     {t("Выкройка")}
                   </Typography>
                 </Stack>
@@ -1705,7 +1705,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {!preview && tab === 1 && (
         <Stack spacing={2}>
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+            <CardContent>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
                 <Typography variant="h3">{t("Рабочее время")}</Typography>
                 <Chip
@@ -1821,8 +1821,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
           {visibleSessions.length > 0 && (
             <Card>
-              <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
-                <Typography variant="h4" sx={{ mb: 1 }}>
+              <CardContent>
+                <Typography variant="h3" sx={{ mb: 1 }}>
                   {t("История записей")}
                 </Typography>
                 <Stack spacing={0.75}>
@@ -1901,24 +1901,24 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {!preview && tab === 2 && (
         <Stack spacing={2}>
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+            <CardContent>
               <Typography variant="h3" sx={{ mb: 1.5 }}>
                 {t("Себестоимость")}
               </Typography>
-              <Grid container spacing={1.25} sx={{ mb: 1.75 }}>
+              <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
                 <Grid size={{ xs: 6 }}>
                   <Box sx={{ p: 1.25, borderRadius: "12px", bgcolor: theme.md3.surfaceContainerLow, height: "100%" }}>
                     <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                       {t("По плану")}
                     </Typography>
-                    <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 700, mt: 0.25 }}>
+                    <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 600, mt: 0.25 }}>
                       {money(cost.planned_total, cost.currency)}
                     </Typography>
                     {Number(cost.planned_materials || 0) > 0 ? (() => {
                       const otherPlan = Math.max(0, Number(cost.planned_total || 0) - Number(cost.planned_materials || 0));
                       const laborHint = !finished && !cost.planned_duration_seconds && cost.planned_labor_source === "actual";
                       return (
-                        <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
+                        <Typography variant="caption" color="text.secondary" className="tabular-nums" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }}>
                           {t("материалы")}{" "}
                           <Box component="span" sx={{ whiteSpace: "nowrap" }}>
                             {money(cost.planned_materials, cost.currency)}
@@ -1935,7 +1935,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         </Typography>
                       );
                     })() : (
-                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }}>
                         {t("работа, расходы и выкройка")}
                       </Typography>
                     )}
@@ -1946,16 +1946,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                       {t("По факту")}
                     </Typography>
-                    <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 700, mt: 0.25 }}>
+                    <Typography variant="h3" className="tabular-nums" sx={{ fontWeight: 600, mt: 0.25 }}>
                       {money(cost.actual_total, cost.currency)}
                     </Typography>
                     {Number(cost.actual_total || 0) > 0 && Number(cost.actual_materials || 0) === 0 && (
                       Number(cost.reserved_materials_value || 0) > 0 ? (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }} className="tabular-nums">
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }} className="tabular-nums">
                           +{"\u00A0"}{money(cost.reserved_materials_value, cost.currency)} {t("отложено")}
                         </Typography>
                       ) : (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.35, lineHeight: 1.3 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25, lineHeight: 1.3 }}>
                           {Number(cost.planned_materials || 0) > 0
                             ? t("пока без ткани — учтётся после расхода")
                             : t("работа, расходы и выкройка")}
@@ -2066,7 +2066,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mb: 0.75 }}>
                 {t("Фактические затраты")}
               </Typography>
-              <Stack divider={<Divider flexItem />} spacing={0.9}>
+              <Stack divider={<Divider flexItem />} spacing={1}>
                 {(cost.actual_material_lines || []).map((l: AnyRec, i: number) => (
                   <Stack key={`ac-${i}`} direction="row" justifyContent="space-between" spacing={1}>
                     <Typography variant="body2">
@@ -2087,7 +2087,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 </Stack>
                 {Number(cost.expenses_total || 0) > 0 && (
                   <Stack direction="row" justifyContent="space-between" spacing={1}>
-                    <Typography variant="body2">{t("Дополнительные расходы")}</Typography>
+                    <Typography variant="body2">{t("Прочие расходы")}</Typography>
                     <Typography variant="body2" className="tabular-nums" sx={{ flexShrink: 0 }}>
                       {money(cost.expenses_total, cost.currency)}
                     </Typography>
@@ -2108,7 +2108,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 600, mt: 2, mb: 0.75 }}>
                     {t("План по материалам")}
                   </Typography>
-                  <Stack divider={<Divider flexItem />} spacing={0.9}>
+                  <Stack divider={<Divider flexItem />} spacing={1}>
                     {(cost.planned_material_lines || []).map((l: AnyRec, i: number) => (
                       <Stack key={`pl-${i}`} direction="row" justifyContent="space-between" spacing={1}>
                         <Typography variant="body2" color="text.secondary">
@@ -2151,7 +2151,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 size="small"
                                 variant="text"
                                 onClick={() => void navigate({ to: "/profile", search: { tab: "shopping", fromProject: id } as never })}
-                                sx={{ minHeight: 28, px: 0.75, fontSize: "0.78rem", whiteSpace: "nowrap" }}
+                                sx={{ minHeight: 28, px: 0.75, fontSize: "0.75rem", whiteSpace: "nowrap" }}
                               >
                                 {t("В покупки")} ›
                               </Button>
@@ -2174,9 +2174,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
           {/* Дополнительные расходы с удалением */}
           {(canEdit || visibleExpenses.length > 0) && (<Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+            <CardContent>
               <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                <Typography variant="h4">{t("Дополнительные расходы")}</Typography>
+                <Typography variant="h3">{t("Прочие расходы")}</Typography>
                 {canEdit && (
                   <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={() => setExpenseOpen(true)} sx={{ flexShrink: 0 }}>
                     {t("Добавить")}
@@ -2231,7 +2231,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {!preview && tab === 3 && (
         <Stack spacing={2}>
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+            <CardContent>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                 <Typography variant="h3">{t("Галерея")}</Typography>
                 <Button
@@ -2340,7 +2340,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           </Card>
 
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 2.5 } }}>
+            <CardContent>
               <Typography variant="h3" sx={{ mb: 1.5 }}>
                 {t("Дневник пошива")}
               </Typography>
@@ -3148,8 +3148,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
               )}
               <Divider sx={{ my: 0.5 }} />
               <Stack direction="row" justifyContent="space-between">
-                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{t("Предварительный итог")}</Typography>
-                <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 700 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{t("Предварительный итог")}</Typography>
+                <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 600 }}>
                   {money(livePreviewTotal, cost.currency)}
                 </Typography>
               </Stack>
@@ -3516,7 +3516,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       invalidate();
                       toast(t("Выкройка привязана"));
                     }}
-                    sx={{ px: 1.5, py: 1.1, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}
+                    sx={{ px: 1.5, py: 1, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}
                   >
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
