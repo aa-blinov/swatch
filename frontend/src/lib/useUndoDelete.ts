@@ -12,6 +12,15 @@ export interface ScheduleDeleteOptions {
   durationMs?: number;
 }
 
+const DELETED_ON_LEAVE = "swatch.deleted-on-leave";
+
+/** Страница открылась раньше, чем сервер удалил: перечитываем, иначе убранное снова на экране. */
+export function refreshAfterLeaveDelete(refresh: () => void) {
+  if (!sessionStorage.getItem(DELETED_ON_LEAVE)) return;
+  sessionStorage.removeItem(DELETED_ON_LEAVE);
+  for (const ms of [1000, 4000]) setTimeout(refresh, ms);
+}
+
 /**
  * Единый MD3-паттерн удаления: скрываем элемент сразу и показываем Snackbar
  * с кнопкой «Отменить» (5 секунд). На размонтировании отложенные удаления фиксируются.
@@ -30,13 +39,17 @@ export function useUndoDelete() {
     const runners = Array.from(pendingMapRef.current.values());
     pendingMapRef.current.clear();
     for (const run of runners) void run();
+    return runners.length;
   }, []);
 
   useEffect(() => {
     // Обновили или закрыли страницу раньше пяти секунд: удаление всё равно состоится
-    window.addEventListener("pagehide", flushAll);
+    const onHide = () => {
+      if (flushAll()) sessionStorage.setItem(DELETED_ON_LEAVE, "1");
+    };
+    window.addEventListener("pagehide", onHide);
     return () => {
-      window.removeEventListener("pagehide", flushAll);
+      window.removeEventListener("pagehide", onHide);
       flushAll();
     };
   }, [flushAll]);

@@ -76,7 +76,7 @@ def test_shopping_project_links_project_order_balance_and_order_filters(auth_cli
     # Shopping deficit returns project_links with {id, name}
     shop = auth_client.get("/api/v1/shopping").json()
     entry = next(d for d in shop["deficit"] if d["material_id"] == mat["id"])
-    assert {"id": proj["id"], "name": "Блуза на пуговицах"} in entry["project_links"]
+    assert {"id": proj["id"], "name": "Блуза на пуговицах", "qty": 3.5} in entry["project_links"]
 
     # Overdue order linked to proj (has cost basis -> planned)
     past = (datetime.now(UTC) - timedelta(days=3)).isoformat()

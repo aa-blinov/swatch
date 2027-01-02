@@ -61,6 +61,10 @@ export function visitWhen(iso: string): string {
   return new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** «понедельник, 5 января» из значения поля даты */
+export const dayName = (day: string): string =>
+  new Date(`${day}T12:00:00`).toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
+
 /** Дата из поля ввода в полдень, чтобы часовой пояс не сдвинул день */
 export const dayIso = (day: string): string => new Date(`${day}T12:00:00`).toISOString();
 

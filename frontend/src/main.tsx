@@ -12,6 +12,7 @@ import { startBootstrap } from "./lib/bootstrap";
 import i18n from "./lib/i18n";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
+import { refreshAfterLeaveDelete } from "./lib/useUndoDelete";
 import { keepQueryCache, restoreQueryCache } from "./lib/queryCache";
 import "./styles/base.css";
 import { initExternalLinks } from "./platform";
@@ -22,6 +23,7 @@ const hasSessionHint = /(?:^|;\s*)swatch_csrf=/.test(document.cookie);
 const initialPath = window.location.pathname;
 if (hasSessionHint) restoreQueryCache(queryClient);
 keepQueryCache(queryClient);
+refreshAfterLeaveDelete(() => void queryClient.invalidateQueries());
 if (hasSessionHint && initialPath !== "/login") {
   const initialSearch = new URLSearchParams(window.location.search);
   void startBootstrap(queryClient, initialPath === "/").catch(() => {});

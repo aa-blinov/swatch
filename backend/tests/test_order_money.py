@@ -132,3 +132,54 @@ def test_order_in_work_starts_its_only_project(auth_client):
         o = c.post(f"{API}/orders", json={"client_name": name, "project_ids": linked}).json()
         c.patch(f"{API}/orders/{o['id']}", json={"status": "in_work"})
     assert [c.get(f"{API}/projects/{i}").json()["status"] for i in ids] == ["in_progress", "idea", "idea"]
+
+
+def test_issue_completes_projects_and_revive_restores(auth_client):
+    c = auth_client
+    cat = c.get(f"{API}/categories").json()[0]["id"]
+    mat = c.post(f"{API}/materials/quick", json={"name": "Габардин выдачи", "qty": "10", "unit": "m", "unit_cost": "100",
+                                                 "category_id": cat, "material_type": "fabric", "width_mm": 1500}).json()
+    p = c.post(f"{API}/projects", json={"name": "Юбка выдачи"}).json()
+    c.post(f"{API}/projects/{p['id']}/materials", json={"material_id": mat["id"], "planned_qty": "3", "unit": "m"})
+    c.post(f"{API}/projects/{p['id']}/reservations",
+           json={"project_id": p["id"], "material_id": mat["id"], "qty": "3", "unit": "m"}).raise_for_status()
+    o = c.post(f"{API}/orders", json={"client_name": "Выдача", "project_ids": [p["id"]], "total_price": "1000",
+                                      "prepayment": "400", "payment_method": "card"}).json()
+    assert (o["payments"][0]["method"], o["payments"][0]["note"]) == ("card", "Предоплата")
+    url = f"{API}/orders/{o['id']}"
+    assert c.patch(url, json={"status": "cancelled", "cancel_projects": True}).json()["profit"] is None
+    assert c.patch(url, json={"status": "new"}).json()["projects"][0]["status"] == "idea"
+    c.post(f"{API}/projects/{p['id']}/reservations",
+           json={"project_id": p["id"], "material_id": mat["id"], "qty": "3", "unit": "m"}).raise_for_status()
+    r = c.patch(url, json={"status": "issued", "prepayment": "1000", "payment_method": "cash", "complete_projects": True})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert (got["projects"][0]["status"], got["profit"], got["balance_due"]) == ("completed", 700, 0)
+    m = c.get(f"{API}/materials/{mat['id']}").json()
+    assert (float(m["actual_qty"]), float(m["reserved_qty"])) == (7, 0)
+    by = c.get(f"{API}/analytics?period=day").json()["orders"]["paid_by_method"]
+    assert by["cash"] >= 600 and by["card"] >= 400
+
+
+def test_deficit_purchase_is_shared_by_need(auth_client):
+    c = auth_client
+    cat = c.get(f"{API}/categories").json()[0]["id"]
+    mat = c.post(f"{API}/materials/quick", json={"name": "Портьера дележа", "qty": "1", "unit": "m", "unit_cost": "100",
+                                                 "category_id": cat, "material_type": "fabric", "width_mm": 1500}).json()
+    ids = []
+    for name, need, days in (("Позже", "2", 9), ("Раньше", "12", 2)):
+        p = c.post(f"{API}/projects", json={"name": name}).json()
+        c.post(f"{API}/projects/{p['id']}/materials", json={"material_id": mat["id"], "planned_qty": need, "unit": "m"})
+        c.post(f"{API}/orders", json={"client_name": name, "project_ids": [p["id"]],
+                                      "deadline": (datetime.now(UTC) + timedelta(days=days)).isoformat()})
+        ids.append(p["id"])
+    when = (datetime.now(UTC) - timedelta(days=5)).isoformat()
+    c.post(f"{API}/shopping/purchase-deficit", json={"material_id": mat["id"], "qty": "13", "unit": "m", "unit_cost": "90",
+           "project_id": ids[0], "reserve_for_project": True}).raise_for_status()
+    reserved = [float(c.get(f"{API}/projects/{i}").json()["materials"][0]["reserved_qty"]) for i in ids]
+    assert reserved == [1, 12]  # срочному всё, второму остаток, ещё 1 м свободно лежал на складе
+    c.post(f"{API}/materials/{mat['id']}/batches", json={"qty": "5", "unit": "m", "unit_cost": "80", "supplier": "ТОО Юг",
+                                                         "purchased_at": when}).raise_for_status()
+    csv = c.get(f"{API}/export/stock-movements.csv").text
+    day = datetime.fromisoformat(when).strftime("%d.%m.%Y")
+    assert any("ТОО Юг" in line and line.lstrip("\ufeff").startswith(day) for line in csv.splitlines())

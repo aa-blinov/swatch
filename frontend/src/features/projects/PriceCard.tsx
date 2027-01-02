@@ -18,11 +18,13 @@ export function PriceCard({
   cost,
   order,
   canEdit,
+  finished,
   onApply,
 }: {
   cost: AnyRec;
   order: AnyRec | null;
   canEdit: boolean;
+  finished: boolean;
   onApply: (price: number) => void;
 }) {
   const { t } = useTranslation();
@@ -78,7 +80,7 @@ export function PriceCard({
           <Stack spacing={0.5} sx={{ mt: 2 }}>
             {row(t("Цена в заказе"), money(agreed, cost.currency))}
             {planned > 0 && row(t("Прибыль по плану"), money(agreed - planned, cost.currency))}
-            {actual > 0 && row(t("Прибыль по факту"), money(agreed - actual, cost.currency))}
+            {finished && row(t("Прибыль по факту"), money(agreed - actual, cost.currency))}
           </Stack>
         )}
         {canEdit && single && price !== agreed && !(order && ["issued", "cancelled"].includes(order.status)) && (

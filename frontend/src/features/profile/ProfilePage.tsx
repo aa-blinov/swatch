@@ -60,6 +60,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { EmptyState } from "../../components/EmptyState";
+import { usePayMethods } from "../projects/PayMethodChips";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
@@ -262,6 +263,7 @@ function PurchasesBarChart({
 }
 
 function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
+  const payMethods = usePayMethods();
   const { t } = useTranslation();
   const theme = useTheme();
   const navigate = useNavigate();
@@ -406,12 +408,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
         {hasOrders && (() => {
           const hasFact = a.orders.profit_fact != null;
           const hasPlan = a.orders.profit_planned != null;
-          const profitLabel = hasFact ? t("Прибыль по факту") : hasPlan ? (a.orders.planned_profit_missing_hours ? t("orders.profitPlannedNoHours") : t("orders.profitPlanned")) : t("Прибыль по факту");
-          const profitValue = hasFact
-            ? money(a.orders.profit_fact, a.currency)
-            : hasPlan
-              ? money(a.orders.profit_planned, a.currency)
-              : "—";
+          const byMethod: Record<string, number> = a.orders.paid_by_method || {};
           const overdueRows: AnyRec[] = a.orders.overdue_orders_summary || [];
           const issuedRows: AnyRec[] = a.orders.issued_orders_summary || [];
           const unplanned = Number(a.orders.unplanned_active_orders || 0);
@@ -456,7 +453,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <KpiItem label={t("Ожидают оплаты")} value={money(a.orders.balance_due, a.currency)} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
-                      <KpiItem label={profitLabel} value={profitValue} />
+                      <KpiItem label={t("Прибыль")} value={hasFact || hasPlan ? money(a.orders.profit, a.currency) : "—"} />
                     </Grid>
                     <Grid size={{ xs: 6, md: 3 }}>
                       <KpiItem label={t("Получено за период")} value={money(a.orders.paid, a.currency)} />
@@ -514,13 +511,17 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   <DetailsToggle label={t("Подробнее")} open={showDetails} onToggle={() => setShowDetails((v) => !v)}>
                     <Stack spacing={1}>
                       <Typography variant="caption" color="text.secondary">
-                        {t("Прибыль: цена заказа минус материалы и работа. По факту считается, когда изделие завершено, по плану пока оно в работе. Учтены заказы, созданные за период.")}
+                        {t("Прибыль: цена заказа минус материалы и работа. Завершённые изделия считаем по факту, остальные по плану. Учтены заказы, созданные за период. Заказы без изделия сюда не входят.")}
                       </Typography>
                       {[
                         [t("Заказы за период"), money(a.orders.revenue, a.currency)],
                         [t("Сумма активных заказов"), money(a.orders.active_revenue, a.currency)],
                         [t("Рабочее время"), durationRu(a.total_work_seconds || 0)],
-                        ...(hasFact && hasPlan ? [[t("Прибыль по плану активных"), money(a.orders.profit_planned, a.currency)]] : []),
+                        ...(hasFact ? [[t("Прибыль по завершённым изделиям"), money(a.orders.profit_fact, a.currency)]] : []),
+                        ...(hasPlan ? [[t("Прибыль по плану, ещё в работе"), money(a.orders.profit_planned, a.currency)]] : []),
+                        ...[...payMethods, ["", t("Способ не указан")]]
+                          .filter(([k]) => byMethod[k])
+                          .map(([k, label]) => [`${t("Получено")}: ${label.toLocaleLowerCase()}`, money(byMethod[k], a.currency)]),
                       ].map(([label, value]) => (
                         <Stack key={label} direction="row" justifyContent="space-between" spacing={2}>
                           <Typography variant="caption" color="text.secondary">{label}</Typography>

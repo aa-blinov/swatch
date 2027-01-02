@@ -166,9 +166,11 @@ def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, uni
         idempotency_key=idempotency_key)
     db.add(batch)
     db.flush()
-    add_movement(db, user_id=user_id, material_id=material.id, type_="receipt", qty=qty,
+    receipt = add_movement(db, user_id=user_id, material_id=material.id, type_="receipt", qty=qty,
                  unit=unit, batch_id=batch.id, unit_cost=unit_cost, currency=currency,
                  comment=comment or "Поступление", idempotency_key=f"receipt:{idempotency_key}" if idempotency_key else None)
+    if purchased_at:
+        receipt.created_at = batch.purchased_at  # история и выгрузка показывают день покупки
     for c in cuts or []:
         length_mm = int(c.get("length_mm") or 0)
         width_mm = int(c.get("width_mm") or (material.width_mm or 0))

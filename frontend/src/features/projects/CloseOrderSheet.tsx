@@ -11,10 +11,11 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import type { AnyRec } from "../../lib/api";
 import { money } from "../../lib/format";
 import { useTranslation } from "../../lib/i18n";
+import { PayMethodChips } from "./PayMethodChips";
 
 /** Заказ закрывают с деньгами или тканью на руках: спрашиваем, что с ними стало. */
 export function needsCloseQuestion(o: AnyRec, status: string): boolean {
-  if (status === "issued") return Number(o.balance_due) > 0;
+  if (status === "issued") return Number(o.balance_due) > 0 || openProjects(o).length > 0;
   return status === "cancelled" && (Number(o.prepayment) > 0 || openProjects(o).length > 0);
 }
 
@@ -34,35 +35,57 @@ export function CloseOrderSheet({
 }) {
   const { t } = useTranslation();
   const [refund, setRefund] = useState<"" | "yes" | "no">("");
-  const [cancelProjects, setCancelProjects] = useState(true);
+  const [closeProjects, setCloseProjects] = useState(true);
+  const [method, setMethod] = useState("");
   const cur = o.currency || "KZT";
   const paid = Number(o.prepayment || 0);
   const open = openProjects(o);
 
+  const names = open.map((p) => p.name).join(", ");
+
   if (status === "issued") {
+    const debt = Number(o.balance_due) > 0;
+    const closing = { status, complete_projects: open.length > 0 && closeProjects };
     return (
       <ResponsiveSheet
         open
         onClose={onClose}
-        title={t("Выдать заказ с долгом?")}
+        title={debt ? t("Выдать заказ с долгом?") : t("Выдать заказ?")}
         maxWidth="xs"
         footer={
           <Stack spacing={1}>
-            <Button variant="contained" fullWidth onClick={() => onSubmit({ status, prepayment: o.total_price })}>
-              {t("Получить {{sum}} и выдать", { sum: money(o.balance_due, cur) })}
-            </Button>
-            <Button variant="outlined" fullWidth onClick={() => onSubmit({ status })}>
-              {t("Выдать, заплатят позже")}
+            {debt && (
+              <Button
+                variant="contained"
+                fullWidth
+                onClick={() => onSubmit({ ...closing, prepayment: o.total_price, payment_method: method })}
+              >
+                {t("Получить {{sum}} и выдать", { sum: money(o.balance_due, cur) })}
+              </Button>
+            )}
+            <Button variant={debt ? "outlined" : "contained"} fullWidth onClick={() => onSubmit(closing)}>
+              {debt ? t("Выдать, заплатят позже") : t("Выдать")}
             </Button>
           </Stack>
         }
       >
+        <Stack spacing={2}>
+        {debt && (<>
         <Typography variant="body2">
           {t("{{name}}: не оплачено {{sum}}. Если выдать сейчас, долг останется в заказе, оплату можно записать потом.", {
             name: o.client_name,
             sum: money(o.balance_due, cur),
           })}
         </Typography>
+        <PayMethodChips value={method} onChange={setMethod} />
+        </>)}
+        {open.length > 0 && (
+          <FormControlLabel
+            control={<Checkbox checked={closeProjects} onChange={(e) => setCloseProjects(e.target.checked)} />}
+            label={t("Завершить изделия ({{names}}) и списать отложенное под них", { names })}
+          />
+        )}
+        </Stack>
       </ResponsiveSheet>
     );
   }
@@ -78,7 +101,7 @@ export function CloseOrderSheet({
           color="error"
           fullWidth
           disabled={paid > 0 && !refund}
-          onClick={() => onSubmit({ status, refund: refund === "yes", cancel_projects: open.length > 0 && cancelProjects })}
+          onClick={() => onSubmit({ status, refund: refund === "yes", cancel_projects: open.length > 0 && closeProjects })}
         >
           {t("Отменить заказ")}
         </Button>
@@ -98,8 +121,8 @@ export function CloseOrderSheet({
         )}
         {open.length > 0 && (
           <FormControlLabel
-            control={<Checkbox checked={cancelProjects} onChange={(e) => setCancelProjects(e.target.checked)} />}
-            label={t("Отменить и изделия ({{names}}), отложенное вернётся на склад", { names: open.map((p) => p.name).join(", ") })}
+            control={<Checkbox checked={closeProjects} onChange={(e) => setCloseProjects(e.target.checked)} />}
+            label={t("Отменить и изделия ({{names}}), отложенное вернётся на склад", { names })}
           />
         )}
         <Typography variant="body2" color="text.secondary">

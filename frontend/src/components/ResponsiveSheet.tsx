@@ -30,6 +30,7 @@ export function ResponsiveSheet({
   footer,
   maxWidth = "sm",
   restored = false,
+  saved,
 }: {
   open: boolean;
   onClose: () => void;
@@ -39,13 +40,15 @@ export function ResponsiveSheet({
   maxWidth?: "xs" | "sm" | "md";
   /** Поля заполнены из черновика: говорим об этом и не закрываем молча */
   restored?: boolean;
+  /** Меняется, когда введённое сохранили, не закрывая окно */
+  saved?: unknown;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("sm"));
   const titleId = useId();
   const [asking, setAsking] = useState(false);
-  const draft = useDraftGuard(open, () => setAsking(true), restored);
+  const draft = useDraftGuard(open, () => setAsking(true), restored, saved);
   useEffect(() => {
     if (!open) setAsking(false);
   }, [open]);

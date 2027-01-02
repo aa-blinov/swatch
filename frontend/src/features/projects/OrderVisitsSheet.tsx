@@ -3,7 +3,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
-import Box from "@mui/material/Box";
+import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -12,8 +12,8 @@ import { useTheme } from "@mui/material/styles";
 import { useState } from "react";
 
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
-import { api, del, post, type AnyRec } from "../../lib/api";
-import { visitWhen } from "../../lib/format";
+import { api, del, type AnyRec } from "../../lib/api";
+import { dayInput, visitWhen } from "../../lib/format";
 import { toast, toastError } from "../../lib/hooks";
 import { useTranslation } from "../../lib/i18n";
 
@@ -35,6 +35,7 @@ export function OrderVisitsSheet({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const visits: AnyRec[] = order.visits || [];
   const url = `/api/v1/orders/${order.id}/visits`;
 
@@ -51,6 +52,23 @@ export function OrderVisitsSheet({
     }
   };
 
+  const reset = () => {
+    setEditId(null);
+    setTitle("");
+    setDate("");
+    setNote("");
+  };
+
+  const edit = (v: AnyRec) => {
+    const at = new Date(v.starts_at);
+    setEditId(v.id);
+    setTitle(v.title);
+    setDate(dayInput(0, v.starts_at));
+    setTime(`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`);
+    setNote(v.note || "");
+    setError("");
+  };
+
   const add = () => {
     if (!date) {
       setError(t("Укажите дату"));
@@ -58,16 +76,17 @@ export function OrderVisitsSheet({
     }
     void run(
       () =>
-        post<AnyRec>(url, {
-          title: title.trim() || t("Примерка"),
-          starts_at: new Date(`${date}T${time || "12:00"}:00`).toISOString(),
-          note: note.trim(),
+        api<AnyRec>(editId ? `${url}/${editId}` : url, {
+          method: editId ? "PUT" : "POST",
+          body: JSON.stringify({
+            title: title.trim() || t("Примерка"),
+            starts_at: new Date(`${date}T${time || "12:00"}:00`).toISOString(),
+            note: note.trim(),
+          }),
         }),
       () => {
-        setTitle("");
-        setDate("");
-        setNote("");
-        toast(t("Встреча записана"));
+        toast(editId ? t("Встреча изменена") : t("Встреча записана"));
+        reset();
       },
     );
   };
@@ -78,10 +97,18 @@ export function OrderVisitsSheet({
       onClose={onClose}
       title={`${t("Примерки и встречи")}: ${order.client_name}`}
       maxWidth="xs"
+      saved={order.visits}
       footer={
-        <Button variant="contained" fullWidth disabled={busy} onClick={add}>
-          {t("Записать")}
-        </Button>
+        <Stack spacing={1}>
+          <Button variant="contained" fullWidth disabled={busy} onClick={add}>
+            {editId ? t("Сохранить") : t("Записать")}
+          </Button>
+          {editId && (
+            <Button fullWidth onClick={reset}>
+              {t("Не менять")}
+            </Button>
+          )}
+        </Stack>
       }
     >
       <Stack spacing={2}>
@@ -111,7 +138,11 @@ export function OrderVisitsSheet({
                 >
                   {v.done ? <CheckCircleOutlinedIcon fontSize="small" /> : <RadioButtonUncheckedIcon fontSize="small" />}
                 </IconButton>
-                <Box sx={{ flex: 1, minWidth: 0, color: v.done ? "text.secondary" : "text.primary" }}>
+                <ButtonBase
+                  aria-label={`${t("Изменить")}: ${v.title}, ${visitWhen(v.starts_at)}`}
+                  onClick={() => edit(v)}
+                  sx={{ flex: 1, minWidth: 0, display: "block", textAlign: "left", borderRadius: "8px", color: v.done ? "text.secondary" : "text.primary" }}
+                >
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {v.title}, {visitWhen(v.starts_at)}
                   </Typography>
@@ -120,12 +151,12 @@ export function OrderVisitsSheet({
                       {v.note}
                     </Typography>
                   )}
-                </Box>
+                </ButtonBase>
                 <IconButton
                   size="small"
                   disabled={busy}
                   aria-label={t("Удалить встречу")}
-                  onClick={() => void run(() => del<AnyRec>(`${url}/${v.id}`))}
+                  onClick={() => void run(() => del<AnyRec>(`${url}/${v.id}`), v.id === editId ? reset : undefined)}
                 >
                   <DeleteOutlineIcon fontSize="small" />
                 </IconButton>

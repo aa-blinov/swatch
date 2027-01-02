@@ -106,8 +106,8 @@ const SESSION_STATUS: Record<string, string> = {
   paused: "Пауза",
 };
 
-/** Остаток, длина куска и цена: нужны в момент действия, а не в списке. */
-function rowActionHint(pm: AnyRec, kind: RowActionKind, t: (key: string) => string): string | undefined {
+/** Остаток и длина куска: нужны в момент действия, а не в списке. */
+function rowActionHint(pm: AnyRec, t: (key: string) => string): string | undefined {
   if (!pm.material_id) return undefined;
   const unit = UNITS[pm.unit] || pm.unit;
   const free = Number(pm.free_qty || 0);
@@ -116,7 +116,6 @@ function rowActionHint(pm: AnyRec, kind: RowActionKind, t: (key: string) => stri
   if (Number(pm.pieces_count || 0) > 1 && piece > 0 && piece < free) {
     parts[0] += ` (${t("до")} ${num(piece)} ${unit} ${t("куском")})`;
   }
-  if (kind === "consume" && pm.unit_cost != null) parts.push(`${t("Списание по")} ${money(pm.unit_cost)}/${unit}`);
   return parts.join(", ");
 }
 
@@ -2188,6 +2187,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             cost={cost}
             order={p.order ?? null}
             canEdit={!p.order?.archived}
+            finished={finished}
             onApply={async (price) => {
               if (!p.order) {
                 void navigate({ to: "/projects", search: { tab: "orders", add: "order", projectId: id, price: String(price) } as never });
@@ -2721,7 +2721,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               label={`${t("Количество")} (${UNITS[rowAction.pm.unit] || rowAction.pm.unit})`}
               value={rowQty}
               onChange={(e) => setRowQty(e.target.value)}
-              helperText={rowActionHint(rowAction.pm, rowAction.kind, t)}
+              helperText={rowActionHint(rowAction.pm, t)}
               slotProps={{ htmlInput: { inputMode: "decimal" } }}
               fullWidth
             />
@@ -3162,7 +3162,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             </Alert>
           )}
           <Typography variant="body2" color="text.secondary">
-            {t("Укажите, сколько ткани реально ушло. Лишний отложенный метраж вернётся в свободный остаток, а итоговая себестоимость сохранится в истории.")}
+            {t("Укажите, сколько ещё списать: то, что списано раньше, уже учтено. Лишнее отложенное вернётся в свободный остаток.")}
           </Typography>
           {(p.materials || [])
             .filter((pm: AnyRec) => pm.material_id)
@@ -3172,7 +3172,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
               return (
                 <TextField
                   key={pm.id}
-                  label={`${pm.material_name}, ${unit}`}
+                  label={t("Списать ещё: {{name}}, {{unit}}", { name: pm.material_name, unit })}
                   value={completeQtys[pm.id] || ""}
                   onChange={(e) => setCompleteQtys({ ...completeQtys, [pm.id]: e.target.value })}
                   helperText={

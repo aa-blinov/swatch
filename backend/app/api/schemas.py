@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -378,6 +378,9 @@ class PurchaseIn(BaseModel):
     width_mm: int | None = None
 
 
+PayMethod = Literal["", "cash", "card", "transfer"]
+
+
 class OrderIn(BaseModel):
     client_id: str | None = None
     client_name: str
@@ -393,6 +396,7 @@ class OrderIn(BaseModel):
     currency: str = "KZT"
     notes: str = ""
     archived: bool | None = None
+    payment_method: PayMethod = ""
 
 
 class OrderPatch(BaseModel):
@@ -413,11 +417,14 @@ class OrderPatch(BaseModel):
     # Только вместе со status=cancelled
     refund: bool = False
     cancel_projects: bool = False
+    # Только вместе со status=issued: завершить изделия и списать отложенное под них
+    complete_projects: bool = False
+    payment_method: PayMethod = ""
 
 
 class OrderPaymentIn(BaseModel):
     amount: Decimal
-    method: str = ""
+    method: PayMethod = ""
     note: str = Field(default="", max_length=300)
     paid_at: datetime | None = None
 

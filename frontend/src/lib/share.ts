@@ -1,6 +1,6 @@
 import { apiUrl, downloadBlob, openExternal } from "../platform";
 import type { AnyRec } from "./api";
-import { ORDER_STATUSES, UNITS, dateRu, money, num } from "./format";
+import { ORDER_STATUSES, UNITS, dateRu, money, num, visitWhen } from "./format";
 import { toast } from "./hooks";
 import i18n from "./i18n";
 
@@ -41,7 +41,7 @@ export function buildTelegramUrl(contact: string): string | null {
 export function buildOrderClientMessage(order: AnyRec, currency = "KZT"): string {
   const firstName = String(order.client_name || "").trim().split(/\s+/)[0] || "";
   const greet = firstName ? `Здравствуйте, ${firstName}!` : "Здравствуйте!";
-  const what = String(order.description || order.project_name || "").trim();
+  const what = String(order.description || order.project_name || "").replace(" (копия)", "").trim();
   const cancelled = order.status === "cancelled";
   const bal = order.total_price != null && !cancelled ? Number(order.balance_due ?? 0) : 0;
   const balText = bal > 0 ? ` Остаток к оплате: ${money(bal, currency)}.` : "";
@@ -53,8 +53,11 @@ export function buildOrderClientMessage(order: AnyRec, currency = "KZT"): string
   if (order.status === "issued") {
     return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}!${balText} С радостью сошью для вас снова.`;
   }
-  const deadlinePart = order.deadline ? ` Срок: ${dateRu(order.deadline)}.` : "";
-  return `${greet} По заказу${what ? ` «${what}»` : ""} (${ORDER_STATUSES[order.status] || order.status}).${deadlinePart}${balText}`;
+  // «16 янв. 2027 г.» уже с точкой
+  const deadlinePart = order.deadline ? ` Срок: ${dateRu(order.deadline).replace(/\.$/, "")}.` : "";
+  const visit = ((order.visits || []) as AnyRec[]).find((v) => !v.done && new Date(v.starts_at).getTime() > Date.now());
+  const visitPart = visit ? ` ${visit.title}: ${visitWhen(visit.starts_at)}.` : "";
+  return `${greet} Пишу по заказу${what ? ` «${what}»` : ""}.${visitPart}${deadlinePart}${balText}`;
 }
 
 export function buildOrderShareText(order: AnyRec, currency = "KZT"): string {

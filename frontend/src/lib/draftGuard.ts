@@ -21,7 +21,7 @@ export function guardReload(isDirty: () => boolean) {
  * Жест и кнопка «назад» при несохранённом остаются на странице и вызывают onBack.
  * Поиск и фильтры не черновик: их помечаем data-draft="off".
  */
-export function useDraftGuard(open: boolean, onBack: () => void, restored = false) {
+export function useDraftGuard(open: boolean, onBack: () => void, restored = false, saved?: unknown) {
   const before = useRef(new Map<Field, string | null>());
   const isDirty = () => [...before.current].some(([el, was]) => was === null || read(el) !== was);
 
@@ -36,6 +36,9 @@ export function useDraftGuard(open: boolean, onBack: () => void, restored = fals
     // isDirty читает только ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Сохранили, но окно осталось открытым: с этого места поля снова считаются нетронутыми
+  useEffect(() => before.current.clear(), [saved]);
 
   useBlocker({
     disabled: !open,

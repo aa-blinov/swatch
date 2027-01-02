@@ -3,6 +3,7 @@ import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined
 import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ContentCutOutlinedIcon from "@mui/icons-material/ContentCutOutlined";
+import CloseIcon from "@mui/icons-material/Close";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import EventOutlinedIcon from "@mui/icons-material/EventOutlined";
@@ -72,6 +73,8 @@ import {
 import { ClientSheet } from "../clients/ClientSheet";
 import { CloseOrderSheet, needsCloseQuestion } from "./CloseOrderSheet";
 import { OrderVisitsSheet } from "./OrderVisitsSheet";
+import { PayMethodChips, usePayMethods } from "./PayMethodChips";
+import { PlanByDay } from "./PlanByDay";
 
 export type OrderFilter = "" | "today" | "week" | "overdue" | "debt" | "unplanned" | "unlinked";
 
@@ -137,7 +140,9 @@ export function OrdersSection({
   const [closing, setClosing] = useState<{ order: AnyRec; status: "issued" | "cancelled" } | null>(null);
   const [payMethod, setPayMethod] = useState("");
   const [deletePayment, setDeletePayment] = useState<{ order: AnyRec; pay: AnyRec } | null>(null);
-  const payMethods: [string, string][] = [["cash", t("Наличные")], ["card", t("Карта")], ["transfer", t("Перевод")]];
+  const payMethods = usePayMethods();
+  const [payDay, setPayDay] = useState(dayInput());
+  const [typeTouched, setTypeTouched] = useState(false);
   const [partialAmount, setPartialAmount] = useState("");
   const [partialError, setPartialError] = useState("");
   const [createProjOrder, setCreateProjOrder] = useState<AnyRec | null>(null);
@@ -273,7 +278,7 @@ export function OrdersSection({
         setCurrentProjectId(d.currentProjectId ?? "");
       }
       setOrderStatus(d.orderStatus ?? "new");
-      if (d.prepayment || d.notes || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
+      if (d.notes || d.selectedProjectIds?.length || (d.orderStatus ?? "new") !== "new") setMoreOpen(true);
       setDeadline(d.deadline ?? "");
       setPrice((v) => v || (d.price ?? ""));
       setPrepayment(d.prepayment ?? "");
@@ -286,12 +291,14 @@ export function OrdersSection({
     setPartialAmount("");
     setPartialError("");
     setPayMethod("");
+    setPayDay(dayInput());
   };
 
   const openCreate = () => {
     setEditing(null);
     setMoreOpen(false);
     resetForm();
+    setPayMethod("");
     setSheetOpen(true);
   };
 
@@ -310,6 +317,8 @@ export function OrdersSection({
         setMoreOpen(true);
         setSelectedProjectIds([preselectProjectId]);
         setCurrentProjectId(preselectProjectId);
+        const name = projects.find((p) => String(p.id) === preselectProjectId)?.name;
+        if (name) setDescription((v) => v || String(name).replace(" (копия)", ""));
       }
       if (preselectPrice) setPrice(preselectPrice);
       onAutoOpenHandled?.();
@@ -371,6 +380,12 @@ export function OrdersSection({
       draft.discard();
       setSheetOpen(false);
       toast(t("orders.saved"));
+      if (!editing) {
+        // Новый заказ виден сразу, а не спрятан прошлым поиском
+        setQ("");
+        setStatus("");
+        setSpecialFilter("");
+      }
       // Выдачу с долгом и отмену спрашиваем и после правки в форме
       if (editing && orderStatus !== saved.status) changeStatus(saved, orderStatus);
     },
@@ -381,7 +396,7 @@ export function OrdersSection({
       mutateOfflineSafe(
         "POST",
         `/api/v1/orders/${order.id}/payments`,
-        { amount, method },
+        { amount, method, ...(payDay && payDay !== dayInput() ? { paid_at: dayIso(payDay) } : {}) },
         t("queue.orderPayment", { name: order.client_name }),
       ),
     onSuccess: (res) => {
@@ -428,7 +443,6 @@ export function OrdersSection({
     if (prepayment.trim() && (prepay === null || prepay < 0)) next.prepay = t("orders.badMoney");
     else if (total !== null && prepay !== null && prepay > total) next.prepay = t("orders.prepayTooBig");
     setErrors(next);
-    if (next.prepay) setMoreOpen(true);
     if (Object.keys(next).length) return;
     const asksFirst =
       editing &&
@@ -445,7 +459,7 @@ export function OrdersSection({
       deadline: deadline ? dayIso(deadline) : null,
       total_price: total,
       // В готовом заказе деньги меняет только история оплат
-      ...(editing ? {} : { prepayment: prepay }),
+      ...(editing ? {} : { prepayment: prepay, payment_method: payMethod }),
       notes: notes.trim(),
     });
   };
@@ -471,8 +485,9 @@ export function OrdersSection({
     setCreateProjOrder(o);
     setProjSheetMode("new");
     setPickedProjId("");
-    setNewProjName(orderProjs.length ? `${base} ${orderProjs.length + 1}` : base);
-    setNewProjType(guessProjectType(projectTypes, base));
+    setNewProjName(orderProjs.length ? "" : base);
+    setNewProjType(guessProjectType(projectTypes, orderProjs.length ? "" : base));
+    setTypeTouched(false);
     setNewProjSize("");
     setNewProjError("");
   };
@@ -506,7 +521,14 @@ export function OrdersSection({
         <TextField
           placeholder={isSmUp ? t("orders.search") : t("Поиск…")}
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => {
+            // Ищем по всем заказам: забытый фильтр иначе прячет найденное
+            if (!q && e.target.value) {
+              setStatus("");
+              setSpecialFilter("");
+            }
+            setQ(e.target.value);
+          }}
           size="small"
           fullWidth
           slotProps={{
@@ -517,6 +539,13 @@ export function OrdersSection({
                   <SearchIcon fontSize="small" color="action" />
                 </InputAdornment>
               ),
+              endAdornment: q ? (
+                <InputAdornment position="end">
+                  <IconButton size="small" edge="end" aria-label={t("Очистить поиск")} onClick={() => setQ("")}>
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </InputAdornment>
+              ) : undefined,
             },
           }}
         />
@@ -651,6 +680,10 @@ export function OrdersSection({
         )}
         {!isSmUp && planChips}
       </Box>
+
+      {(specialFilter === "today" || specialFilter === "week") && !query.isPending && (
+        <PlanByDay orders={items} days={specialFilter === "week" ? 6 : 0} onOpen={setVisitsOrder} />
+      )}
 
       {query.isPending ? (
         <Stack spacing={1.5}>
@@ -878,7 +911,7 @@ export function OrdersSection({
                     ) : isDueSoon(o) ? (
                       <Chip
                         size="small"
-                        label={`${t("orders.dueSoon")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
+                        label={dayInput(0, o.deadline) === dayInput() ? t("Срок сегодня") : `${t("orders.dueSoon")}${o.deadline ? `, ${dateRu(o.deadline).replace(/\s*\d{4}\s*г\.?$/i, "")}` : ""}`}
                         sx={{
                           bgcolor: theme.md3.warningContainer,
                           color: theme.md3.onWarningContainer,
@@ -1134,17 +1167,16 @@ export function OrdersSection({
               )}
               {canPay && (
                 <>
-                  <Stack direction="row" spacing={0.75}>
-                    {payMethods.map(([k, label]) => (
-                      <Chip
-                        key={k}
-                        label={label}
-                        clickable
-                        color={payMethod === k ? "primary" : "default"}
-                        onClick={() => setPayMethod(payMethod === k ? "" : k)}
-                      />
-                    ))}
-                  </Stack>
+                  <PayMethodChips value={payMethod} onChange={setPayMethod} />
+                  <TextField
+                    size="small"
+                    type="date"
+                    label={t("Дата оплаты")}
+                    value={payDay}
+                    onChange={(e) => setPayDay(e.target.value)}
+                    slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: dayInput() } }}
+                    fullWidth
+                  />
                   <Stack direction="row" spacing={1} alignItems="flex-start">
                     <TextField
                       size="small"
@@ -1201,10 +1233,13 @@ export function OrdersSection({
       <ConfirmDialog
         open={!!confirmPayOrder}
         title={t("Отметить оплату")}
+        destructive={false}
         text={
           confirmPayOrder
             ? t("Отметить полную оплату {{sum}}?", {
-                sum: money(confirmPayOrder.balance_due, confirmPayOrder.currency || "KZT"),
+                sum: [money(confirmPayOrder.balance_due, confirmPayOrder.currency || "KZT"), payMethods.find(([k]) => k === payMethod)?.[1].toLocaleLowerCase()]
+                  .filter(Boolean)
+                  .join(", "),
               })
             : ""
         }
@@ -1402,6 +1437,7 @@ export function OrdersSection({
                 value={newProjName}
                 onChange={(e) => {
                   setNewProjName(e.target.value);
+                  if (!typeTouched) setNewProjType(guessProjectType(projectTypes, e.target.value));
                   setNewProjError("");
                 }}
                 error={!!newProjError}
@@ -1415,7 +1451,10 @@ export function OrdersSection({
                     labelId="ord-new-proj-type"
                     label={t("Тип изделия")}
                     value={newProjType}
-                    onChange={(e) => setNewProjType(String(e.target.value))}
+                    onChange={(e) => {
+                      setTypeTouched(true);
+                      setNewProjType(String(e.target.value));
+                    }}
                   >
                     {projectTypes.map((pt) => (
                       <MenuItem key={pt} value={pt}>
@@ -1557,7 +1596,25 @@ export function OrdersSection({
             ))}
           </Stack>
 
-          <DetailsToggle label={editing ? t("Ещё: статус, заметки, изделия") : t("Ещё: предоплата, заметки, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
+          {!editing && (
+            <>
+              <TextField
+                label={t("Предоплата, {{currency}}", { currency: curSym })}
+                value={prepayment}
+                onChange={(e) => {
+                  setPrepayment(e.target.value);
+                  setErrors((x) => ({ ...x, prepay: undefined }));
+                }}
+                error={!!errors.prepay}
+                helperText={errors.prepay}
+                slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                fullWidth
+              />
+              {prepayment.trim() && <PayMethodChips value={payMethod} onChange={setPayMethod} />}
+            </>
+          )}
+
+          <DetailsToggle label={t("Ещё: статус, заметки, изделия")} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)}>
           <Stack spacing={2}>
           <Stack direction="row" spacing={1.5}>
             <FormControl fullWidth>
@@ -1575,20 +1632,6 @@ export function OrdersSection({
                 ))}
               </Select>
             </FormControl>
-            {!editing && (
-            <TextField
-              label={t("Предоплата, {{currency}}", { currency: curSym })}
-              value={prepayment}
-              onChange={(e) => {
-                setPrepayment(e.target.value);
-                setErrors((x) => ({ ...x, prepay: undefined }));
-              }}
-              error={!!errors.prepay}
-              helperText={errors.prepay}
-              slotProps={{ htmlInput: { inputMode: "decimal" } }}
-              fullWidth
-            />
-            )}
           </Stack>
 
           <TextField

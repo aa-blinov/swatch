@@ -1028,6 +1028,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         const dateNode = (
                           <Box component="span" sx={{ whiteSpace: "nowrap" }}>
                             {dateRu(b.purchased_at)}
+                            {b.supplier ? `, ${b.supplier}` : ""}
                           </Box>
                         );
                         return (
