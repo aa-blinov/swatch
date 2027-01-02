@@ -21,7 +21,7 @@ test("полный сценарий пошива", async ({ page }) => {
   await page.getByLabel("Логин").fill(username);
   await page.getByLabel("Пароль", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Войти" }).click();
-  const guide = page.getByRole("dialog", { name: "Быстрый старт" });
+  const guide = page.getByRole("dialog", { name: "Добро пожаловать в Лапку" });
   await guide.waitFor({ timeout: 3000 }).then(() => guide.getByRole("button", { name: "Пропустить" }).click(), () => {});
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
 
@@ -42,9 +42,7 @@ test("полный сценарий пошива", async ({ page }) => {
   }
 
   // Материал с фотографией (SpeedDial -> Материал)
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
-  await page.waitForTimeout(250);
-  await page.getByRole("menuitem", { name: "Материал" }).click();
+  await page.getByRole("button", { name: "Ткань", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Новый материал" });
   await sheet.locator('input[type="file"]').nth(1).setInputFiles(
     path.join(process.cwd(), "e2e", "fixtures", "fabric.png"),
@@ -60,16 +58,15 @@ test("полный сценарий пошива", async ({ page }) => {
   const card = page.getByRole("button", { name: new RegExp(matName) }).first();
   await expect(card).toBeVisible();
   await card.click();
-  await expect(page.getByText("Фактически")).toBeVisible();
+  await expect(page.getByText("Всего", { exact: true })).toBeVisible();
   const materialId = page.url().split("/materials/")[1];
   expect(materialId).toBeTruthy();
 
   // Идея с материалом
+  await page.getByRole("main").getByRole("button", { name: "Материалы" }).click();
   await page.getByRole("button", { name: "Идеи" }).click();
   await expect(page.getByRole("heading", { name: "Идеи" })).toBeVisible();
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
-  await page.waitForTimeout(250);
-  await page.getByRole("menuitem", { name: "Идея" }).click();
+  await page.getByRole("button", { name: "Идея", exact: true }).click();
   const collSheet = page.getByRole("dialog", { name: "Новая идея" });
   await collSheet.getByLabel("Название").fill(collName);
   await collSheet.getByRole("button", { name: "Создать" }).click();
@@ -83,28 +80,31 @@ test("полный сценарий пошива", async ({ page }) => {
   await expect(page.getByText(matName).first()).toBeVisible();
 
   // Изделие из идеи
-  await page.getByRole("button", { name: "Создать изделие" }).click();
+  await page.getByRole("region", { name: "Действия" }).getByRole("button", { name: "Создать изделие" }).click();
   await expect(page.getByRole("heading", { name: collName })).toBeVisible();
-  await expect(page.getByText(/Отложено 0/)).toBeVisible();
 
-  // Резервирование 2,2 м
-  await page.getByRole("button", { name: "Зарезервировать" }).click();
-  const resSheet = page.getByRole("dialog", { name: "Зарезервировать" });
+  // План 2,2 м и отложить под изделие
+  await page.getByRole("button", { name: "Указать план" }).click();
+  const planSheet = page.getByRole("dialog", { name: "Плановый расход" });
+  await planSheet.getByLabel(/Количество/).fill("2,2");
+  await planSheet.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("button", { name: "Отложить 2,2 м" }).click();
+  const resSheet = page.getByRole("dialog", { name: "Отложить" });
   await resSheet.getByLabel(/Количество/).fill("2.2");
   await resSheet.getByRole("button", { name: "Сохранить" }).click();
   await expect(page.getByText(/Отложено 2,2/)).toBeVisible();
 
   // Таймер + ручные 2 часа
   await page.getByRole("button", { name: "Запустить таймер" }).first().click();
-  await expect(page.getByRole("status", { name: "Активная сессия таймера" })).toBeVisible();
   await page.waitForTimeout(1300);
-  await page.getByRole("status", { name: "Активная сессия таймера" }).getByRole("button", { name: "Завершить сессию" }).click();
+  await page.getByRole("button", { name: "Завершить сессию" }).click();
 
   await page.getByRole("tab", { name: "Время" }).click();
-  await page.getByLabel(/Час/i).fill("2");
-  await page.getByLabel(/Мин/i).fill("0");
-  await page.locator("main").getByRole("button", { name: /Добавить/ }).first().click();
-  await expect(page.getByText(/2 ч 0 мин/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Записать вручную" }).click();
+  const timeSheet = page.getByRole("dialog");
+  await timeSheet.getByRole("button", { name: "+2 ч" }).click();
+  await timeSheet.getByRole("button", { name: /Добавить|Сохранить|Записать/ }).last().click();
+  await expect(page.getByText(/2 ч/).first()).toBeVisible();
 
   // Завершение изделия списанием 1,9 м
   await page.getByRole("button", { name: "Завершить изделие" }).click();
@@ -115,10 +115,12 @@ test("полный сценарий пошива", async ({ page }) => {
 
   await expect(page.getByText(/Завершено/).first()).toBeVisible();
   await page.getByRole("tab", { name: "Себестоимость" }).click();
-  await expect(page.getByText(/6\s650/)).toBeVisible();
+  await expect(page.getByText(/материалы 7\s700/)).toBeVisible();
+  // Факт: 1,9 м × 3500 = 6650 плюс 2 ч работы и пара секунд таймера
+  await expect(page.getByRole("heading", { name: /^11\s65\d/ })).toBeVisible();
 
   // Остаток материала: 5 − 1,9 = 3,1 м
   await page.goto(`/materials/${materialId}`);
-  await expect(page.getByText("Фактически")).toBeVisible();
+  await expect(page.getByText("Всего", { exact: true })).toBeVisible();
   await expect(page.getByText(/3,1\s*м/).first()).toBeVisible();
 });

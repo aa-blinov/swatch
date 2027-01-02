@@ -1,5 +1,5 @@
 import { apiUrl, downloadBlob, openExternal } from "../platform";
-import type { AnyRec } from "./api";
+import { fetchFile, type AnyRec } from "./api";
 import { ORDER_STATUSES, UNITS, dateRu, money, num, visitWhen } from "./format";
 import { toast } from "./hooks";
 import i18n from "./i18n";
@@ -233,12 +233,8 @@ export async function shareOrDownloadBackup(
   filename: string,
   preferShare: boolean,
 ): Promise<"shared" | "downloaded" | "failed"> {
-  const res = await fetch(apiUrl(path), { credentials: "same-origin" });
-  if (!res.ok) {
-    toast(i18n.t("Не удалось скачать файл"), "error");
-    return "failed";
-  }
-  const blob = await res.blob();
+  const blob = await fetchFile(path);
+  if (!blob) return "failed";
   if (preferShare && typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       const file = new File([blob], filename, { type: blob.type || "application/zip" });

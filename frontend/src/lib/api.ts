@@ -287,6 +287,18 @@ export async function importBackup(file: File): Promise<ImportTodo> {
   }
 }
 
+/** Файл в память. При отказе сервера или обрыве посреди файла говорим об этом сами и отдаём null. */
+export async function fetchFile(path: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(apiUrl(path), { credentials: "same-origin" });
+    if (res.ok) return await res.blob();
+  } catch {
+    /* нет сети: ниже то же сообщение */
+  }
+  notifyError(i18n.t("Не удалось скачать файл"));
+  return null;
+}
+
 /** direct: браузер качает сам, мимо памяти страницы. Сотни мегабайт в памяти вкладку на телефоне убивают. */
 export async function downloadWithAuth(path: string, filename: string, direct = false): Promise<boolean> {
   if (direct) {
@@ -298,12 +310,8 @@ export async function downloadWithAuth(path: string, filename: string, direct = 
     a.remove();
     return true;
   }
-  const res = await fetch(apiUrl(path), { credentials: "same-origin" });
-  if (!res.ok) {
-    notifyError(i18n.t("Не удалось скачать файл"));
-    return false;
-  }
-  const blob = await res.blob();
+  const blob = await fetchFile(path);
+  if (!blob) return false;
   downloadBlob(blob, filename);
   return true;
 }

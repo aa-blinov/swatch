@@ -11,6 +11,8 @@ export default defineConfig({
     baseURL: process.env.PLAYWRIGHT_BASE_URL || "http://localhost:8080",
     viewport: { width: 375, height: 812 },
     locale: "ru-RU",
+    // PLAYWRIGHT_BROWSER=webkit гоняет те же сценарии на движке Safari
+    browserName: (process.env.PLAYWRIGHT_BROWSER as "chromium" | "webkit" | undefined) || "chromium",
     launchOptions: process.env.PLAYWRIGHT_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
       : undefined,

@@ -8,7 +8,7 @@ async function login(page: Page) {
   await page.getByLabel("Логин").fill(USERNAME);
   await page.getByLabel("Пароль", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Войти" }).click();
-  const guide = page.getByRole("dialog", { name: "Быстрый старт" });
+  const guide = page.getByRole("dialog", { name: "Добро пожаловать в Лапку" });
   await guide.waitFor({ timeout: 3000 }).then(() => guide.getByRole("button", { name: "Пропустить" }).click(), () => {});
   await expect(page.getByRole("heading", { name: "Материалы" })).toBeVisible();
   const cookies = await page.context().cookies();
@@ -52,21 +52,24 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
     await sheet.getByLabel("Срок").fill(soonDate);
     await sheet.getByLabel(/Цена заказа/).fill("30000");
     await sheet.getByLabel(/Предоплата|Оплачено/).fill("10000");
+    await sheet.getByRole("button", { name: "Наличные" }).click();
     await sheet.getByRole("button", { name: "Создать заказ" }).click();
     await expect(sheet).toBeHidden();
 
     const card = page.locator(".MuiCard-root", { hasText: clientEarly });
-    await expect(card.getByRole("link", { name: "+7 701 555-12-34" })).toHaveAttribute("href", "tel:+77015551234");
-    await expect(card.getByText("Скоро срок")).toBeVisible();
+    await expect(card.getByRole("link", { name: "Написать в WhatsApp" })).toHaveAttribute("href", /wa\.me\/77015551234/);
+    await expect(card.getByText(/Скоро срок/)).toBeVisible();
 
     // По умолчанию сортировка «По сроку»: ранний должен идти раньше позднего
-    const allClients = await page.locator(".MuiCard-root h3").allTextContents();
+    const allClients = await page.locator(".MuiCard-root h4").allTextContents();
     expect(allClients.indexOf(clientEarly)).toBeLessThan(allClients.indexOf(clientLate));
 
     // Создать изделие из заказа
-    await card.getByRole("button", { name: "+ Изделие" }).click();
+    await card.getByRole("button", { name: "Привязать изделие" }).click();
     const projSheet = page.getByRole("dialog", { name: "Новое изделие для заказа" });
     await expect(projSheet).toBeVisible();
+    const createNew = projSheet.getByRole("button", { name: "Создать новое" });
+    if (await createNew.isVisible()) await createNew.click();
     await projSheet.getByLabel("Размер").fill("44");
     await projSheet.getByRole("button", { name: "Создать и открыть" }).click();
     await expect(projSheet).toBeHidden();
@@ -77,12 +80,15 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
 
     // Частичная доплата и подтверждение полной оплаты
     const cardAgain = page.locator(".MuiCard-root", { hasText: clientEarly });
-    await cardAgain.getByRole("button", { name: "Внести часть" }).click();
-    await cardAgain.getByLabel(/Сумма/).fill("5000");
-    await cardAgain.getByRole("button", { name: "Записать" }).click();
-    await expect(cardAgain.getByText(/15\s000/)).toHaveCount(2);
+    await cardAgain.getByRole("button", { name: "Оплата" }).click();
+    const money = page.getByRole("dialog");
+    await money.getByRole("button", { name: "Наличные" }).click();
+    await money.getByLabel(/Сумма/).fill("5000");
+    await money.getByRole("button", { name: "Записать", exact: true }).click();
+    await expect(cardAgain.getByText(/15\s000/)).toBeVisible();
 
-    await cardAgain.getByRole("button", { name: "Закрыть долг" }).click();
+    if (!(await money.isVisible())) await cardAgain.getByRole("button", { name: "Оплата" }).click();
+    await money.getByRole("button", { name: "Закрыть долг" }).click();
     const confirmPay = page.getByRole("alertdialog", { name: "Отметить оплату" });
     await expect(confirmPay).toBeVisible();
     await confirmPay.getByRole("button", { name: "Отметить оплату" }).click();
@@ -90,7 +96,6 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
 
     // Сводка «Заказы клиентов» в Профиль -> Итоги (по умолчанию «Месяц»)
     await page.getByRole("button", { name: "Профиль" }).click();
-    await expect(page.getByText("Заказы клиентов")).toBeVisible();
     await expect(page.getByText(/активн(ый заказ|ых заказа|ых заказов)/i)).toBeVisible();
     await expect(page.getByText("Ожидают оплаты")).toBeVisible();
   });
@@ -107,7 +112,7 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
       data: { name: locName },
     });
 
-    await page.getByRole("button", { name: "Добавить", exact: true }).click();
+    await page.getByRole("button", { name: "Ткань", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Новый материал" });
     await sheet.getByRole("button", { name: "Фурнитура", exact: true }).click();
     await expect(sheet.getByLabel("Единица")).toContainText("шт.");
@@ -125,17 +130,17 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
     await page.getByRole("button", { name: new RegExp(fabricName) }).first().click();
     await expect(page.getByText("Всего")).toBeVisible();
 
-    // Вкладка «Партии и отрезы»: разделение отреза в сантиметрах
-    await page.getByRole("tab", { name: "Партии и отрезы" }).click();
+    // Вкладка «Покупки и отрезы»: разделение отреза
+    await page.getByRole("tab", { name: "Покупки и отрезы" }).click();
     await page.getByRole("button", { name: "Разделить отрез" }).click();
-    await page.getByLabel("Новая часть, см").fill("120");
+    await page.getByLabel("Новая часть, м").fill("1,2");
     await page.getByRole("button", { name: "Готово" }).click();
-    await expect(page.getByText(/1[,.]2\s*м/)).toBeVisible();
-    await expect(page.getByText(/1[,.]8\s*м/)).toBeVisible();
+    await expect(page.getByText(/1,2\s*м\s*×\s*150\s*см/)).toBeVisible();
+    await expect(page.getByText(/1,8\s*м\s*×\s*150\s*см/)).toBeVisible();
 
     // View-first -> «Редактировать»
-    await page.getByRole("button", { name: "Редактировать", exact: true }).click();
-    const editSheet = page.getByRole("dialog", { name: "Редактировать карточку" });
+    await page.getByRole("button", { name: /Изменить/ }).first().click();
+    const editSheet = page.getByRole("dialog", { name: "Изменить карточку" });
     await editSheet.getByLabel("Место хранения").click();
     await page.getByRole("option", { name: locName }).click();
     await editSheet.getByLabel("Поставщик").fill("Текстиль Дом");
@@ -155,7 +160,7 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
     // Создать изделие из материала
     await page.getByRole("button", { name: "Создать изделие" }).click();
     const newProjSheet = page.getByRole("dialog", { name: "Новое изделие" });
-    await expect(newProjSheet.getByText(new RegExp(`Ткань: ${fabricName}`))).toBeVisible();
+    await expect(newProjSheet.getByText(new RegExp(fabricName))).toBeVisible();
     await newProjSheet.getByLabel("Название").fill(`Блуза из вискозы ${stamp}`);
     await newProjSheet.getByLabel(/Плановое количество/).fill("2");
     await newProjSheet.getByRole("button", { name: "Создать" }).click();
@@ -179,10 +184,14 @@ test.describe("пользовательские пути ЦА (A + B) — MD3 PW
 
     await page.goto(`/projects/${p1.id}`);
     await page.getByRole("main").getByRole("button", { name: "Запустить таймер" }).click();
-    await expect(page.getByRole("status", { name: "Активная сессия таймера" })).toContainText(p1.name);
+    await expect(page.getByRole("button", { name: "Завершить сессию" })).toBeVisible();
 
     await page.goto(`/projects/${p2.id}`);
     await page.getByRole("main").getByRole("button", { name: "Переключить таймер" }).click();
+    await expect(page.getByRole("button", { name: "Переключить таймер" })).toBeHidden();
+    await expect(page.getByRole("status", { name: "Активная сессия таймера" })).toBeHidden();
+    // На других экранах плашка показывает именно второе изделие
+    await page.goto("/");
     await expect(page.getByRole("status", { name: "Активная сессия таймера" })).toContainText(p2.name);
 
     await clearActiveTimer(page, csrf);

@@ -85,7 +85,10 @@ window.addEventListener("unhandledrejection", (event) => {
     return;
   }
   event.preventDefault();
-  window.dispatchEvent(new CustomEvent("swatch-toast", { detail: { message, kind: "error" } }));
+  window.dispatchEvent(new CustomEvent("swatch-toast", {
+    // Текст TypeError технический и по-английски («Load failed»), человеку его не показываем
+    detail: { message: reason instanceof TypeError ? i18n.t("common.error") : message, kind: "error" },
+  }));
 });
 
 window.addEventListener("vite:preloadError", (event) => {

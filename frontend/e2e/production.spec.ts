@@ -4,7 +4,7 @@ const USERNAME = process.env.SWATCH_USER || "owner";
 const PASSWORD = process.env.SWATCH_PASSWORD || "secret-password";
 
 async function dismissOnboarding(page: Page) {
-  const guide = page.getByRole("dialog", { name: "Быстрый старт" });
+  const guide = page.getByRole("dialog", { name: "Добро пожаловать в Лапку" });
   await guide
     .waitFor({ timeout: 3000 })
     .then(() => guide.getByRole("button", { name: "Пропустить" }).click(), () => {});
@@ -71,7 +71,8 @@ test.describe("продакшен-проверки: мультиаккаунт �
 
     await page.getByRole("button", { name: "Профиль" }).click();
     await page.getByRole("tab", { name: "Покупки" }).click();
-    await expect(page.getByRole("heading", { name: "Вручную" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Свои покупки" })).toBeVisible();
+    await page.getByRole("main").getByRole("button", { name: "Добавить" }).click();
 
     await context.setOffline(true);
     await page.getByLabel("Название").fill(itemName);

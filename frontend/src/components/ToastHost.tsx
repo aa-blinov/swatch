@@ -67,8 +67,9 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
       };
       value.signal?.addEventListener("abort", () => setQueue((prev) => prev.filter((x) => x.id !== nextItem.id)));
       setQueue((prev) => {
-        // Предложение (info) не вытесняет «Отменить» и «Повторить», а ждёт за ними
-        if (prev.length > 0 && prev[0].actionLabel && nextItem.kind !== "info") {
+        // Предложение (info) не вытесняет «Отменить» и «Повторить», а ждёт за ними.
+        // Прошлое «сохранено» новое сообщение сменяет сразу, а непрочитанную ошибку нет
+        if (prev.length > 0 && (prev[0].actionLabel || prev[0].kind !== "error") && nextItem.kind !== "info") {
           settleDismiss(prev[0]);
           return [nextItem, ...prev.slice(1)];
         }
