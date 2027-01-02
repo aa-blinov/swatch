@@ -11,6 +11,8 @@ class Settings:
         self.cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
         self.session_ttl_days: int = int(os.getenv("SESSION_TTL_DAYS", "30"))
         self.max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
+        # Место под фото и PDF на одну мастерскую
+        self.media_quota_bytes: int = int(os.getenv("MEDIA_QUOTA_BYTES") or 1024 ** 3)
         self.max_image_pixels: int = int(os.getenv("MAX_IMAGE_PIXELS", "40000000"))
         self.cors_origins: list[str] = [o for o in os.getenv("CORS_ORIGINS", "").split(",") if o]
         self.allow_registration: bool = os.getenv("ALLOW_REGISTRATION", "true").lower() in ("1", "true", "yes")

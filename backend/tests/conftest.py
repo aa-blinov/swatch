@@ -8,6 +8,7 @@ os.environ["MEDIA_DIR"] = os.path.join(tempfile.gettempdir(), "swatch-test-media
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import ratelimit
 from app.main import app
 
 
@@ -42,3 +43,9 @@ def make_project(client, name="Платье"):
     r = client.post("/api/v1/projects", json={"name": name, "project_type": "Платье"})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    # Все тесты ходят с одного адреса, счётчики попыток не должны переходить из одного в другой
+    ratelimit._hits.clear()

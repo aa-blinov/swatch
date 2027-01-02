@@ -2,8 +2,11 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import os
 import re
+import shutil
+import tempfile
 import uuid
 import zipfile
 from collections import defaultdict
@@ -13,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -37,6 +40,7 @@ from app.api.schemas import (
     CurrentProjectIn,
     CutIn,
     CutPatch,
+    DeleteAccountIn,
     DemoSeedIn,
     ExpenseIn,
     ExpensePatch,
@@ -84,7 +88,8 @@ from app.api.schemas import (
     WorkStagePatch,
 )
 from app.core.config import get_settings
-from app.core.errors import err
+from app.core.errors import ApiError, err
+from app.core.ratelimit import allow_login, client_ip, forgive, limit, login_ok
 from app.core.security import (
     hash_password,
     needs_rehash,
@@ -94,6 +99,7 @@ from app.core.security import (
 )
 from app.core.staff import StaffRoute
 from app.database.models import (
+    Base,
     Category,
     Client,
     Collection,
@@ -138,7 +144,7 @@ from app.services import inventory as inv
 from app.services.costing import money, project_cost, projects_cost_bulk
 from app.services.demo import clear_demo_data, create_demo_data
 from app.services.emailer import send_email
-from app.services.media import media_path, process_upload, thumb_name_for
+from app.services.media import check_quota, media_path, media_used, process_upload, thumb_name_for
 from app.services.orders import (
     add_payment,
     backfill_payments,
@@ -201,8 +207,8 @@ from app.services.timer import (
     start_session,
 )
 
+logger = logging.getLogger("swatch")
 router = APIRouter(dependencies=[Depends(verify_csrf)], route_class=StaffRoute)
-login_attempts: dict[str, list[datetime]] = {}
 
 
 def uq(value) -> uuid.UUID | None:
@@ -283,20 +289,6 @@ def _normalize_email(raw: str | None) -> str | None:
     return val
 
 
-def _rate_limit_check(key: str) -> None:
-    now = datetime.now(UTC)
-    attempts = [t for t in login_attempts.get(key, []) if now - t < timedelta(minutes=5)]
-    if len(attempts) >= 10:
-        raise err("too_many_attempts", "Слишком много попыток. Попробуйте позже", 429)
-
-
-def _rate_limit_hit(key: str) -> None:
-    now = datetime.now(UTC)
-    attempts = [t for t in login_attempts.get(key, []) if now - t < timedelta(minutes=5)]
-    attempts.append(now)
-    login_attempts[key] = attempts
-
-
 @router.get("/auth/state")
 def auth_state(db: Session = Depends(get_db)):
     settings = get_settings()
@@ -330,20 +322,16 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
     settings = get_settings()
     if not settings.allow_registration:
         raise err("registration_disabled", "Регистрация отключена администратором", 403)
-    host = request.client.host if request.client else "?"
-    key = f"reg:{host}"
-    _rate_limit_check(key)
     username = body.username.strip()
     if len(username) < 2:
         raise err("invalid_username", "Логин должен содержать не менее 2 символов")
     if len(body.password) < 8:
         raise err("weak_password", "Пароль должен содержать не менее 8 символов")
     email = _normalize_email(body.email)
+    limit(f"register:{client_ip(request)}", 10, 3600)
     if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
-        _rate_limit_hit(key)
         raise err("username_taken", "Этот логин уже занят", 409)
     if email and db.execute(select(User).where(User.email == email)).scalar_one_or_none():
-        _rate_limit_hit(key)
         raise err("email_taken", "Этот email уже используется", 409)
     user = User(
         username=username,
@@ -357,24 +345,23 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
     db.commit()
     issue_session(db, response, user)
     db.commit()
-    login_attempts.pop(key, None)
     return {"username": user.username, "email": user.email}
 
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    key = f"{request.client.host if request.client else '?'}:{body.username}"
-    _rate_limit_check(key)
     ident = body.username.strip()
+    ip = client_ip(request)
+    if not allow_login(ip, ident):
+        raise err("too_many_attempts", "Слишком много попыток. Попробуйте позже", 429)
     user = db.execute(select(User).where(User.username == ident)).scalar_one_or_none()
     if not user and "@" in ident:
         user = db.execute(select(User).where(User.email == ident.lower())).scalar_one_or_none()
     if not user or not verify_password(user.password_hash, body.password):
-        _rate_limit_hit(key)
         raise err("invalid_credentials", "Неверный логин или пароль", 401)
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
-    login_attempts.pop(key, None)
+    login_ok(ip, ident)
     issue_session(db, response, user)
     db.commit()
     return {"username": user.username}
@@ -385,13 +372,11 @@ def password_reset_request(body: PasswordResetRequestIn, request: Request, db: S
     settings = get_settings()
     if not settings.smtp_enabled or not settings.smtp_host:
         raise err("smtp_disabled", "Сброс пароля по почте недоступен (SMTP не настроен)", 503)
-    host = request.client.host if request.client else "?"
-    key = f"reset:{host}"
-    _rate_limit_check(key)
-    _rate_limit_hit(key)
+    limit(f"reset:{client_ip(request)}", 10, 300)
     ident = body.identifier.strip()
     if not ident:
         return {"ok": True}
+    limit(f"reset-to:{ident.lower()}", 5, 3600)  # чтобы чужую почту не заваливали письмами
     user = db.execute(select(User).where(User.email == ident.lower())).scalar_one_or_none()
     if not user:
         user = db.execute(select(User).where(User.username == ident)).scalar_one_or_none()
@@ -413,7 +398,9 @@ def password_reset_request(body: PasswordResetRequestIn, request: Request, db: S
 
 
 @router.post("/auth/password-reset/confirm")
-def password_reset_confirm(body: PasswordResetConfirmIn, response: Response, db: Session = Depends(get_db)):
+def password_reset_confirm(body: PasswordResetConfirmIn, request: Request, response: Response,
+                           db: Session = Depends(get_db)):
+    limit(f"reset-confirm:{client_ip(request)}", 10, 300)
     if len(body.new_password) < 8:
         raise err("weak_password", "Пароль должен содержать не менее 8 символов")
     th = token_hash(body.token.strip())
@@ -435,12 +422,18 @@ def password_reset_confirm(body: PasswordResetConfirmIn, response: Response, db:
     return {"ok": True, "username": user.username}
 
 
+def confirm_password(user: User, password: str) -> None:
+    limit(f"password:{user.id}", 10, 300)
+    if not verify_password(user.password_hash, password):
+        raise err("invalid_credentials", "Текущий пароль неверен", 401)
+    forgive(f"password:{user.id}")
+
+
 @router.post("/auth/change-password")
 def change_password(body: ChangePasswordIn, request: Request, response: Response,
                     db: Session = Depends(get_db), user: User = Depends(get_current_user),
                     _cookie: None = Depends(require_cookie_session)):
-    if not verify_password(user.password_hash, body.current_password):
-        raise err("invalid_credentials", "Текущий пароль неверен", 401)
+    confirm_password(user, body.current_password)
     if len(body.new_password) < 8:
         raise err("weak_password", "Пароль должен содержать не менее 8 символов")
     user.password_hash = hash_password(body.new_password)
@@ -450,6 +443,29 @@ def change_password(body: ChangePasswordIn, request: Request, response: Response
     db.flush()
     issue_session(db, response, user)
     db.commit()
+    return {"ok": True}
+
+
+@router.post("/auth/delete-account")
+def delete_account(body: DeleteAccountIn, response: Response, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user), _cookie: None = Depends(require_cookie_session)):
+    """Безвозвратно удаляет мастерскую: все записи, файлы, помощников, сессии и токены."""
+    confirm_password(user, body.password)
+    # Пока строка занята, никто не допишет записи этому пользователю: внешний ключ дождётся конца и откажет
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    ids = [user.id, *db.execute(select(User.id).where(User.owner_id == user.id)).scalars().all()]
+    for table in reversed(Base.metadata.sorted_tables):
+        if "user_id" in table.c:
+            db.execute(delete(table).where(table.c.user_id.in_(ids)))
+    db.execute(delete(User).where(User.id.in_(ids)))
+    db.commit()
+    # Файлы только после записи в базу: если она не удалась, фото должны остаться
+    folder = get_settings().media_dir / str(ids[0])
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        logger.error("Account deleted, but its media folder is still on disk: %s", folder)
+    response.delete_cookie("swatch_session", path="/")
+    response.delete_cookie("swatch_csrf", path="/")
     return {"ok": True}
 
 
@@ -556,6 +572,7 @@ def test_email(body: TestEmailIn, user: User = Depends(get_current_user)):
     """Проверка SMTP владельцем: тестовое письмо на указанный адрес."""
     if "@" not in body.to:
         raise err("invalid_email", "Некорректный адрес электронной почты")
+    limit(f"test-email:{user.id}", 5, 3600)
     send_email(body.to, "Лапка: проверка почты",
                "Настройки SMTP в Лапке работают: письма отправляются.")
     return {"sent": True, "to": body.to}
@@ -5766,6 +5783,7 @@ def reorder_media(body: dict, db: Session = Depends(get_db), user: User = Depend
 
 
 # ---------------------------------------------------------------- backup
+MAX_BACKUP_JSON = 200 * 1024 * 1024
 BACKUP_TABLES = [
     UserSettings, Category, StorageLocation, Tag, MediaAsset, Material, MaterialBatch,
     FabricCut, Project, ProjectMaterial, StockMovement, StockReservation, WorkStage,
@@ -5808,6 +5826,8 @@ def backup_status(user: User = Depends(get_current_user)):
     return {
         "storage_engine": engine,
         "media_dir": str(settings.media_dir),
+        "media_used_bytes": media_used(user.id),
+        "media_quota_bytes": settings.media_quota_bytes,
         "auto_backup_enabled": bool(auto_dir),
         "auto_backup_interval_hours": interval_hours,
         "auto_backup_includes": ["database", "media"],
@@ -5822,9 +5842,10 @@ def backup_status(user: User = Depends(get_current_user)):
 def backup_export(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = {"format": "swatch-backup-v1", "exported_at": datetime.now(UTC).isoformat(),
             "currency": user.settings.currency if user.settings else "KZT", "tables": {}}
-    checksum_src = io.BytesIO()
+    # Во временный файл, а не в память: большой архив уронил бы сервер для всех
+    archive = tempfile.TemporaryFile()  # noqa: SIM115  закроется, когда ответ уйдёт
     media_dir = get_settings().media_dir / str(user.id)
-    with zipfile.ZipFile(checksum_src, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
         for model in BACKUP_TABLES:
             rows = db.execute(select(model).where(model.user_id == user.id)).scalars().all()
             data["tables"][model.__tablename__] = [dump_row(r) for r in rows]
@@ -5833,10 +5854,13 @@ def backup_export(db: Session = Depends(get_db), user: User = Depends(get_curren
             for f in media_dir.iterdir():
                 if f.is_file():
                     zf.write(f, f"media/{f.name}")
-    payload = checksum_src.getvalue()
-    digest = hashlib.sha256(payload).hexdigest()
-    return Response(content=payload, media_type="application/zip", headers={
+    size = archive.tell()
+    archive.seek(0)
+    digest = hashlib.file_digest(archive, "sha256").hexdigest()
+    archive.seek(0)
+    return StreamingResponse(iter(lambda: archive.read(1 << 20), b""), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="swatch-backup.zip"',
+        "Content-Length": str(size),
         "X-Checksum-Sha256": digest})
 
 
@@ -5848,14 +5872,22 @@ async def backup_import(request: Request, db: Session = Depends(get_db),
         import zipfile as _zf
         if raw[:2] == b"PK":
             zf = _zf.ZipFile(io.BytesIO(raw))
+            # Размеры из оглавления: больше заявленного zipfile не распакует, так что zip-бомба сюда не пройдёт
+            if zf.getinfo("backup.json").file_size > MAX_BACKUP_JSON:
+                raise ValueError("backup.json слишком большой")
             payload = json.loads(zf.read("backup.json"))
-            for name in zf.namelist():
-                if name.startswith("media/"):
-                    dest = get_settings().media_dir / str(user.id) / Path(name).name
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(zf.read(name))
+            folder = get_settings().media_dir / str(user.id)
+            files = {Path(i.filename).name: i for i in zf.infolist()
+                     if i.filename.startswith("media/") and not i.is_dir()}
+            check_quota(user.id, sum(
+                i.file_size - (p.stat().st_size if (p := folder / n).is_file() else 0) for n, i in files.items()))
+            folder.mkdir(parents=True, exist_ok=True)
+            for name, info in files.items():
+                (folder / name).write_bytes(zf.read(info))
         else:
             payload = json.loads(raw)
+    except ApiError:
+        raise
     except Exception as exc:
         raise err("invalid_backup", f"Некорректная резервная копия: {exc}")
     if payload.get("format") != "swatch-backup-v1":
@@ -5876,8 +5908,9 @@ async def backup_import(request: Request, db: Session = Depends(get_db),
                 if col.name not in row or col.name in ("id", "user_id"):
                     continue
                 v = row[col.name]
-                if isinstance(col.type, type(model.__table__.columns[0].type)) and False:
-                    pass
+                if col.name in ("filename", "thumb_filename") and v is not None:
+                    # Имя из чужого архива: путь с ../ или / вёл бы к файлам других мастерских и сервера
+                    v = re.sub(r"[^\w.-]", "", str(v)).lstrip(".")
                 # UUID/datetime coercion by column type name
                 tname = type(col.type).__name__
                 if v is not None and ("UUID" in tname or col.name.endswith("_id")):

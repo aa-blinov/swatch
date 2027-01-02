@@ -1739,5 +1739,18 @@
   "Это доплата": "It's a surcharge",
   "Штук": "Pcs",
   "Штук: {{name}}": "Pcs: {{name}}",
-  "За все, {{currency}}": "For all, {{currency}}"
+  "За все, {{currency}}": "For all, {{currency}}",
+  "Удалить аккаунт": "Delete account",
+  "Удалить аккаунт?": "Delete your account?",
+  "Удаление…": "Deleting…",
+  "Сразу и навсегда удалятся все ткани, изделия, заказы, клиенты, фото и входы помощников. Вернуть их будет нельзя, поэтому сначала скачайте копию.": "All fabrics, projects, orders, clients, photos and staff logins will be deleted immediately and forever. There is no way to get them back, so download a backup first.",
+  "Фото и файлы:": "Photos and files:",
+  "занято {{used}} из {{total}} МБ.": "{{used}} of {{total}} MB used.",
+  "Слишком много попыток. Попробуйте позже": "Too many attempts. Try again later",
+  "Место для фото и файлов закончилось. Удалите лишнее и очистите корзину": "You are out of space for photos and files. Delete what you don't need and empty the trash",
+  "Текущий пароль неверен": "The current password is wrong",
+  "Неверный логин или пароль": "Wrong username or password",
+  "Этот логин уже занят": "This username is taken",
+  "Этот email уже используется": "This email is already in use",
+  "Файл превышает допустимый размер": "The file is too large"
 }

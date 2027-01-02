@@ -81,7 +81,7 @@ docker compose up --build -d
 Open http://localhost:8080 and register. Migrations run on start.
 
 Before exposing it to the internet, put it behind HTTPS and set `COOKIE_SECURE=true`.
-Set `ALLOW_REGISTRATION=false` once your accounts exist if you do not want strangers to sign up.
+Set `ALLOW_REGISTRATION=false` once your accounts exist if you do not want strangers to sign up. `MEDIA_QUOTA_BYTES` limits photo and file storage per account (1 GB by default).
 All settings are listed in [`.env.example`](.env.example).
 The full guide, including zero-downtime deployment on Dokploy, is in [`docs/release.md`](docs/release.md) (Russian).
 

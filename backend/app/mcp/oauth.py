@@ -15,6 +15,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.ratelimit import allow, allow_login, client_ip, login_ok
 from app.core.security import new_token, token_hash, verify_password
 from app.database.models import McpOAuthClient, McpOAuthCode, McpToken, User, UserSession
 from app.database.session import get_db
@@ -26,25 +27,6 @@ SCOPE = "swatch:all"
 CODE_TTL = timedelta(minutes=5)
 TOKEN_TTL = timedelta(days=30)
 OAUTH_CSRF_COOKIE = "swatch_oauth_csrf"
-
-_LOGIN_FAILURES: dict[str, list[float]] = {}
-_LOGIN_WINDOW_S = 300.0
-_LOGIN_MAX_FAILS = 10
-
-
-def _login_rate_ok(key: str) -> bool:
-    now = time.monotonic()
-    hits = [t for t in _LOGIN_FAILURES.get(key, ()) if now - t < _LOGIN_WINDOW_S]
-    if not hits:
-        _LOGIN_FAILURES.pop(key, None)
-    return len(hits) < _LOGIN_MAX_FAILS
-
-
-def _login_rate_hit(key: str) -> None:
-    now = time.monotonic()
-    hits = [t for t in _LOGIN_FAILURES.get(key, ()) if now - t < _LOGIN_WINDOW_S]
-    hits.append(now)
-    _LOGIN_FAILURES[key] = hits
 
 
 def public_base_url(request: Request) -> str:
@@ -381,6 +363,9 @@ def auth_server_metadata(request: Request):
 
 @oauth_router.post("/oauth/register")
 async def oauth_register(request: Request, db: Session = Depends(get_db)):
+    # Запас большой: облачные клиенты вроде Claude приходят за всех пользователей с одних адресов
+    if not allow(f"oauth-register:{client_ip(request)}", 100, 3600):
+        return JSONResponse({"error": "temporarily_unavailable"}, status_code=429, headers=cors_headers(request))
     try:
         body = await request.json()
     except Exception:
@@ -534,9 +519,8 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
     if not user:
         ident = str(form.get("username") or "").strip()
         pw = str(form.get("password") or "")
-        ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
-        rl_key = f"{ip}:{ident.lower()}"
-        if not _login_rate_ok(rl_key):
+        ip = client_ip(request)
+        if not allow_login(ip, ident):
             page_html = _render_consent_page(
                 client_name=client.client_name,
                 client_id=client.client_id,
@@ -555,7 +539,6 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
             select(User).where((User.username == ident) | (User.email == ident.lower()))
         ).scalar_one_or_none()
         if not found or not verify_password(found.password_hash, pw):
-            _login_rate_hit(rl_key)
             page_html = _render_consent_page(
                 client_name=client.client_name,
                 client_id=client.client_id,
@@ -570,6 +553,7 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
                 error_msg="Неверный логин или пароль.",
             )
             return HTMLResponse(page_html, status_code=401, headers={"Cache-Control": "no-store"})
+        login_ok(ip, ident)
         user = found
 
     raw_code = secrets.token_urlsafe(36)

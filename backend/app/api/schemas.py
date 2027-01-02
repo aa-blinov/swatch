@@ -28,6 +28,10 @@ class PasswordResetConfirmIn(BaseModel):
     new_password: str
 
 
+class DeleteAccountIn(BaseModel):
+    password: str
+
+
 class ChangePasswordIn(BaseModel):
     current_password: str
     new_password: str

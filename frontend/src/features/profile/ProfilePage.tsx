@@ -1,3 +1,8 @@
+import Divider from "@mui/material/Divider";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogActions from "@mui/material/DialogActions";
+import Dialog from "@mui/material/Dialog";
 import PaletteOutlinedIcon from "@mui/icons-material/PaletteOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -1815,7 +1820,69 @@ function HistoryTab() {
   );
 }
 
-function SettingsTab({ onLogout }: { onLogout: () => void }) {
+function DeleteAccountDialog({ open, onClose, onDeleted }: { open: boolean; onClose: () => void; onDeleted: () => void }) {
+  const { t } = useTranslation();
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const close = () => {
+    if (busy) return;
+    setPassword("");
+    onClose();
+  };
+  return (
+    <Dialog open={open} onClose={close} maxWidth="xs" fullWidth aria-labelledby="delete-account-title">
+      <Box
+        component="form"
+        noValidate
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          try {
+            await post("/api/v1/auth/delete-account", { password });
+            onDeleted();
+          } catch {
+            setBusy(false); // ошибку уже показал api()
+          }
+        }}
+      >
+        <DialogTitle id="delete-account-title">{t("Удалить аккаунт?")}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} alignItems="flex-start">
+            <Typography variant="body2">
+              {t("Сразу и навсегда удалятся все ткани, изделия, заказы, клиенты, фото и входы помощников. Вернуть их будет нельзя, поэтому сначала скачайте копию.")}
+            </Typography>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<DownloadOutlinedIcon />}
+              onClick={() => void downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip")}
+            >
+              {t("Скачать копию")}
+            </Button>
+            <TextField
+              label={t("settings.currentPassword")}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={close} color="inherit" disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" variant="contained" color="error" disabled={busy || !password}>
+            {busy ? t("Удаление…") : t("Удалить навсегда")}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted: () => void }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const navigate = useNavigate();
@@ -1846,6 +1913,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const backupStatus = useQuery({
     queryKey: ["backup-status"],
@@ -2268,6 +2336,12 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 [t("Удаление:"), t("всё уходит в «Корзину» — отмена за 5 сек. или восстановление позже.")],
                 [t("Без сети:"), t("settings.offlineQueueDesc")],
                 [t("Копия:"), t("один файл с записями и фото; импорт не стирает.")],
+                ...(backupStatus.data?.media_quota_bytes
+                  ? [[t("Фото и файлы:"), t("занято {{used}} из {{total}} МБ.", {
+                      used: Math.ceil(backupStatus.data.media_used_bytes / 1048576),
+                      total: Math.round(backupStatus.data.media_quota_bytes / 1048576),
+                    })]]
+                  : []),
                 ["", autoLine],
                 ...(autoFresh ? [["", deviceLine]] : []),
               ].map(([label, text]) => (
@@ -2368,6 +2442,11 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
               </Stack>
             </Stack>
           </Box>
+          <Divider sx={{ my: 2 }} />
+          <Button color="error" startIcon={<DeleteOutlineIcon />} onClick={() => setDeleteOpen(true)} sx={{ ml: -1 }}>
+            {t("Удалить аккаунт")}
+          </Button>
+          <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} onDeleted={onDeleted} />
         </AccordionDetails>
       </Accordion>
 
@@ -2666,15 +2745,16 @@ export function ProfilePage() {
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
   }, [t]);
 
+  const leave = () => {
+    void clearMediaCaches();
+    clearDrafts().catch(() => {});
+    clearKeys();
+    queryClient.clear();
+    void navigate({ to: "/login" });
+  };
   const logout = useMutation({
     mutationFn: () => api("/api/v1/auth/logout", { method: "POST" }),
-    onSuccess: () => {
-      void clearMediaCaches();
-      clearDrafts().catch(() => {});
-      clearKeys();
-      queryClient.clear();
-      void navigate({ to: "/login" });
-    },
+    onSuccess: leave,
   });
 
   const activeKey = TABS[tabIdx]?.[0] || "stats";
@@ -2742,7 +2822,7 @@ export function ProfilePage() {
       {activeKey === "shopping" && <ShoppingTab fromProject={search.fromProject} />}
       {activeKey === "patterns" && <PatternsTab />}
       {activeKey === "history" && <HistoryTab />}
-      {activeKey === "settings" && <SettingsTab onLogout={() => logout.mutate()} />}
+      {activeKey === "settings" && <SettingsTab onLogout={() => logout.mutate()} onDeleted={leave} />}
     </Box>
   );
 }

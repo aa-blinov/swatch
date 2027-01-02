@@ -37,11 +37,30 @@ def _write_thumb(image: Image.Image, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def media_used(user_id: uuid.UUID) -> int:
+    """Считаем по диску, а не по size_bytes: так видны миниатюры, и размер не подделать импортом архива."""
+    try:
+        with os.scandir(get_settings().media_dir / str(user_id)) as files:
+            return sum(f.stat().st_size for f in files)
+    except FileNotFoundError:
+        return 0
+
+
+def media_full(user_id: uuid.UUID, extra: int = 0) -> bool:
+    return media_used(user_id) + extra > get_settings().media_quota_bytes
+
+
+def check_quota(user_id: uuid.UUID, extra: int = 0) -> None:
+    if media_full(user_id, extra):
+        raise err("media_quota", "Место для фото и файлов закончилось. Удалите лишнее и очистите корзину", 413)
+
+
 def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
                    owner_type: str | None = None, owner_id=None) -> MediaAsset:
     settings = get_settings()
     if len(data) > settings.max_upload_bytes:
         raise err("file_too_large", "Файл превышает допустимый размер")
+    check_quota(user_id)
     if data[:5] == b"%PDF-":
         name = f"{uuid.uuid4()}.pdf"
         ( _media_root(user_id) / name).write_bytes(data)

@@ -1,0 +1,167 @@
+"""Лимиты попыток, квота на файлы, удаление аккаунта, безопасный импорт архива."""
+import io
+import json
+import uuid
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import func, select
+
+from app.core import ratelimit
+from app.core.config import get_settings
+from app.database.models import Base, User
+from app.database.session import SessionLocal
+from app.main import app
+
+PASSWORD = "secret-password"
+
+
+def png() -> bytes:
+    buf = io.BytesIO()
+    Image.effect_noise((300, 300), 90).convert("RGB").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def sign_up(ip="198.51.100.1") -> TestClient:
+    c = TestClient(app, headers={"X-Real-IP": ip})
+    r = c.post("/api/v1/auth/register", json={"username": f"u{uuid.uuid4().hex[:12]}", "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    c.headers["X-CSRF-Token"] = c.cookies["swatch_csrf"]
+    return c
+
+
+def upload(c):
+    return c.post("/api/v1/media/upload", files={"file": ("a.png", png(), "image/png")})
+
+
+def try_login(ip, username, password="wrong-password"):
+    return TestClient(app, headers={"X-Real-IP": ip}).post(
+        "/api/v1/auth/login", json={"username": username, "password": password}).status_code
+
+
+def test_login_limit_is_per_address_and_login(auth_client):
+    assert [try_login("203.0.113.1", "owner") for _ in range(11)] == [401] * 10 + [429]
+    # Регистр и пробелы лимит не обходят
+    assert try_login("203.0.113.1", " Owner ") == 429
+    # Человек с другого адреса войти может
+    assert try_login("203.0.113.2", "owner", PASSWORD) == 200
+
+
+def test_guessing_many_logins_from_one_address_is_stopped(auth_client):
+    codes = [try_login("203.0.113.3", f"nobody{i}") for i in range(50)]
+    assert codes == [401] * 50
+    assert try_login("203.0.113.3", "somebody") == 429
+
+
+def test_own_login_does_not_reset_address_counter(auth_client):
+    for i in range(50):
+        try_login("203.0.113.4", f"nobody{i}")
+        if i < 49:
+            assert try_login("203.0.113.4", "owner", PASSWORD) == 200
+    assert try_login("203.0.113.4", "owner", PASSWORD) == 429
+
+
+def test_registration_limit_counts_successes(auth_client):
+    for _ in range(10):
+        sign_up("203.0.113.5")
+    r = TestClient(app, headers={"X-Real-IP": "203.0.113.5"}).post(
+        "/api/v1/auth/register", json={"username": "one-too-many", "password": PASSWORD})
+    assert r.status_code == 429
+    sign_up("203.0.113.6")
+
+
+def test_ipv6_neighbours_share_a_counter_and_old_keys_are_dropped(monkeypatch):
+    class Req:
+        client = None
+
+        def __init__(self, ip):
+            self.headers = {"x-real-ip": ip}
+
+    assert ratelimit.client_ip(Req("2001:db8::1")) == ratelimit.client_ip(Req("2001:db8::2"))
+    monkeypatch.setattr(ratelimit, "_MAX_KEYS", 2)
+    ratelimit.allow("a", 1, -1)
+    ratelimit.allow("b", 1, 60)
+    ratelimit.allow("c", 1, 60)
+    assert set(ratelimit._hits) == {"b", "c"}
+
+
+def test_media_quota(auth_client, monkeypatch):
+    c = sign_up()
+    assert upload(c).status_code == 200
+    used = c.get("/api/v1/backup/status").json()["media_used_bytes"]
+    assert used > 0
+    archive = c.get("/api/v1/backup/export").content
+    monkeypatch.setattr(get_settings(), "media_quota_bytes", used)
+    # Свой же архив поверх тех же файлов места не добавляет
+    assert c.post("/api/v1/backup/import", content=archive).status_code == 200
+    other = sign_up()
+    monkeypatch.setattr(get_settings(), "media_quota_bytes", used - 1)
+    for r in (upload(c), other.post("/api/v1/backup/import", content=archive)):
+        assert (r.status_code, r.json()["error"]["code"]) == (413, "media_quota")
+    assert other.get("/api/v1/backup/status").json()["media_used_bytes"] == 0
+
+
+def test_imported_file_names_cannot_leave_own_folder(auth_client, tmp_path):
+    victim = tmp_path / "victim.webp"
+    victim.write_bytes(b"data")
+    c = sign_up()
+    asset_id = str(uuid.uuid4())
+    row = {"id": asset_id, "filename": str(victim), "thumb_filename": "../../" + victim.name, "kind": "image",
+           "mime": "image/webp", "archived": True}
+    r = c.post("/api/v1/backup/import", content=json.dumps(
+        {"format": "swatch-backup-v1", "tables": {"media_assets": [row]}}))
+    assert r.status_code == 200, r.text
+    exported = zipfile.ZipFile(io.BytesIO(c.get("/api/v1/backup/export").content))
+    saved = json.loads(exported.read("backup.json"))["tables"]["media_assets"][0]
+    assert "/" not in saved["filename"] + saved["thumb_filename"]
+    c.delete("/api/v1/trash")
+    assert victim.exists()
+
+
+def rows_of(ids) -> dict:
+    with SessionLocal() as db:
+        out = {t.name: db.execute(select(func.count()).select_from(t).where(t.c.user_id.in_(ids))).scalar_one()
+               for t in Base.metadata.sorted_tables if "user_id" in t.c}
+        out["users"] = db.execute(select(func.count()).select_from(User).where(User.id.in_(ids))).scalar_one()
+    return {k: v for k, v in out.items() if v}
+
+
+def test_delete_account_removes_everything_and_only_own(auth_client):
+    c, neighbour = sign_up(), sign_up()
+    for x in (c, neighbour):
+        assert x.post("/api/v1/onboarding/demo", json={}).status_code == 200
+        assert upload(x).status_code == 200
+    parent = c.post("/api/v1/categories", json={"name": "Родитель"}).json()
+    assert c.post("/api/v1/categories", json={"name": "Дочерняя", "parent_id": parent["id"]}).status_code == 200
+    staff_login = f"s{uuid.uuid4().hex[:10]}"
+    staff = c.post("/api/v1/staff", json={"username": staff_login, "password": PASSWORD, "display_name": "А"}).json()
+    helper = TestClient(app)
+    assert helper.post("/api/v1/auth/login", json={"username": staff_login, "password": PASSWORD}).status_code == 200
+    helper.headers["X-CSRF-Token"] = helper.cookies["swatch_csrf"]
+    token = c.post("/api/v1/mcp/tokens", json={"name": "t"}).json()["token"]
+    me, other = c.get("/api/v1/auth/me").json()["id"], neighbour.get("/api/v1/auth/me").json()["id"]
+    ids, folder = [uuid.UUID(me), uuid.UUID(staff["id"])], get_settings().media_dir / me
+    before = rows_of([uuid.UUID(other)])
+
+    url, body = "/api/v1/auth/delete-account", {"password": PASSWORD}
+    assert c.post(url, json={"password": "wrong-password"}).status_code == 401
+    assert helper.post(url, json=body).status_code == 403
+    assert TestClient(app).post(url, json=body, headers={"Authorization": f"Bearer {token}"}).status_code == 403
+    assert rows_of(ids)["users"] == 2 and folder.exists()
+
+    assert c.post(url, json=body).status_code == 200
+    assert rows_of(ids) == {}
+    assert not folder.exists()
+    assert helper.get("/api/v1/auth/me").status_code == 401
+    assert c.get("/api/v1/auth/me").status_code == 401
+    assert rows_of([uuid.UUID(other)]) == before
+    assert (get_settings().media_dir / other).exists()
+
+
+@pytest.mark.parametrize("path", ["change-password", "delete-account"])
+def test_password_guessing_inside_a_session_is_limited(auth_client, path):
+    c = sign_up()
+    body = {"password": "nope", "current_password": "nope", "new_password": PASSWORD}
+    assert [c.post(f"/api/v1/auth/{path}", json=body).status_code for _ in range(11)] == [401] * 10 + [429]

@@ -94,7 +94,7 @@ async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
     try {
       const data = await res.json();
       code = data?.error?.code || code;
-      message = data?.error?.message || message;
+      message = data?.error?.message ? i18n.t(data.error.message) : message;
     } catch {
       /* не JSON */
     }
@@ -186,7 +186,7 @@ export async function uploadMedia(
         resolve(data);
         return;
       }
-      const message = data?.error?.message || i18n.t("Не удалось загрузить файл");
+      const message = i18n.t(data?.error?.message || "Не удалось загрузить файл");
       finishUpload(uploadId, false);
       notifyError(message);
       reject(new ApiError(xhr.status, data?.error?.code || "upload_failed", message));

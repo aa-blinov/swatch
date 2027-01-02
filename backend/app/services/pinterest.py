@@ -29,7 +29,7 @@ from app.database.models import (
     PinterestSyncedPin,
 )
 from app.services.inventory import aware
-from app.services.media import process_upload
+from app.services.media import check_quota, media_full, process_upload
 
 PINTEREST_AUTH_URL = "https://www.pinterest.com/oauth/"
 logger = logging.getLogger("swatch.pinterest")
@@ -429,6 +429,7 @@ def sync_board_link(
     col = db.get(Collection, link.collection_id)
     if not col or col.user_id != user_id:
         raise err("not_found", "Подборка не найдена", 404)
+    check_quota(user_id)
     access_token = get_valid_access_token(db, conn, settings)
 
     synced_ids = set(
@@ -502,7 +503,7 @@ def sync_board_link(
                 synced_ids.add(pin_id)
                 skipped += 1
                 continue
-            if added >= limit:
+            if added >= limit or media_full(user_id):
                 has_more = True
                 break
             candidates = extract_pin_image_urls(pin)
@@ -1076,6 +1077,7 @@ def sync_public_board_link(
     col = db.get(Collection, link.collection_id)
     if not col or col.user_id != user_id:
         raise err("not_found", "Подборка не найдена", 404)
+    check_quota(user_id)
     try:
         _, _, pins = fetch_public_board_pins(link.board_url, whole_for=link.id)
     except ApiError as exc:
@@ -1133,7 +1135,7 @@ def sync_public_board_link(
             remember(pin_keys)
             skipped += 1
             continue
-        if added >= limit:
+        if added >= limit or media_full(user_id):
             has_more = True
             break
         candidates = pin.get("candidates") or []
