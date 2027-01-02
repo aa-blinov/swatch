@@ -175,7 +175,7 @@ export function PatternDetailSheet({
                 onEdit(p);
               }}
             >
-              {t("Редактировать")}
+              {t("Изменить")}
             </Button>
           </Stack>
 

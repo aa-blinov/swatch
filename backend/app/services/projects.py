@@ -31,12 +31,18 @@ def get_project(db: Session, user_id: uuid.UUID, project_id: uuid.UUID) -> Proje
     return p
 
 
+STATUS_NAMES = {
+    "idea": "Идея", "planned": "Планируется", "waiting_materials": "Ожидает материалы", "in_progress": "В работе",
+    "paused": "Пауза", "completed": "Завершено", "archived": "В архиве", "cancelled": "Отменено",
+}
+
+
 def change_status(db: Session, *, user_id, project: Project, new_status: str) -> Project:
     if new_status == project.status:
         return project
     if new_status not in TRANSITIONS.get(project.status, set()):
         raise err("invalid_project_status",
-                  f"Переход {project.status} → {new_status} запрещён", 409)
+                  f"Из статуса «{STATUS_NAMES.get(project.status, project.status)}» нельзя перейти в «{STATUS_NAMES.get(new_status, new_status)}»", 409)
     if new_status == "completed":
         return complete_project(db, user_id=user_id, project=project, consumptions=[])
     if new_status == "cancelled":
@@ -63,7 +69,7 @@ def complete_project(db: Session, *, user_id, project: Project, consumptions: li
     sess = active_session(db, user_id)
     if sess and sess.project_id == project.id:
         raise err("project_has_active_timer",
-                  "Завершите или приостановите активную рабочую сессию перед завершением изделия", 409)
+                  "Остановите таймер перед завершением изделия", 409)
     for item in consumptions:
         material = get_material(db, user_id, uuid.UUID(str(item["material_id"])))
         consume(

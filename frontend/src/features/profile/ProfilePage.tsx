@@ -291,7 +291,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
           </Button>
         }
       >
-        {t("Не удалось загрузить статистику.")}
+        {t("Не удалось загрузить статистику")}
       </Alert>
     );
   }
@@ -691,7 +691,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   />
                 </Grid>
                 <Grid size={{ xs: 6 }}>
-                  <KpiItem label={t("Свободно в запасах")} value={money(a.free_inventory_value, a.currency)} />
+                  <KpiItem label={t("Свободно на складе")} value={money(a.free_inventory_value, a.currency)} />
                 </Grid>
                 <Grid size={{ xs: 6 }}>
                   <KpiItem label={t("Нет в наличии")} value={num(a.out_of_stock_count)} />
@@ -726,7 +726,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       "&:hover": { color: "primary.main" },
                     }}
                   >
-                    <Box component="span">{t("Список покупок и дефицит")}</Box>
+                    <Box component="span">{t("Список покупок")}</Box>
                     <ChevronRightIcon fontSize="small" sx={{ flexShrink: 0, color: "text.secondary" }} />
                   </Box>
                 </Box>
@@ -842,7 +842,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                 <PurchasesBarChart data={purchases} currency={a.currency} />
               ) : (
                 <Typography variant="body2" color="text.secondary">
-                  {t("Покупок в периоде пока нет.")}
+                  {t("Покупок за этот период пока нет")}
                 </Typography>
               )}
             </CardContent>
@@ -857,7 +857,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
               </Typography>
               {stages.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  {t("Пока нет записей таймера за этот период.")}
+                  {t("Записей таймера за этот период пока нет")}
                 </Typography>
               ) : (
                 <Stack spacing={1.5}>
@@ -1089,7 +1089,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
           <Typography variant="subtitle2">{priceAsk?.name}</Typography>
           <TextField
             autoFocus
-            label={`${t("Цена за ед., {{currency}}", { currency: curSym })} (${UNITS[priceAsk?.unit || ""] || priceAsk?.unit || ""})`}
+            label={`${t("Цена за единицу, {{currency}}", { currency: curSym })} (${UNITS[priceAsk?.unit || ""] || priceAsk?.unit || ""})`}
             value={askedPrice}
             onChange={(e) => {
               setAskedPrice(e.target.value);
@@ -1142,7 +1142,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
           <Card>
             <CardContent>
               <Typography variant="body2" color="text.secondary">
-                {t("Дефицита нет: запланированные материалы закрыты запасами.")}
+                {t("Всего хватает: материалы по плану есть на складе")}
               </Typography>
             </CardContent>
           </Card>
@@ -1243,7 +1243,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                             <TextField size="small" label={t("Кол-во")} value={st.qty} onChange={(e) => setSt({ qty: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
                           </Grid>
                           <Grid size={{ xs: 6, sm: 3 }}>
-                            <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+                            <TextField size="small" label={t("За ед., {{currency}}", { currency: curSym })} value={st.cost} onChange={(e) => setSt({ cost: e.target.value })} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
                           </Grid>
                           {showWidth && (
                             <Grid size={{ xs: 6, sm: 3 }}>
@@ -1254,7 +1254,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                         <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mt: 1.25 }}>
                           <FormControlLabel
                             control={<Checkbox size="small" checked={st.reserve} onChange={(e) => setSt({ reserve: e.target.checked })} />}
-                            label={<Typography variant="body2">{t("Зарезервировать под проект")}</Typography>}
+                            label={<Typography variant="body2">{t("Отложить под изделие")}</Typography>}
                           />
                           <Button component="label" size="small" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
                             {st.file ? st.file.name.slice(0, 12) : t("Фото")}
@@ -1298,7 +1298,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                 fullWidth
               />
             </Grid>
-            <Grid size={{ xs: 3, sm: 2 }}>
+            <Grid size={{ xs: 4, sm: 2 }}>
               <TextField size="small" label={t("Кол-во")} value={qty} onChange={(e) => setQty(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
             </Grid>
             <Grid size={{ xs: 4, sm: 2 }}>
@@ -1313,8 +1313,8 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid size={{ xs: 5, sm: 3 }}>
-              <TextField size="small" label={t("Цена за ед., {{currency}}", { currency: curSym })} value={cost} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
+            <Grid size={{ xs: 4, sm: 3 }}>
+              <TextField size="small" label={t("За ед., {{currency}}", { currency: curSym })} value={cost} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { inputMode: "decimal" } }} fullWidth />
             </Grid>
             <Grid size={{ xs: 12 }} sx={{ display: "flex", justifyContent: "flex-end" }}>
               <Button
@@ -1493,7 +1493,7 @@ function PatternsTab() {
         <Card>
           <CardContent>
             <Typography variant="body2" color="text.secondary">
-              {searchQ.trim() ? t("Ничего не найдено") : t("Выкроек пока нет.")}
+              {searchQ.trim() ? t("Ничего не найдено") : t("Выкроек пока нет")}
             </Typography>
           </CardContent>
         </Card>
@@ -1679,8 +1679,8 @@ function HistoryTab() {
   const labels: Record<string, string> = {
     receipt: t("Поступление"),
     consumption: t("Списание на изделие"),
-    reserve: t("Резерв"),
-    release_reserve: t("Освобождение резерва"),
+    reserve: t("Отложено"),
+    release_reserve: t("Возврат отложенного"),
     adjustment: t("Корректировка"),
     damage: t("Списание порчи"),
     waste: t("Отходы"),
@@ -1695,7 +1695,7 @@ function HistoryTab() {
       <Card>
         <CardContent>
           <Typography variant="body2" color="text.secondary">
-            {t("Операций пока нет.")}
+            {t("Операций пока нет")}
           </Typography>
         </CardContent>
       </Card>
@@ -2135,7 +2135,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                     } catch {
                       /* noop */
                     }
-                    toast(res === "shared" ? t("Копия отправлена") : t("Резервная копия скачана (данные + фотографии)"));
+                    toast(res === "shared" ? t("Копия отправлена") : t("Резервная копия скачана (данные и фото)"));
                   }
                 }}
               >
@@ -2157,7 +2157,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   } catch {
                     /* noop */
                   }
-                  toast(t("Резервная копия скачана (данные + фотографии)"));
+                  toast(t("Резервная копия скачана (данные и фото)"));
                 }
               }}
             >
@@ -2319,7 +2319,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   <IconButton
                     size="small"
                     color="default"
-                    aria-label={t("Архивировать категорию {{name}}", { name: c.name })}
+                    aria-label={t("Удалить категорию {{name}}", { name: c.name })}
                     onClick={() =>
                       scheduleSettingDelete({
                         key: `category:${c.id}`,
@@ -2448,7 +2448,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   <IconButton
                     size="small"
                     color="default"
-                    aria-label={t("Удалить место хранения {{name}}?", { name: l.name })}
+                    aria-label={t("Удалить место хранения {{name}}", { name: l.name })}
                     onClick={() =>
                       scheduleSettingDelete({
                         key: `storage:${l.id}`,

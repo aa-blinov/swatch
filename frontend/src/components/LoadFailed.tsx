@@ -27,7 +27,7 @@ export function LoadFailed({
   return (
     <EmptyState
       icon={<SearchOffOutlinedIcon />}
-      title={broken ? t("Не получилось загрузить") : title}
+      title={broken ? t("Не удалось загрузить") : title}
       text={broken ? (error as ApiError).message : t("Возможно, ссылка устарела или запись удалена.")}
       action={
         <Stack direction="row" spacing={1}>

@@ -43,7 +43,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
     existing = active_session(db, user_id)
     if existing:
         raise err("active_session_exists",
-                  "Уже есть активная рабочая сессия. Завершите её перед запуском новой.", 409)
+                  "Таймер уже идёт. Остановите его перед запуском нового.", 409)
     now = aware(at) or datetime.now(UTC)
     stage_name = ""
     if stage_id:
@@ -63,7 +63,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
 
 def pause_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "running":
-        raise err("invalid_session_state", "Сессию можно приостановить только из состояния running", 409)
+        raise err("invalid_session_state", "Таймер уже на паузе или остановлен", 409)
     now = aware(at) or datetime.now(UTC)
     session.accumulated_seconds = elapsed_seconds(session, now)
     session.started_at = None
@@ -75,7 +75,7 @@ def pause_session(db: Session, session: WorkSession, at: datetime | None = None)
 
 def resume_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "paused":
-        raise err("invalid_session_state", "Продолжить можно только приостановленную сессию", 409)
+        raise err("invalid_session_state", "Продолжить можно только таймер на паузе", 409)
     session.started_at = aware(at) or datetime.now(UTC)
     session.status = "running"
     session.version += 1
@@ -107,7 +107,7 @@ def change_stage(db: Session, *, user_id, session: WorkSession, stage_id) -> Wor
 def manual_session(db: Session, *, user_id, project: Project, duration_seconds: int,
                    stage_id=None, hourly_rate=None, comment="") -> WorkSession:
     if duration_seconds <= 0:
-        raise err("invalid_duration", "Продолжительность должна быть положительной")
+        raise err("invalid_duration", "Длительность должна быть больше нуля")
     stage_name = ""
     if stage_id:
         stage = db.get(WorkStage, stage_id)

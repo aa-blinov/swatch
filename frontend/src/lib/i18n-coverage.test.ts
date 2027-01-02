@@ -31,3 +31,24 @@ describe("английский словарь", () => {
     expect([...missingEn]).toEqual([]);
   });
 });
+
+it("одно понятие называется одним словом", () => {
+  // Слева слово, которое уже заменили, справа то, которым пользуемся
+  const banned: [RegExp, string][] = [
+    [/проект/i, "изделие"],
+    [/резерв(?!н(ая|ую|ой) копи)/i, "отложить, отложено"],
+    [/редактир/i, "изменить"],
+    [/фотографи[яюий]/i, "фото"],
+    [/дефицит/i, "не хватает"],
+    [/продолжительн/i, "длительность"],
+    [/Например:/, "Например,"],
+    [/\.\.\.$/, "…"],
+  ];
+  const texts = new Set(Object.values(ruDict));
+  for (const [file, code] of Object.entries(sources)) {
+    if (file.includes(".test.")) continue;
+    for (const m of code.matchAll(/\bt\(\s*"([^"]*[а-яё][^"]*)"/gi)) texts.add(m[1]);
+  }
+  const bad = [...texts].flatMap((s) => banned.filter(([re]) => re.test(s)).map(([, use]) => `${s} → ${use}`));
+  expect(bad).toEqual([]);
+});

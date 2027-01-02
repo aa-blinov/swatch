@@ -65,11 +65,22 @@ def free_stock(db: Session, user_id, material_id, batch_id=None) -> Decimal:
         db, user_id, material_id, batch_id)
 
 
+UNIT_NAMES = {"m": "м", "cm": "см", "pcs": "шт.", "g": "г", "kg": "кг", "spool": "кат.", "pack": "упак."}
+
+
+def qty_text(qty, unit: str) -> str:
+    """Количество для сообщений человеку: «2,5 м», а не «2.500000 m»."""
+    number = f"{qty:f}"
+    if "." in number:
+        number = number.rstrip("0").rstrip(".")
+    return f"{number.replace('.', ',')} {UNIT_NAMES.get(unit, unit)}"
+
+
 def check_unit(material: Material, unit: str) -> None:
     if unit != material.base_unit:
         # Допустимая явная конверсия только ткань м<->мм внутри отрезов обрабатывается отдельно.
         raise err("material_unit_mismatch",
-                  f"Единица «{unit}» не совпадает с базовой единицей материала «{material.base_unit}»")
+                  f"Единица «{UNIT_NAMES.get(unit, unit)}» не подходит: материал учитывается в «{UNIT_NAMES.get(material.base_unit, material.base_unit)}»")
 
 
 def get_material(db: Session, user_id: uuid.UUID, material_id: uuid.UUID) -> Material:
@@ -141,7 +152,7 @@ def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, uni
                   idempotency_key=None) -> MaterialBatch:
     check_unit(material, unit)
     if qty <= 0:
-        raise err("invalid_quantity", "Количество должно быть положительным")
+        raise err("invalid_quantity", "Количество должно быть больше нуля")
     if idempotency_key:
         existing = db.execute(select(MaterialBatch).where(
             MaterialBatch.user_id == user_id,
@@ -176,12 +187,12 @@ def create_reservation(db: Session, *, user_id, project_id, material: Material, 
                        project_material_id=None) -> StockReservation:
     check_unit(material, unit)
     if qty <= 0:
-        raise err("invalid_quantity", "Количество резерва должно быть положительным")
+        raise err("invalid_quantity", "Количество должно быть больше нуля")
     batch = get_batch(db, user_id, batch_id) if batch_id else None
     free = free_stock(db, user_id, material.id, batch.id if batch else None)
     if qty > free:
         raise err("insufficient_free_stock",
-                  f"Свободного остатка недостаточно: доступно {free} {unit}")
+                  f"Не хватает свободного остатка: доступно {qty_text(free, unit)}")
     resolved_batch_id = batch.id if batch else None
     if not batch:
         fifo_batches = db.execute(
@@ -236,7 +247,7 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             idempotency_key=None, comment="Фактический расход") -> MaterialConsumption:
     check_unit(material, unit)
     if qty <= 0:
-        raise err("invalid_quantity", "Количество расхода должно быть положительным")
+        raise err("invalid_quantity", "Количество должно быть больше нуля")
     if idempotency_key:
         existing = db.execute(select(MaterialConsumption).where(
             MaterialConsumption.user_id == user_id,
@@ -246,13 +257,13 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
     batch = pick_batch(db, user_id, material.id, qty, batch_id, project_id=project_id)
     actual = actual_stock(db, user_id, material.id, batch.id if batch else None)
     if qty > actual:
-        raise err("insufficient_stock", f"Фактического остатка недостаточно: доступно {actual} {unit}")
+        raise err("insufficient_stock", f"Не хватает остатка: доступно {qty_text(actual, unit)}")
     # Нельзя списывать из резерва другого проекта: свободный остаток или свой резерв.
     reserved_other = reserved_stock(db, user_id, material.id, batch.id if batch else None,
                                     exclude_project=project_id)
     free_own = actual - reserved_other
     if qty > free_own:
-        raise err("insufficient_free_stock", "Часть материала зарезервирована под другое изделие")
+        raise err("insufficient_free_stock", "Часть материала отложена под другое изделие")
     cut = None
     if cut_id:
         cut = db.get(FabricCut, cut_id)

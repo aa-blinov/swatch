@@ -756,7 +756,7 @@ def test_mcp_full_crud_updates_and_cut_lifecycle(client: TestClient):
         "batch_id": bid, "cut_id": cut["id"], "qty": 2, "unit": "m",
     })
     blocked = _tool(anon, tok, "manage_stock", {"action": "archive_cut", "cut_id": cut["id"]}, expect_error=True)
-    assert "зарезерв" in blocked.lower()
+    assert "отложен" in blocked.lower()
     _tool(anon, tok, "manage_reservations", {"action": "release", "reservation_id": resv["id"]})
     assert _tool(anon, tok, "manage_stock", {"action": "archive_cut", "cut_id": cut["id"]})["ok"] is True
 

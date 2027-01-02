@@ -497,7 +497,7 @@ export function PinterestIntegrationPanel({
           <Stack spacing={0.5}>
             <LinearProgress sx={{ height: 6 }} />
             <Typography variant="caption" color="text.secondary">
-              {t("Проверяем доски и ставим в очередь…")}
+              {t("Проверка досок…")}
             </Typography>
           </Stack>
         )}
@@ -508,7 +508,7 @@ export function PinterestIntegrationPanel({
             startIcon={publicBusy ? <CircularProgress size={16} color="inherit" /> : undefined}
             onClick={() => void connectPublicBoard()}
           >
-            {publicBusy ? t("Подключаем…") : t("Подключить")}
+            {publicBusy ? t("Подключение…") : t("Подключить")}
           </Button>
         </Stack>
       </Stack>
@@ -607,7 +607,7 @@ export function PinterestIntegrationPanel({
 
                   <Typography variant="caption" color="text.secondary">
                     {lk.sync_in_progress
-                      ? t("Синхронизируется в фоне…")
+                      ? t("Синхронизация в фоне…")
                       : lk.last_synced_at
                         ? t("Обновлено {{date}}, добавлено: {{count}}", {
                             date: syncTime,
@@ -628,7 +628,7 @@ export function PinterestIntegrationPanel({
                       <Typography variant="caption" color="text.secondary">
                         {syncProgressCount > 0 && syncingLinkId === lk.id
                           ? t("Загружено: {{count}}…", { count: pinCountLabel(syncProgressCount) })
-                          : t("Синхронизируется в фоне…")}
+                          : t("Синхронизация в фоне…")}
                       </Typography>
                     </Stack>
                   )}
@@ -764,7 +764,7 @@ export function PinterestIntegrationPanel({
             ) : unlinkedBoards.length === 0 && !boardQuery.trim() ? (
               <Typography variant="body2" color="text.secondary">
                 {allBoardsCount === 0
-                  ? t("В этом аккаунте Pinterest пока нет досок.")
+                  ? t("В этом аккаунте Pinterest пока нет досок")
                   : t("Все доступные доски уже подключены к разделу «Идеи».")}
               </Typography>
             ) : (

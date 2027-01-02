@@ -55,7 +55,7 @@ export function ResponsiveSheet({
     <ConfirmDialog
       open={open && asking}
       title={t("Закрыть без сохранения?")}
-      text={t("Введённые данные не сохранены.")}
+      text={t("Введённые данные не сохранены")}
       cancelLabel={t("Вернуться")}
       confirmLabel={t("common.close")}
       onCancel={() => setAsking(false)}

@@ -360,7 +360,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                     <IconButton
                       type="button"
                       size="small"
-                      aria-label={t("Убрать фотографию")}
+                      aria-label={t("Убрать фото")}
                       onClick={() => {
                         setFile(null);
                         setPreview("");

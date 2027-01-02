@@ -376,11 +376,11 @@ def password_reset_request(body: PasswordResetRequestIn, request: Request, db: S
         ))
         db.commit()
         reset_link = f"{settings.app_base_url}/login?reset_token={raw_token}" if settings.app_base_url else ""
-        text_body = f"Код для сброса пароля в «Лапке»: {raw_token}"
+        text_body = f"Код для сброса пароля в Лапке: {raw_token}"
         if reset_link:
             text_body += f"\n\nИли откройте ссылку: {reset_link}"
         text_body += "\n\nСрок действия — 30 минут."
-        send_email(user.email, "Сброс пароля — Лапка", text_body)
+        send_email(user.email, "Лапка: сброс пароля", text_body)
     return {"ok": True}
 
 
@@ -452,7 +452,7 @@ def test_email(body: TestEmailIn, user: User = Depends(get_current_user)):
     if "@" not in body.to:
         raise err("invalid_email", "Некорректный адрес электронной почты")
     send_email(body.to, "Лапка: проверка почты",
-               "Настройки SMTP в «Лапке» работают: письма отправляются.")
+               "Настройки SMTP в Лапке работают: письма отправляются.")
     return {"sent": True, "to": body.to}
 
 
@@ -1223,7 +1223,7 @@ def _ensure_cut_not_reserved(db: Session, user_id: uuid.UUID, cut: FabricCut) ->
         StockReservation.cut_id == cut.id,
         StockReservation.status == "active",
     ).limit(1)).first():
-        raise err("cut_reserved", "Отрез зарезервирован под изделие, сначала снимите резерв", 409)
+        raise err("cut_reserved", "Отрез отложен под изделие, сначала верните его на склад", 409)
 
 
 @router.patch("/fabric-cuts/{cut_id}")
@@ -1233,7 +1233,7 @@ def patch_cut(cut_id: str, body: CutPatch, db: Session = Depends(get_db),
     updates = body.model_dump(exclude_unset=True)
     if "width_mm" in updates and updates["width_mm"] is not None:
         if int(updates["width_mm"]) <= 0:
-            raise err("invalid_cut", "Ширина отреза должна быть положительной", 400)
+            raise err("invalid_cut", "Ширина отреза должна быть больше нуля", 400)
         cut.width_mm = int(updates["width_mm"])
     if "remaining_length_mm" in updates and updates["remaining_length_mm"] is not None:
         if int(updates["remaining_length_mm"]) < 0:
@@ -2745,7 +2745,7 @@ def patch_session_ep(sid: str, body: SessionPatch, db: Session = Depends(get_db)
                      user: User = Depends(get_current_user)):
     s = own_session(db, user, sid)
     if s.status != "completed":
-        raise err("invalid_session_state", "Редактировать можно только завершённые сессии", 409)
+        raise err("invalid_session_state", "Изменить можно только завершённые сессии", 409)
     if body.duration_seconds is not None:
         s.duration_seconds = int(body.duration_seconds)
         s.accumulated_seconds = int(body.duration_seconds)
@@ -3150,7 +3150,7 @@ def _move_items(db: Session, user: User, items: list[CollectionItem], body: Coll
     elif body.collection_id:
         target = own(db, Collection, user.id, body.collection_id, "Подборка")
         if target.archived:
-            raise err("not_found", "Подборка не найдена", 404)
+            raise err("not_found", "Идея не найдена", 404)
     else:
         raise err("target_required", "Выберите идею или укажите название новой", 400)
     there = db.execute(select(CollectionItem).where(CollectionItem.collection_id == target.id)).scalars().all()
@@ -3287,7 +3287,7 @@ def pinterest_oauth_start(
     if not pinterest_is_configured(settings):
         raise err(
             "pinterest_not_configured",
-            "Задайте PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET на сервере.",
+            "Задайте PINTEREST_CLIENT_ID и PINTEREST_CLIENT_SECRET на сервере",
             503,
         )
     now = datetime.now(UTC)
@@ -3691,7 +3691,7 @@ def collection_item_to_project(
     c = own(db, Collection, user.id, item_id, "Подборка")
     it = own(db, CollectionItem, user.id, ci_id, "Элемент подборки")
     if it.collection_id != c.id:
-        raise err("not_found", "Элемент подборки не найден", 404)
+        raise err("not_found", "Элемент не найден", 404)
     mat = None
     pat = None
     if it.kind == "material" and it.ref_id:

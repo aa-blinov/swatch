@@ -49,7 +49,7 @@ export function buildOrderClientMessage(order: AnyRec, currency = "KZT"): string
     return `${greet} ${what ? `Ваш заказ «${what}»` : "Ваш заказ"} готов ✨${balText} Подскажите, когда удобно забрать?`;
   }
   if (order.status === "issued") {
-    return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}! Буду рада сшить для вас снова.`;
+    return `${greet} Спасибо за заказ${what ? ` «${what}»` : ""}! С радостью сошью для вас снова.`;
   }
   const deadlinePart = order.deadline ? ` Срок: ${dateRu(order.deadline)}.` : "";
   return `${greet} По заказу${what ? ` «${what}»` : ""} (${ORDER_STATUSES[order.status] || order.status}).${deadlinePart}${balText}`;

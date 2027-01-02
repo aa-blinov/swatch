@@ -1060,7 +1060,7 @@ def fetch_public_board_pins(board_url: str, *, whole_for: Any = None) -> tuple[s
     if not items:
         raise err(
             "pinterest_empty_or_private",
-            "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная.",
+            "Не удалось получить пины — проверьте, что доска публичная (не секретная) и ссылка верная",
             422,
         )
     return (title[:200] or fallback_title), desc[:400], items

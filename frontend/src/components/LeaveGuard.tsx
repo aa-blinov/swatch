@@ -32,7 +32,7 @@ export function LeaveGuard({ dirty, onLeave }: { dirty: boolean; onLeave: () => 
     <ConfirmDialog
       open={dirty && !!leave}
       title={t("Уйти без сохранения?")}
-      text={t("Запись дневника не сохранена.")}
+      text={t("Запись дневника не сохранена")}
       cancelLabel={t("Вернуться")}
       confirmLabel={t("Уйти")}
       onCancel={() => setLeave(null)}

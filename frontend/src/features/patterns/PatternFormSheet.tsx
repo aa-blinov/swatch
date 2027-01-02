@@ -202,7 +202,7 @@ export function PatternFormSheet({
         onClose();
       }}
       restored={draft.restored}
-      title={editing ? t("Редактировать выкройку") : t("Новая выкройка")}
+      title={editing ? t("Изменить выкройку") : t("Новая выкройка")}
       footer={
         <Button variant="contained" fullWidth disabled={saving || !form.name.trim()} onClick={() => void savePattern()}>
           {saving ? t("Сохранение…") : t("Сохранить выкройку")}
@@ -212,7 +212,7 @@ export function PatternFormSheet({
       <Stack spacing={2}>
         <TextField
           label={t("Название")}
-          placeholder={t("Например: Платье А-силуэт")}
+          placeholder={t("Например, платье А-силуэта")}
           value={form.name}
           onChange={(e) => {
             setForm({ ...form, name: e.target.value });

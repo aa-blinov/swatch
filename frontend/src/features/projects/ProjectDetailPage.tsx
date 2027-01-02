@@ -333,7 +333,7 @@ function AddMaterialDialog({
               />
               {noFreeStock && (
                 <Alert severity="warning">
-                  {t("Нет свободного остатка — позиция попадёт в список покупок как дефицит")}
+                  {t("Нет свободного остатка — позиция попадёт в список покупок")}
                 </Alert>
               )}
               <FormControlLabel
@@ -344,7 +344,7 @@ function AddMaterialDialog({
                     onChange={(e) => setReserve(e.target.checked)}
                   />
                 }
-                label={projectCompleted ? t("Сразу списать со склада в расход") : t("Зарезервировать под это изделие")}
+                label={projectCompleted ? t("Сразу списать со склада в расход") : t("Отложить под это изделие")}
               />
               <Stack direction="row" spacing={1.25}>
                 <Button variant="outlined" fullWidth onClick={() => setSelected(null)}>
@@ -752,7 +752,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
         mediaIds.push(ph.mediaId);
       }
       await post(`/api/v1/projects/${id}/journal`, {
-        text: journalText.trim() || t("Фотография этапа"),
+        text: journalText.trim() || t("Фото этапа"),
         kind: mediaIds.length ? "photo" : "note",
         media_ids: mediaIds,
       });
@@ -771,7 +771,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const submitManualTime = async () => {
     if (manualTotalSeconds <= 0 || savingManual) {
-      if (manualTotalSeconds <= 0) toast(t("Укажите продолжительность"), "error");
+      if (manualTotalSeconds <= 0) toast(t("Укажите длительность"), "error");
       return;
     }
     setSavingManual(true);
@@ -974,7 +974,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <ListItemIcon>
               <EditOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("Редактировать изделие")}</ListItemText>
+            <ListItemText>{t("Изменить изделие")}</ListItemText>
           </MenuItem>
           <MenuItem
             onClick={async () => {
@@ -1023,13 +1023,13 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 setMenuAnchor(null);
                 await patch(`/api/v1/projects/${id}`, { status: "cancelled" });
                 invalidate();
-                toast(t("Изделие отменено, резервы освобождены"));
+                toast(t("Изделие отменено, отложенное вернулось на склад"));
               }}
             >
               <ListItemIcon>
                 <CancelOutlinedIcon fontSize="small" />
               </ListItemIcon>
-              <ListItemText>{t("Отменить проект")}</ListItemText>
+              <ListItemText>{t("Отменить изделие")}</ListItemText>
             </MenuItem>
           )}
           {p.status !== "archived" && !isUndoPending("archive") && (
@@ -1875,7 +1875,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                               <IconButton
                                 size="small"
                                 color="default"
-                                aria-label={t("Удалить запись рабочего времени?")}
+                                aria-label={t("Удалить запись времени")}
                                 onClick={removeSession}
                               >
                                 <DeleteOutlineIcon fontSize="small" />
@@ -1977,7 +1977,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   }}
                 >
                   <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, minWidth: 0 }}>
-                    {t("Ставка часа не указана — ваша работа пока не входит в расчёт.")}
+                    {t("Почасовая ставка не указана — ваша работа пока не входит в расчёт.")}
                   </Typography>
                   <Button
                     size="small"
@@ -2191,7 +2191,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           <IconButton
                             size="small"
                             color="default"
-                            aria-label={t("Удалить расход?")}
+                            aria-label={t("Удалить расход")}
                             onClick={() =>
                               scheduleDelete({
                                 key: `exp:${ex.id}`,
@@ -2267,7 +2267,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       }
                       qc.invalidateQueries({ queryKey: ["project-media", id] });
                       invalidate();
-                      toast(t("Фотографии добавлены в галерею"));
+                      toast(t("Фото добавлены в галерею"));
                     }}
                   />
                 </Button>
@@ -2422,7 +2422,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
               {visibleJournal.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  {t("Записей пока нет.")}
+                  {t("Записей пока нет")}
                 </Typography>
               ) : (
                 <Stack spacing={1.25}>
@@ -2435,7 +2435,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         <IconButton
                           size="small"
                           color="default"
-                          aria-label={t("Удалить запись дневника?")}
+                          aria-label={t("Удалить запись дневника")}
                           onClick={() =>
                             scheduleDelete({
                               key: `jrn:${j.id}`,
@@ -2464,7 +2464,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                 key={mid}
                                 component="button"
                                 type="button"
-                                aria-label={t("Открыть фотографию этапа")}
+                                aria-label={t("Открыть фото этапа")}
                                 onPointerDown={() => void preloadImage(`/api/v1/media/${mid}/content`, { priority: "high" })}
                                 onMouseEnter={() => void preloadImage(`/api/v1/media/${mid}/content`, { priority: "high" })}
                                 onClick={() => idx >= 0 && setJournalLightbox(idx)}
@@ -2525,7 +2525,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
       <ResponsiveSheet
         open={editOpen && !!editForm}
         onClose={() => setEditOpen(false)}
-        title={t("Редактировать изделие")}
+        title={t("Изменить изделие")}
         maxWidth="xs"
         footer={
           <Button
@@ -3245,7 +3245,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 {t("Заказ")}: {ORDER_STATUSES[postCompleteOrder.status] || postCompleteOrder.status}
                 {", "}
                 {balance > 0
-                  ? t("Остаток оплаты: {{sum}}", { sum: money(balance, ordCur) })
+                  ? t("Остаток к оплате: {{sum}}", { sum: money(balance, ordCur) })
                   : t("Оплачен полностью")}
               </Typography>
               {balance > 0 && (
@@ -3366,7 +3366,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 setGalleryIndex(null);
                 scheduleDelete({
                   key: `gal:${mediaId}`,
-                  message: t("Фотография в корзине"),
+                  message: t("Фото в корзине"),
                   commit: async () => {
                     await del(`/api/v1/media/${mediaId}`);
                     void qc.invalidateQueries({ queryKey: ["trash"] });
@@ -3386,7 +3386,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 await patch(`/api/v1/projects/${id}`, { primary_media_id: visibleGallery[galleryIndex].id });
                 qc.invalidateQueries({ queryKey: ["project-media", id] });
                 invalidate();
-                toast(t("Главное фото изделия обновлено"));
+                toast(t("Главное фото обновлено"));
               }}
             >
               {p.primary_media_id === visibleGallery[galleryIndex].id ? t("Главное фото") : t("Сделать главным фото")}

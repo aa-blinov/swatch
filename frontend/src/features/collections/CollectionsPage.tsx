@@ -609,7 +609,7 @@ export function CollectionsPage() {
             text={
               trimmedQ || feedBoardId
                 ? t("Измените поиск или выберите другую доску.")
-                : t("Сохраняйте фото, заметки и доски из Pinterest — отсюда в один клик можно запустить пошив.")
+                : t("Сохраняйте фото, заметки и доски из Pinterest — отсюда одной кнопкой можно запустить пошив.")
             }
             action={
               trimmedQ || feedBoardId ? (
@@ -767,7 +767,7 @@ export function CollectionsPage() {
           text={
             q.trim()
               ? t("Измените поиск или фильтры.")
-              : t("Соберите ткани, выкройки и референсы для будущего проекта.")
+              : t("Соберите ткани, выкройки и референсы для будущего изделия.")
           }
           action={
             q.trim() ? (
@@ -918,7 +918,7 @@ export function CollectionsPage() {
                           <Chip
                             size="small"
                             icon={<CircularProgress size={10} color="inherit" />}
-                            label={t("Обновляется…")}
+                            label={t("Обновление…")}
                             sx={{
                               height: 20,
                               fontSize: "0.6875rem",
@@ -1382,7 +1382,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <ListItemIcon>
               <EditOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("Редактировать идею")}</ListItemText>
+            <ListItemText>{t("Изменить идею")}</ListItemText>
           </MenuItem>
           {c.pinterest_link_id && (
             <MenuItem
@@ -1457,7 +1457,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <ListItemIcon>
               <ArchiveOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>{t("Архивировать идею")}</ListItemText>
+            <ListItemText>{t("Архивировать")}</ListItemText>
           </MenuItem>
         </Menu>
       </Stack>
@@ -1547,7 +1547,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
         >
           <Stack spacing={0.5}>
             <Typography variant="caption" color="text.secondary">
-              {t("Загружаем пины из Pinterest в фоне…")}
+              {t("Загрузка пинов из Pinterest в фоне…")}
             </Typography>
             <LinearProgress sx={{ height: 4 }} />
           </Stack>
@@ -2403,7 +2403,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
       <ResponsiveSheet
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        title={t("Редактировать идею")}
+        title={t("Изменить идею")}
         maxWidth="xs"
         footer={
           <Button

@@ -1011,7 +1011,7 @@ export function MaterialsPage() {
             <Stack spacing={1}>
               <TextField
                 size="small"
-                placeholder={t("Например: 2,2")}
+                placeholder={t("Например, 2,2")}
                 value={draftMinPiece}
                 onChange={(e) => setDraftMinPiece(e.target.value)}
                 slotProps={{ htmlInput: { inputMode: "decimal", "aria-label": t("Цельный отрез от, м") } }}

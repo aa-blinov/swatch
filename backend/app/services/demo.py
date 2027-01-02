@@ -122,7 +122,7 @@ def create_demo_data(db: Session, user: User, lang: str = "ru") -> dict:
         notes=(
             "Demo fabric so you can see how cuts, reservations, and costing work."
             if is_en
-            else "Учебная ткань: посмотрите, как работают отрезы, резерв и расчёт себестоимости."
+            else "Учебная ткань: посмотрите, как работают отрезы, отложенная ткань и расчёт себестоимости."
         ),
     )
     db.add(mat)

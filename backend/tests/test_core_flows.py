@@ -1060,3 +1060,14 @@ def test_media_x_accel_redirect(auth_client, monkeypatch):
     fallback = auth_client.get(f"/api/v1/media/{asset['id']}/content")
     assert fallback.status_code == 200, fallback.text
     assert fallback.headers.get("cache-control") == "private, max-age=31536000, immutable"
+
+
+def test_stock_message_is_human_readable():
+    from decimal import Decimal
+
+    from app.services.inventory import qty_text
+
+    assert qty_text(Decimal("2.500000"), "m") == "2,5 м"
+    assert qty_text(Decimal("10.000"), "pcs") == "10 шт."
+    assert qty_text(Decimal(100), "g") == "100 г"
+    assert qty_text(Decimal(0), "m") == "0 м"

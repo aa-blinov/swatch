@@ -129,7 +129,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       }
     }
     invalidate();
-    if (files.length > 0) toast(t("Фотографии добавлены"));
+    if (files.length > 0) toast(t("Фото добавлены"));
   };
 
   const collections = useQuery({
@@ -342,7 +342,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
         },
       });
     } else {
-      toast(archived ? t("Материал архивирован, история сохранена") : t("Материал восстановлен из архива"));
+      toast(archived ? t("Материал в архиве, история сохранена") : t("Материал восстановлен из архива"));
     }
   };
 
@@ -409,7 +409,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 <ListItemIcon>
                   <ArchiveOutlinedIcon fontSize="small" />
                 </ListItemIcon>
-                <ListItemText>{t("Архивировать материал")}</ListItemText>
+                <ListItemText>{t("Архивировать")}</ListItemText>
               </MenuItem>
             )}
           </Menu>
@@ -545,7 +545,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 <IconButton
                   component="label"
                   disabled={pendingPhotos.length > 0}
-                  aria-label={t("Добавить фотографии")}
+                  aria-label={t("Добавить фото")}
                   sx={{
                     width: 40,
                     height: 40,
@@ -729,7 +729,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   <IconButton
                     component="label"
                     disabled={pendingPhotos.length > 0}
-                    aria-label={t("Добавить фотографии")}
+                    aria-label={t("Добавить фото")}
                     sx={{
                       width: 44,
                       height: 44,
@@ -1122,7 +1122,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     {t("Нет данных")}
                   </Typography>
                   <Button variant="outlined" size="small" onClick={openEdit}>
-                    {t("Редактировать карточку")}
+                    {t("Изменить карточку")}
                   </Button>
                 </Stack>
               ) : (
@@ -1186,7 +1186,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
             </Stack>
             {(m.usage || []).length === 0 ? (
               <Typography variant="body2" color="text.secondary">
-                {t("Этот материал ещё не расходовался на изделия.")}
+                {t("Этот материал ещё не расходовался на изделия")}
               </Typography>
             ) : (
               <List disablePadding>
@@ -1210,7 +1210,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       <ResponsiveSheet
         open={editOpen && !!editForm}
         onClose={() => setEditOpen(false)}
-        title={t("Редактировать карточку")}
+        title={t("Изменить карточку")}
         footer={
           <Button
             variant="contained"
@@ -1647,7 +1647,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     primary_media_id: m.media[lightbox].id,
                   });
                   invalidate();
-                  toast(t("Главное фото выбрано: сохраните карточку"));
+                  toast(t("Главное фото обновлено"));
                 }}
               >
                 {t("Сделать главным фото")}
@@ -1663,7 +1663,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                   if (!pid) return;
                   scheduleDelete({
                     key: `photo:${pid}`,
-                    message: t("Фотография в корзине"),
+                    message: t("Фото в корзине"),
                     commit: async () => {
                       await del(`/api/v1/media/${pid}`);
                       void qc.invalidateQueries({ queryKey: ["trash"] });
