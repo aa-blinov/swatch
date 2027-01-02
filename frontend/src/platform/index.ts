@@ -43,7 +43,8 @@ export function downloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Safari на айфоне сперва спрашивает «Загрузить?» и берёт файл только после ответа: держим его минуту
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function openExternal(url: string) {
