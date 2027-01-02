@@ -43,14 +43,14 @@ def test_staff_sees_orders_but_not_money_inside(auth_client, staff):
     project = make_project(auth_client, "Жакет с секретом")
     assert auth_client.post(f"{API}/projects/{project['id']}/expenses",
                             json={"name": "Фурнитура", "amount": "777"}).status_code == 200
-    o = order(auth_client, project_ids=[project["id"]], total_price="50000", assignee="Гуля", assignee_rate="4321")
+    o = order(auth_client, project_ids=[project["id"]], total_price="50000", assignee="Гуля", assignee_rate="4321.17")
     me = staff.get(f"{API}/auth/me").json()
     assert me["role"] == "staff" and me["display_name"] == "Вера" and me["settings"]["work_mode"] == "orders"
     assert "hourly_rate" not in json.dumps(me)
     for path in ("orders", f"orders/{o['id']}", "projects", "bootstrap", "clients"):
         r = staff.get(f"{API}/{path}")
         assert r.status_code == 200, (path, r.text)
-        for hidden in ("cost", "profit", "rate", "margin", "assignee_due", "4321", "markup"):
+        for hidden in ("cost", "profit", "rate", "margin", "assignee_due", "4321.17", "markup"):
             assert hidden not in r.text, (path, hidden)
     assert staff.get(f"{API}/orders/{o['id']}").json()["total_price"] == 50000
 

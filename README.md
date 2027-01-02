@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://lapka.blinov.monster"><img src="frontend/public/og.png" alt="Lapka: fabrics, ideas, orders and sewing costs" width="720"></a>
+  <a href="https://lapka.blinov.monster"><img src="docs/screenshots/en-cover.webp" alt="Lapka: fabrics, ideas, orders and sewing costs" width="720"></a>
 </p>
 
 <h1 align="center">Lapka (Лапка)</h1>
@@ -22,16 +22,16 @@ The interface is available in Russian and English.
 
 | Materials | Ideas | Project cost | Orders |
 |---|---|---|---|
-| ![Fabric catalog](docs/screenshots/phone-materials.webp) | ![Idea board](docs/screenshots/phone-ideas.webp) | ![Cost and client price](docs/screenshots/phone-cost.webp) | ![Client orders](docs/screenshots/phone-orders.webp) |
+| ![Fabric catalog](docs/screenshots/en-phone-materials.webp) | ![Idea board](docs/screenshots/en-phone-ideas.webp) | ![Cost and client price](docs/screenshots/en-phone-cost.webp) | ![Client orders](docs/screenshots/en-phone-orders.webp) |
 
 <details>
 <summary>More screens: project, receipt, dark theme, desktop</summary>
 
 | Project | Receipt | Dark theme |
 |---|---|---|
-| ![Project materials](docs/screenshots/phone-project.webp) | ![Printable receipt](docs/screenshots/phone-document.webp) | ![Dark theme](docs/screenshots/dark-materials.webp) |
+| ![Project materials](docs/screenshots/en-phone-project.webp) | ![Printable receipt](docs/screenshots/en-phone-document.webp) | ![Dark theme](docs/screenshots/en-dark-materials.webp) |
 
-![Catalog on a desktop](docs/screenshots/desktop-materials.webp)
+![Catalog on a desktop](docs/screenshots/en-desktop-materials.webp)
 
 </details>
 

@@ -1264,13 +1264,17 @@ def patch_material(item_id: str, body: MaterialIn, db: Session = Depends(get_db)
     return ser(m, material_extra(db, m))
 
 
+def own_currency(user: User) -> str:
+    return (user.settings.currency if user.settings else "") or "KZT"
+
+
 @router.post("/materials/{item_id}/batches")
 def add_batch(item_id: str, body: BatchIn, db: Session = Depends(get_db),
               user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
     batch = inv.receive_batch(
         db, user_id=user.id, material=m, qty=Decimal(body.qty), unit=body.unit,
-        unit_cost=body.unit_cost, currency=body.currency, supplier=body.supplier,
+        unit_cost=body.unit_cost, currency=body.currency or own_currency(user), supplier=body.supplier,
         purchased_at=body.purchased_at, cuts=body.cuts, comment=body.comment)
     db.commit()
     return ser(batch)
@@ -1985,7 +1989,7 @@ def create_expense(item_id: str, body: ExpenseIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
     e = ProjectExpense(user_id=user.id, project_id=p.id, name=body.name.strip(),
-                       amount=Decimal(body.amount), currency=body.currency, comment=body.comment)
+                       amount=Decimal(body.amount), currency=body.currency or own_currency(user), comment=body.comment)
     db.add(e)
     db.flush()
     refresh_cost_snapshot_if_completed(db, user_id=user.id, project=p)
@@ -2369,7 +2373,7 @@ def validate_order(db: Session, user: User, data: dict, current_id=None) -> dict
             raise err("invalid_order_price", "Цена и предоплата не могут быть отрицательными", 400)
     if total is not None and prepay is not None and Decimal(prepay) > Decimal(total):
         raise err("prepayment_exceeds_price", "Оплачено больше, чем цена заказа", 400)
-    currency = (data.get("currency") or (user.settings.currency if user.settings else "KZT") or "KZT").upper()
+    currency = (data.get("currency") or own_currency(user)).upper()
     return {
         "client_name": client,
         "contact": data.get("contact") or "",

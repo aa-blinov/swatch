@@ -596,3 +596,19 @@ def test_plan_quantity_edit_keeps_price_automatic(auth_client):
     # ручная остаётся и при правке метров, пустая возвращает расчёт
     assert edit("35", 1500) == 52500 and edit("20", 1500) == 30000
     assert edit("35", None) == auto
+
+
+def test_currency_comes_from_settings(auth_client):
+    auth_client.patch("/api/v1/settings", json={"currency": "USD"})
+    order = auth_client.post("/api/v1/orders", json={"client_name": "Клиент", "total_price": 10}).json()
+    assert order["currency"] == "USD"
+    # Смена валюты мастерской не переписывает старый заказ
+    auth_client.patch("/api/v1/settings", json={"currency": "EUR"})
+    assert auth_client.patch(f"/api/v1/orders/{order['id']}", json={"notes": "x"}).json()["currency"] == "USD"
+    project = auth_client.post("/api/v1/projects", json={"name": "Юбка"}).json()
+    expense = auth_client.post(f"/api/v1/projects/{project['id']}/expenses", json={"name": "Молния", "amount": 2}).json()
+    assert expense["currency"] == "EUR"
+    material = auth_client.post("/api/v1/materials/quick", json={"name": "Лён"}).json()
+    batch = auth_client.post(f"/api/v1/materials/{material['id']}/batches", json={"qty": 1, "unit": "m", "unit_cost": 5}).json()
+    assert batch["currency"] == "EUR"
+    assert auth_client.post("/api/v1/orders", json={"client_name": "К", "currency": "rub"}).json()["currency"] == "RUB"

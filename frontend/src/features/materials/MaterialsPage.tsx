@@ -382,7 +382,7 @@ export function MaterialsPage() {
         {topCats.map((c: AnyRec) => (
           <Chip
             key={c.id}
-            label={c.name}
+            label={t(c.name)}
             clickable
             color={categoryId === c.id ? "primary" : "default"}
             variant={categoryId === c.id ? "filled" : "outlined"}

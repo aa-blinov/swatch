@@ -39,7 +39,7 @@ export function CategorySelectPair({
           <MenuItem value="">{emptyLabel}</MenuItem>
           {tops.map((c) => (
             <MenuItem key={c.id} value={c.id}>
-              {c.name}
+              {t(c.name)}
             </MenuItem>
           ))}
         </Select>
@@ -61,7 +61,7 @@ export function CategorySelectPair({
           </MenuItem>
           {subs.map((c) => (
             <MenuItem key={c.id} value={c.id}>
-              {c.name}
+              {t(c.name)}
             </MenuItem>
           ))}
         </Select>

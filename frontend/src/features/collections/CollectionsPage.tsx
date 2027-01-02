@@ -2066,7 +2066,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                   {topCats.map((cat: AnyRec) => (
                     <Chip
                       key={cat.id}
-                      label={cat.name}
+                      label={t(cat.name)}
                       clickable
                       color={pickerCat === cat.id ? "primary" : "default"}
                       variant={pickerCat === cat.id ? "filled" : "outlined"}

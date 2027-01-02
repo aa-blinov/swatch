@@ -2399,11 +2399,11 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   <IconButton
                     size="small"
                     color="default"
-                    aria-label={t("Удалить категорию {{name}}", { name: c.name })}
+                    aria-label={t("Удалить категорию {{name}}", { name: t(c.name) })}
                     onClick={() =>
                       scheduleSettingDelete({
                         key: `category:${c.id}`,
-                        message: t("«{{name}}» удалено", { name: c.name }),
+                        message: t("«{{name}}» удалено", { name: t(c.name) }),
                         commit: async () => {
                           await del(`/api/v1/categories/${c.id}`);
                           invalidateAll();
@@ -2416,7 +2416,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 }
               >
                 <ListItemText
-                  primary={c.name}
+                  primary={t(c.name)}
                   slotProps={{
                     primary: {
                       sx: { fontWeight: c.parent_id ? 400 : 600, color: c.parent_id ? "text.secondary" : "text.primary" },
@@ -2436,7 +2436,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   .filter((c: AnyRec) => !c.parent_id)
                   .map((c: AnyRec) => (
                     <MenuItem key={c.id} value={c.id}>
-                      {c.name}
+                      {t(c.name)}
                     </MenuItem>
                   ))}
               </Select>

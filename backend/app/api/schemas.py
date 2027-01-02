@@ -86,7 +86,7 @@ class BatchIn(BaseModel):
     qty: Decimal
     unit: str
     unit_cost: Decimal | None = None
-    currency: str = "KZT"
+    currency: str = ""  # пусто: валюта из настроек мастерской
     supplier: str = ""
     purchased_at: datetime | None = None
     comment: str = ""
@@ -227,7 +227,7 @@ class CompleteIn(BaseModel):
 class ExpenseIn(BaseModel):
     name: str
     amount: Decimal
-    currency: str = "KZT"
+    currency: str = ""  # пусто: валюта из настроек мастерской
     comment: str = ""
 
 
@@ -422,7 +422,7 @@ class OrderIn(BaseModel):
     deadline: datetime | None = None
     total_price: Decimal | None = None
     prepayment: Decimal | None = None
-    currency: str = "KZT"
+    currency: str = ""  # пусто: валюта из настроек мастерской
     notes: str = ""
     quantity: int = Field(default=1, ge=1, le=100000)
     address: str = Field(default="", max_length=300)

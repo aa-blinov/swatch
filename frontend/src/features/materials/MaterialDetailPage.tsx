@@ -278,10 +278,11 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const parentCat = cat?.parent_id ? cats.find((x) => x.id === cat.parent_id) : null;
   const storageLoc = (storage.data || []).find((l: AnyRec) => l.id === m.storage_location_id);
   const typeLabel = MATERIAL_TYPES[m.material_type] || m.material_type;
-  const redundantType = [cat?.name, parentCat?.name].some(
+  const path = [parentCat && t(parentCat.name), cat && t(cat.name)];
+  const redundantType = path.some(
     (nm) => nm && typeLabel && nm.toLocaleLowerCase().slice(0, 4) === typeLabel.toLocaleLowerCase().slice(0, 4),
   );
-  const breadcrumbs = [parentCat?.name, cat?.name, redundantType ? "" : typeLabel]
+  const breadcrumbs = [...path, redundantType ? "" : typeLabel]
     .filter(Boolean)
     .join(" › ");
 
