@@ -22,6 +22,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "prompt",
+      injectRegister: false, // регистрируем сами в main.tsx
       includeAssets: [
         "favicon.svg",
         "icon-192.png",

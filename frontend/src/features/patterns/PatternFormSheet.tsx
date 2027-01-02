@@ -21,7 +21,7 @@ import { patch, post, type AnyRec } from "../../lib/api";
 import { attachFiles } from "../../lib/attach";
 import { currencySymbol } from "../../lib/currency";
 import { parseDecimal } from "../../lib/decimal";
-import { toast } from "../../lib/hooks";
+import { badNumber, toast } from "../../lib/hooks";
 import { useDraft } from "../../lib/useDraft";
 import { useTranslation } from "../../lib/i18n";
 import { apiUrl, openExternal } from "../../platform";
@@ -154,6 +154,7 @@ export function PatternFormSheet({
       setNameError(t("Укажите название выкройки"));
       return;
     }
+    if (badNumber(form.purchase_cost, form.recommended_width_cm)) return;
     setSaving(true);
     try {
       const payload = {

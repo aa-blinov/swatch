@@ -69,12 +69,15 @@ def process_upload(user_id: uuid.UUID, data: bytes, original_name: str,
                           owner_type=owner_type, owner_id=owner_id)
     try:
         image = Image.open(io.BytesIO(data))
-        image.load()
+        # До распаковки: полмегабайта на диске могут развернуться в полгигабайта в памяти
+        huge = image.width * image.height > settings.max_image_pixels
+        if not huge:
+            image.load()
     except Exception:
         raise err("invalid_file", "Неподдерживаемый или повреждённый файл изображения")
     if image.format not in ALLOWED_IMAGE_FORMATS:
         raise err("invalid_file", f"Формат {image.format} не поддерживается")
-    if image.width * image.height > settings.max_image_pixels:
+    if huge:
         raise err("invalid_file", "Изображение слишком большое")
     image = ImageOps.exif_transpose(image)
     if image.mode not in ("RGB", "RGBA"):

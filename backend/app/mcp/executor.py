@@ -865,9 +865,9 @@ async def call_tool(app: Any, raw_token: str, name: str, args: dict[str, Any] | 
                 body = _pick_present(a, order_fields)
                 _normalize_nullable(body, str_keys=("contact", "description", "notes", "address", "assignee"))
                 if a.get("add_payment") is not None:
-                    cur = await c.get_json(f"/orders/{oid}")
-                    cur_prep = Decimal(str(cur.get("prepayment") or 0))
-                    body["prepayment"] = float(cur_prep + Decimal(str(a["add_payment"])))
+                    if body:
+                        await c.patch_json(f"/orders/{oid}", body)
+                    return _text_result(await c.post_json(f"/orders/{oid}/payments", {"amount": a["add_payment"]}))
                 return _text_result(await c.patch_json(f"/orders/{oid}", body))
             if act == "set_current_project":
                 return _text_result(

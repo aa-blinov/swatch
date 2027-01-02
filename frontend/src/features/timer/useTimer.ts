@@ -11,7 +11,7 @@ import {
   saveLocalTimer,
   syncOutbox,
 } from "../../lib/offline";
-import { useIsStaff } from "../../lib/hooks";
+import { useMe } from "../../lib/hooks";
 import { elapsedSeconds, type TimerSnapshot } from "../../lib/timer";
 
 export function useNowTicking(active: boolean): number {
@@ -24,9 +24,14 @@ export function useNowTicking(active: boolean): number {
   return now;
 }
 
+type Act = "start" | "pause" | "resume" | "complete";
+// Кнопки таймера есть и в шапке, и на изделии: второе нажатие, пока идёт первое, получает его же ответ
+let running: { type: Act; result: Promise<TimerSnapshot | null> } | null = null;
+
 export function useActiveSession() {
   const qc = useQueryClient();
-  const staff = useIsStaff();
+  const me = useMe().data;
+  const staff = me?.role === "staff";
   const server = useQuery({
     queryKey: ["active-session"],
     queryFn: () =>
@@ -52,7 +57,7 @@ export function useActiveSession() {
 
   useEffect(() => {
     void refreshLocalState();
-  }, [refreshLocalState]);
+  }, [refreshLocalState, me?.id]);
 
   const flushOutbox = useCallback(async () => {
     let ok = await syncOutbox().catch(() => false);
@@ -93,7 +98,7 @@ export function useActiveSession() {
       window.removeEventListener("swatch-timer-local", onLocalChange);
     };
     // Удачный ответ сервера раз в 30 секунд тоже повод отправить очередь: событие online бывает не всегда
-  }, [flushOutbox, refreshLocalState, server.dataUpdatedAt]);
+  }, [flushOutbox, refreshLocalState, server.dataUpdatedAt, me?.id]);
 
   // Если есть неподтверждённые офлайн-действия в очереди — локальное состояние приоритетнее
   // закешированного ответа сервера, чтобы пауза/продолжение/стоп обновляли UI мгновенно.
@@ -103,12 +108,12 @@ export function useActiveSession() {
       ? server.data ?? null
       : local;
 
-  const act = useCallback(
+  const perform = useCallback(
     async (
-      type: "start" | "pause" | "resume" | "complete",
+      type: Act,
       payload: Record<string, unknown>,
       optimistic: TimerSnapshot | null,
-    ) => {
+    ): Promise<TimerSnapshot | null> => {
       const stamped = { ...payload, at: String(payload.at || new Date().toISOString()) };
       const enqueue = async () => {
         await queueTimerAction(`timer_${type}` as never, stamped);
@@ -162,6 +167,19 @@ export function useActiveSession() {
       }
     },
     [qc, flushOutbox],
+  );
+
+  const act = useCallback<typeof perform>(
+    async (type, payload, optimistic) => {
+      if (running?.type === type) return running.result;
+      await running?.result.catch(() => null);
+      const mine = { type, result: perform(type, payload, optimistic) };
+      running = mine;
+      return mine.result.finally(() => {
+        if (running === mine) running = null;
+      });
+    },
+    [perform],
   );
 
   return { session, server, act, localPending: hasPending };

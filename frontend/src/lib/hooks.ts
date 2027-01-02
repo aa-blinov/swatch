@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { get, type AnyRec } from "./api";
+import { parseDecimal } from "./decimal";
+import i18n from "./i18n";
 import { coalesceBootstrap } from "./bootstrap";
 
 export function useMe() {
@@ -45,6 +47,8 @@ export interface ToastOptions {
   onAction?: () => void;
   onDismiss?: () => void;
   durationMs?: number;
+  /** Убрать сообщение раньше времени, без onDismiss */
+  signal?: AbortSignal;
 }
 
 export function usePersistentState<T>(key: string, initial: T, storage: Storage = sessionStorage) {
@@ -72,6 +76,14 @@ export function toast(message: string, kindOrOpts: ToastKind | ToastOptions = "s
       ? { message, kind: kindOrOpts }
       : { message, kind: kindOrOpts.kind ?? "success", ...kindOrOpts };
   window.dispatchEvent(new CustomEvent("swatch-toast", { detail }));
+}
+
+/** В поле набрано не число или меньше нуля: говорим об этом, а не сохраняем молча пустое. */
+export function badNumber(...fields: (string | number | null | undefined)[]): boolean {
+  const bad = fields.find((v) => String(v ?? "").trim() && !((parseDecimal(v) ?? -1) >= 0));
+  if (bad === undefined) return false;
+  toast(i18n.t("Проверьте число: {{value}}", { value: bad }), "error");
+  return true;
 }
 
 export function toastError(error: unknown, fallback: string) {

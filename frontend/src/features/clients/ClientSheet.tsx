@@ -2,6 +2,7 @@ import ChatOutlinedIcon from "@mui/icons-material/ChatOutlined";
 import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
 import AddIcon from "@mui/icons-material/Add";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
@@ -61,6 +62,8 @@ export function ClientSheet({
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [client, setClient] = useState<AnyRec | null>(null);
   const [contact, setContact] = useState("");
   const [meas, setMeas] = useState<Record<string, string>>({});
@@ -86,13 +89,14 @@ export function ClientSheet({
     if (!open) return;
     let alive = true;
     setLoading(true);
+    setFailed("");
     setClient(null);
     const load = clientId
       ? get<AnyRec>(`/api/v1/clients/${clientId}`)
       : post<AnyRec>("/api/v1/clients/resolve", {
           name: (fallbackName || "").trim(),
           contact: (fallbackContact || "").trim(),
-        });
+        }, { silent: true });
     load
       .then((data) => {
         if (!alive) return;
@@ -107,13 +111,17 @@ export function ClientSheet({
         setMeas(nextMeas);
         setNotes(data.notes || "");
       })
+      .catch((e) => {
+        if (alive) setFailed(e instanceof Error ? e.message : t("Ошибка загрузки"));
+      })
       .finally(() => {
         if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [open, clientId, fallbackName, fallbackContact]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, clientId, fallbackName, fallbackContact, attempt]);
 
   const draft = useDraft(
     open && client ? `client:${client.id}` : null,
@@ -175,7 +183,18 @@ export function ClientSheet({
         ) : undefined
       }
     >
-      {loading || !client ? (
+      {failed ? (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={() => setAttempt((n) => n + 1)}>
+              {t("common.retry")}
+            </Button>
+          }
+        >
+          {failed}
+        </Alert>
+      ) : loading || !client ? (
         <Stack spacing={1.5}>
           <Skeleton variant="rectangular" height={42} sx={{ borderRadius: "12px" }} />
           <Skeleton variant="rectangular" height={140} sx={{ borderRadius: "12px" }} />

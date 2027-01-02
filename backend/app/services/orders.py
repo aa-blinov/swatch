@@ -75,7 +75,7 @@ def sync_piecework(db: Session, o: Order) -> list[Project]:
 
 
 def next_number(db: Session, user_id) -> int:
-    # ponytail: max + 1 без блокировки, два одновременных заказа одной мастерской могут получить один номер
+    # Записи мастерской идут по очереди (lock_workshop), поэтому max + 1 не повторится
     return (db.execute(select(func.max(Order.number)).where(Order.user_id == user_id)).scalar() or 0) + 1
 
 

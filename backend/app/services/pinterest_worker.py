@@ -236,7 +236,10 @@ def _worker_loop() -> None:
         _wake.clear()
         next_id = _pop_next_link_id()
         if next_id is not None:
-            sync_board_to_completion(next_id)
+            try:
+                sync_board_to_completion(next_id)
+            except Exception:  # база перезапускается: поток должен её дождаться, а не умереть
+                logger.exception("Pinterest background sync crashed link=%s", next_id)
             _stop.wait(random.uniform(*BOARD_PAUSE_SECONDS))
             continue
         remaining = SWEEP_SECONDS - (time.monotonic() - last_sweep)

@@ -28,7 +28,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import i18n, { useTranslation } from "../../lib/i18n";
 
 import { del, get, patch, post } from "../../lib/api";
-import { pluralRu } from "../../lib/format";
+import { pluralRu, visitWhen } from "../../lib/format";
 import { toast, toastError } from "../../lib/hooks";
 import { useUndoDelete } from "../../lib/useUndoDelete";
 
@@ -130,12 +130,7 @@ function formatSyncTime(iso: string | null): string {
   if (!iso) return "";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return "";
-  return dt.toLocaleString("ru-KZ", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return visitWhen(iso);
 }
 
 function pinCountLabel(n: number): string {

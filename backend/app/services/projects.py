@@ -26,7 +26,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "in_progress": {"paused", "completed", "cancelled", "archived"},
     "paused": {"in_progress", "completed", "cancelled", "archived"},
     "completed": {"archived", "in_progress"},
-    "archived": {"idea", "planned", "in_progress"},
+    "archived": {"idea", "planned", "in_progress", "completed"},
     "cancelled": {"idea", "archived"},
 }
 
@@ -50,9 +50,11 @@ def change_status(db: Session, *, user_id, project: Project, new_status: str) ->
     if new_status not in TRANSITIONS.get(project.status, set()):
         raise err("invalid_project_status",
                   f"Из статуса «{STATUS_NAMES.get(project.status, project.status)}» нельзя перейти в «{STATUS_NAMES.get(new_status, new_status)}»", 409)
-    if new_status == "completed":
+    if project.status == "archived" and project.completed_at and new_status in ("idea", "completed"):
+        new_status = "completed"  # достали из архива уже сшитое: ткань и расчёт у него на месте
+    elif new_status == "completed":
         return complete_project(db, user_id=user_id, project=project, consumptions=[])
-    if new_status == "cancelled":
+    if new_status in ("cancelled", "archived"):
         for res in active_reservations(db, user_id, project.id):
             release_reservation(db, res)
     project.status = new_status
@@ -62,6 +64,8 @@ def change_status(db: Session, *, user_id, project: Project, new_status: str) ->
     elif project.archived and new_status != "archived":
         project.archived = False
         project.archived_at = None
+    if new_status != "archived" and new_status != "completed":
+        project.completed_at = None
     project.version += 1
     db.flush()
     if new_status == "in_progress":

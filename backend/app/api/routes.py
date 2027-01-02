@@ -27,7 +27,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_cookie_session, verify_csrf
+from app.api.deps import find_login, get_current_user, require_cookie_session, verify_csrf
 from app.api.schemas import (
     AdjustmentIn,
     BatchIn,
@@ -111,7 +111,6 @@ from app.database.models import (
     Collection,
     CollectionItem,
     FabricCut,
-    IdempotentRequest,
     JournalEntry,
     Material,
     MaterialBatch,
@@ -245,19 +244,27 @@ def ser(obj, extra: dict | None = None) -> dict:
 def own(db: Session, model, user_id, item_id, label="Запись"):
     obj = db.get(model, uq(item_id))
     if not obj or getattr(obj, "user_id", None) != user_id:
-        raise err("not_found", f"{label} не найдена", 404)
+        raise err("not_found", f"Не найдено: {label.lower()}", 404)
     return obj
 
 
+def query_number(request: Request, name: str, default=None, kind=int):
+    """Число из адресной строки. Мусор и бесконечность считаем неуказанными: список полезнее ошибки."""
+    try:
+        value = float((request.query_params.get(name) or "").replace(" ", "").replace(",", "."))
+        return kind(value) if abs(value) < 1e9 else default
+    except ValueError:
+        return default
+
+
 def paginate(request: Request, items: list, total: int) -> dict:
-    page = int(request.query_params.get("page", 1))
-    size = int(request.query_params.get("page_size", 50))
+    page = query_number(request, "page", 1)
+    size = query_number(request, "page_size", 50)
     return {"items": items, "total": total, "page": page, "page_size": size}
 
 
 def page_params(request: Request) -> tuple[int, int]:
-    return (max(1, int(request.query_params.get("page", 1))),
-            min(200, max(1, int(request.query_params.get("page_size", 50)))))
+    return (max(1, query_number(request, "page", 1)), min(200, max(1, query_number(request, "page_size", 50))))
 
 
 def primary_media_url(db: Session, media_id) -> str | None:
@@ -361,10 +368,8 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     ip = client_ip(request)
     if not allow_login(ip, ident):
         raise err("too_many_attempts", "Слишком много попыток. Попробуйте позже", 429)
-    user = db.execute(select(User).where(User.username == ident)).scalar_one_or_none()
-    if not user and "@" in ident:
-        user = db.execute(select(User).where(User.email == ident.lower())).scalar_one_or_none()
-    if not user or not verify_password(user.password_hash, body.password):
+    user = find_login(db, ident, body.password)
+    if not user:
         raise err("invalid_credentials", "Неверный логин или пароль", 401)
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)
@@ -420,13 +425,25 @@ def password_reset_confirm(body: PasswordResetConfirmIn, request: Request, respo
         raise err("not_found", "Пользователь не найден", 404)
     user.password_hash = hash_password(body.new_password)
     user.version += 1
-    rec.used_at = now
+    drop_reset_codes(db, user.id)
     for old_sess in db.execute(select(UserSession).where(UserSession.user_id == user.id)).scalars().all():
         db.delete(old_sess)
     db.flush()
     issue_session(db, response, user)
     db.commit()
     return {"ok": True, "username": user.username}
+
+
+def drop_reset_codes(db: Session, user_id) -> None:
+    """Пароль сменили: остальные письма с кодами больше не открывают вход."""
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user_id))
+
+
+def purge_users(db: Session, ids: list[uuid.UUID]) -> None:
+    for table in reversed(Base.metadata.sorted_tables):
+        if "user_id" in table.c:
+            db.execute(delete(table).where(table.c.user_id.in_(ids)))
+    db.execute(delete(User).where(User.id.in_(ids)))
 
 
 def confirm_password(user: User, password: str) -> None:
@@ -445,6 +462,7 @@ def change_password(body: ChangePasswordIn, request: Request, response: Response
         raise err("weak_password", "Пароль должен содержать не менее 8 символов")
     user.password_hash = hash_password(body.new_password)
     user.version += 1
+    drop_reset_codes(db, user.id)
     for old_sess in db.execute(select(UserSession).where(UserSession.user_id == user.id)).scalars().all():
         db.delete(old_sess)
     db.flush()
@@ -461,10 +479,7 @@ def delete_account(body: DeleteAccountIn, response: Response, db: Session = Depe
     # Пока строка занята, никто не допишет записи этому пользователю: внешний ключ дождётся конца и откажет
     db.execute(select(User.id).where(User.id == user.id).with_for_update())
     ids = [user.id, *db.execute(select(User.id).where(User.owner_id == user.id)).scalars().all()]
-    for table in reversed(Base.metadata.sorted_tables):
-        if "user_id" in table.c:
-            db.execute(delete(table).where(table.c.user_id.in_(ids)))
-    db.execute(delete(User).where(User.id.in_(ids)))
+    purge_users(db, ids)
     db.commit()
     # Файлы только после записи в базу: если она не удалась, фото должны остаться
     drop_imports(ids[0])
@@ -567,10 +582,7 @@ def delete_staff(item_id: str, db: Session = Depends(get_db), user: User = Depen
                  _cookie: None = Depends(require_cookie_session)):
     """Вход закрывается сразу на всех устройствах. Заказы и отметки «кто принял оплату» остаются."""
     x = own_staff(db, user, item_id)
-    sign_out_everywhere(db, x.id)
-    db.execute(delete(IdempotentRequest).where(IdempotentRequest.user_id == x.id))
-    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == x.id))
-    db.execute(delete(User).where(User.id == x.id))
+    purge_users(db, [x.id])
     db.commit()
     return {"ok": True}
 
@@ -611,8 +623,13 @@ def patch_settings(body: SettingsPatch, request: Request, db: Session = Depends(
         user.email = new_email
     if "work_mode" in data and data["work_mode"] is not None and data["work_mode"] not in ("self", "orders", "both"):
         raise err("invalid_work_mode", "Недопустимый режим работы")
+    if data.get("timezone"):
+        try:
+            ZoneInfo(data["timezone"])
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise err("invalid_timezone", "Такого часового пояса нет. Пример: Asia/Almaty")
     for k, v in data.items():
-        if v is not None:
+        if v is not None or k == "hourly_rate":  # ставку можно убрать совсем
             setattr(s, k, v)
     s.version += 1
     db.commit()
@@ -680,6 +697,8 @@ def patch_category(item_id: str, body: NameIn, db: Session = Depends(get_db),
     c = own(db, Category, user.id, item_id, "Категория")
     name = body.name.strip() or c.name
     parent_id = uq(body.parent_id) if body.parent_id is not None else c.parent_id
+    if parent_id and parent_id != c.parent_id and parent_id in descendant_category_ids(db, user.id, c.id):
+        raise err("invalid_category", "Категорию нельзя вложить в саму себя")
     _check_category_duplicate(db, user.id, name, parent_id, exclude_id=c.id)
     c.name = name
     if body.parent_id is not None:
@@ -956,10 +975,10 @@ def materials_extra_bulk(
     return out
 
 
-def descendant_category_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
+def descendant_category_ids(db: Session, user_id: uuid.UUID, root_id: uuid.UUID) -> set[uuid.UUID]:
     ids = {root_id}
     changed = True
-    all_cats = db.execute(select(Category)).scalars().all()
+    all_cats = db.execute(select(Category).where(Category.user_id == user_id)).scalars().all()
     while changed:
         changed = False
         for c in all_cats:
@@ -977,12 +996,12 @@ def _query_materials_page(
     category_id: str | None = None,
     archived: bool = False,
     has_stock: str | None = None,
-    min_cut: str | None = None,
-    min_free_piece: str | None = None,
-    min_width: str | None = None,
+    min_cut: int | None = None,
+    min_free_piece: float | None = None,
+    min_width: int | None = None,
     tag: str = "",
-    min_price: str | None = None,
-    max_price: str | None = None,
+    min_price: float | None = None,
+    max_price: float | None = None,
     sort: str = "created_desc",
     page: int = 1,
     size: int = 48,
@@ -990,10 +1009,10 @@ def _query_materials_page(
     q = q.lower()
     stmt = select(Material).where(Material.user_id == user.id, Material.archived == archived)
     if category_id:
-        ids = descendant_category_ids(db, uq(category_id))
+        ids = descendant_category_ids(db, user.id, uq(category_id))
         stmt = stmt.where(Material.category_id.in_(ids))
     if min_width:
-        stmt = stmt.where(Material.width_mm >= int(min_width))
+        stmt = stmt.where(Material.width_mm >= min_width)
     materials = db.execute(stmt).scalars().all()
     extras_map = materials_extra_bulk(db, user.id, materials)
     out = []
@@ -1009,18 +1028,13 @@ def _query_materials_page(
             continue
         if has_stock == "false" and extra["actual_qty"] > 0:
             continue
-        if min_cut and not any(c["remaining_length_mm"] >= int(min_cut) for c in extra["cuts"]):
+        if min_cut and not any(c["remaining_length_mm"] >= min_cut for c in extra["cuts"]):
             continue
-        if min_free_piece:
-            try:
-                mfp_val = float(min_free_piece.replace(",", "."))
-                if extra["max_free_piece"] < mfp_val - 1e-6:
-                    continue
-            except ValueError:
-                pass
-        if min_price and (extra["unit_cost"] is None or extra["unit_cost"] < float(min_price)):
+        if min_free_piece and extra["max_free_piece"] < min_free_piece - 1e-6:
             continue
-        if max_price and (extra["unit_cost"] is None or extra["unit_cost"] > float(max_price)):
+        if min_price and (extra["unit_cost"] is None or extra["unit_cost"] < min_price):
+            continue
+        if max_price and (extra["unit_cost"] is None or extra["unit_cost"] > max_price):
             continue
         out.append(ser(m, extra))
     keys = {
@@ -1059,12 +1073,12 @@ def list_materials(request: Request, db: Session = Depends(get_db),
         category_id=request.query_params.get("category_id"),
         archived=request.query_params.get("archived") == "true",
         has_stock=request.query_params.get("has_stock"),
-        min_cut=request.query_params.get("min_cut_length_mm"),
-        min_free_piece=request.query_params.get("min_free_piece"),
-        min_width=request.query_params.get("min_width_mm"),
+        min_cut=query_number(request, "min_cut_length_mm"),
+        min_free_piece=query_number(request, "min_free_piece", kind=float),
+        min_width=query_number(request, "min_width_mm"),
         tag=request.query_params.get("tag") or "",
-        min_price=request.query_params.get("min_price"),
-        max_price=request.query_params.get("max_price"),
+        min_price=query_number(request, "min_price", kind=float),
+        max_price=query_number(request, "max_price", kind=float),
         sort=request.query_params.get("sort", "created_desc"),
         page=page,
         size=size,
@@ -1082,7 +1096,7 @@ def create_material(body: MaterialIn, db: Session = Depends(get_db),
     m = Material(user_id=user.id, **data)
     db.add(m)
     db.flush()
-    for t in (m.tags or []):
+    for t in dict.fromkeys(m.tags or []):
         if not db.execute(select(Tag).where(Tag.user_id == user.id, Tag.name == t)).scalar_one_or_none():
             db.add(Tag(user_id=user.id, name=t))
     db.commit()
@@ -1105,7 +1119,7 @@ def quick_material(body: QuickMaterialIn, db: Session = Depends(get_db),
         if body.material_type == "fabric" and body.unit == "m" and not cuts and body.width_mm:
             cuts = [{"length_mm": int(body.qty * 1000), "width_mm": body.width_mm}]
         inv.receive_batch(db, user_id=user.id, material=m, qty=Decimal(body.qty),
-                          unit=body.unit, unit_cost=unit_cost, cuts=cuts)
+                          unit=body.unit, unit_cost=unit_cost, cuts=cuts, currency=own_currency(user))
     db.commit()
     return ser(m, material_extra(db, m))
 
@@ -1119,9 +1133,9 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
     media = db.execute(select(MediaAsset).where(
         MediaAsset.user_id == user.id, MediaAsset.owner_type == "material",
         MediaAsset.owner_id == m.id, ~MediaAsset.archived).order_by(MediaAsset.sort_order)).scalars().all()
-    usage = db.execute(select(StockMovement).where(
-        StockMovement.material_id == m.id, StockMovement.type == "consumption")
-        .order_by(StockMovement.created_at.desc()).limit(50)).scalars().all()
+    # По расходам, а не по движениям: отменённый расход в движениях остаётся вместе с возвратом
+    usage = db.execute(select(MaterialConsumption).where(MaterialConsumption.material_id == m.id)
+                       .order_by(MaterialConsumption.created_at.desc()).limit(50)).scalars().all()
     usage_names = {pid: (pname, client or "") for pid, pname, client in db.execute(
         select(Project.id, Project.name, Order.client_name)
         .outerjoin(OrderProject, OrderProject.project_id == Project.id)
@@ -1264,7 +1278,7 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
         ],
         "all_cuts": [ser(c) for c in cuts],
         "media": [ser(x, {"url": f"/api/v1/media/{x.id}/content?v=2&variant=thumb"}) for x in media],
-        "usage": [ser(u, {"project_name": usage_names.get(u.project_id, ("", ""))[0],
+        "usage": [ser(u, {"qty": float(u.actual_qty), "project_name": usage_names.get(u.project_id, ("", ""))[0],
                           "client_name": usage_names.get(u.project_id, ("", ""))[1]}) for u in usage],
     }
 
@@ -1273,6 +1287,9 @@ def get_material_ep(item_id: str, db: Session = Depends(get_db), user: User = De
 def patch_material(item_id: str, body: MaterialIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
+    if "base_unit" in body.model_fields_set and body.base_unit != m.base_unit and db.execute(
+            select(StockMovement.id).where(StockMovement.material_id == m.id).limit(1)).first():
+        raise err("material_unit_locked", "Единицу не поменять: по материалу уже есть движения", 409)
     for k, v in body.model_dump(exclude_unset=True).items():
         if v is not None or k in ("category_id", "storage_location_id", "primary_media_id",
                                   "width_mm", "density_gm2", "repeat_mm", "shrinkage_percent",
@@ -1310,6 +1327,7 @@ def preview_take(item_id: str, qty: Decimal, project_id: str | None = None, db: 
                  user: User = Depends(get_current_user)):
     """Из каких партий уйдёт расход, если партию не выбирать: говорим до списания, а не после."""
     m = own(db, Material, user.id, item_id, "Материал")
+    inv.settle_unbatched(db, user.id, m.id)  # без commit: только чтобы показать то же, что спишется
     parts, missing = inv.take_from_batches(db, user.id, m.id, max(Decimal(0), qty), uq(project_id))
     return {"missing": float(missing), "parts": [{
         "batch_id": str(bid), "qty": float(part), "unit_cost": float(b.unit_cost) if b.unit_cost is not None else None,
@@ -1336,14 +1354,16 @@ def patch_batch(item_id: str, batch_id: str, body: BatchPatch, db: Session = Dep
         b.unit_cost = Decimal(updates["unit_cost"]) if updates["unit_cost"] is not None else None
     if updates.get("currency"):
         b.currency = str(updates["currency"]).strip()[:8]
+    receipt = db.execute(select(StockMovement).where(
+        StockMovement.batch_id == b.id, StockMovement.type == "receipt")).scalars().first()
+    if receipt:  # «Закупки» в отчёте считаются по движению
+        receipt.unit_cost_snapshot, receipt.currency = b.unit_cost, b.currency
     if "supplier" in updates:
         b.supplier = "" if updates["supplier"] is None else str(updates["supplier"])
     if "comment" in updates:
         b.comment = "" if updates["comment"] is None else str(updates["comment"])
     if "purchased_at" in updates and updates["purchased_at"] is not None:
         b.purchased_at = updates["purchased_at"]
-        receipt = db.execute(select(StockMovement).where(
-            StockMovement.batch_id == b.id, StockMovement.type == "receipt")).scalars().first()
         if receipt:
             receipt.created_at = b.purchased_at
     db.commit()
@@ -1353,6 +1373,8 @@ def patch_batch(item_id: str, batch_id: str, body: BatchPatch, db: Session = Dep
 @router.post("/materials/{item_id}/cuts")
 def add_cut(item_id: str, body: CutIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     m = own(db, Material, user.id, item_id, "Материал")
+    if body.batch_id and own(db, MaterialBatch, user.id, body.batch_id, "Партия").material_id != m.id:
+        raise err("not_found", "Партия не найдена", 404)
     cut = FabricCut(user_id=user.id, material_id=m.id, batch_id=uq(body.batch_id),
                     length_mm=body.length_mm, width_mm=body.width_mm,
                     remaining_length_mm=body.length_mm, is_irregular=body.is_irregular,
@@ -1366,9 +1388,12 @@ def add_cut(item_id: str, body: CutIn, db: Session = Depends(get_db), user: User
 def split_cut_ep(cut_id: str, body: dict, db: Session = Depends(get_db),
                  user: User = Depends(get_current_user)):
     cut = own(db, FabricCut, user.id, cut_id, "Отрез")
-    new_cut = inv.split_cut(db, user_id=user.id, cut=cut,
-                            new_length_mm=int(body.get("new_length_mm", 0)),
-                            description=body.get("description", ""))
+    try:
+        length = int(body.get("new_length_mm"))
+    except (TypeError, ValueError):
+        raise err("invalid_fabric_cut", "Некорректная длина новой части отреза")
+    new_cut = inv.split_cut(db, user_id=user.id, cut=cut, new_length_mm=length,
+                            description=str(body.get("description") or ""))
     db.commit()
     return ser(new_cut)
 
@@ -1429,15 +1454,8 @@ def delete_cut(cut_id: str, db: Session = Depends(get_db),
 @router.post("/stock-movements/adjustment")
 def adjustment(body: AdjustmentIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     m = inv.get_material(db, user.id, uq(body.material_id))
-    inv.check_unit(m, body.unit)
-    batch = inv.get_batch(db, user.id, uq(body.batch_id)) if body.batch_id else None
-    new_qty = inv.actual_stock(db, user.id, m.id, batch.id if batch else None) + Decimal(body.qty_delta)
-    if new_qty < 0:
-        raise err("insufficient_stock", "Корректировка уводит остаток в минус")
-    mv = inv.add_movement(db, user_id=user.id, material_id=m.id, type_="adjustment",
-                          qty=Decimal(body.qty_delta), unit=body.unit,
-                          batch_id=batch.id if batch else None, comment=body.comment,
-                          idempotency_key=body.idempotency_key)
+    mv = inv.adjust_stock(db, user_id=user.id, material=m, delta=Decimal(body.qty_delta), unit=body.unit,
+                          batch_id=uq(body.batch_id), comment=body.comment, idempotency_key=body.idempotency_key)
     db.commit()
     return ser(mv)
 
@@ -1625,6 +1643,12 @@ def list_projects(request: Request, db: Session = Depends(get_db), user: User = 
     return paginate(request, out, len(rows))
 
 
+def known_status(status: str | None) -> str | None:
+    if status and status not in STATUS_NAMES:
+        raise err("invalid_project_status", f"Неизвестный статус изделия: {status}")
+    return status
+
+
 @router.post("/projects")
 def create_project(body: ProjectIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = body.model_dump()
@@ -1633,7 +1657,7 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db), user: User = 
     if rate is None and user.settings and user.settings.hourly_rate is not None:
         rate = user.settings.hourly_rate
     p = Project(user_id=user.id, name=body.name.strip(), hourly_rate=rate,
-                status=body.status or "idea",
+                status=known_status(body.status) or "idea",
                 **{k: v for k, v in data.items() if k not in ("name", "status", "hourly_rate")})
     db.add(p)
     db.commit()
@@ -1821,9 +1845,13 @@ def patch_project(item_id: str, body: ProjectPatch, db: Session = Depends(get_db
             v = str(v).strip()
         if k == "primary_media_id":
             v = uq(v)
+        if v is None and k in ("project_type", "size", "description", "notes", "tags", "archived"):
+            continue
         setattr(p, k, v)
     if p.archived and p.archived_at is None:
         p.archived_at = datetime.now(UTC)
+        for res in inv.active_reservations(db, user.id, p.id):
+            inv.release_reservation(db, res)
     elif not p.archived and p.archived_at is not None:
         p.archived_at = None
     p.version += 1
@@ -1847,6 +1875,11 @@ def add_project_material(item_id: str, body: ProjectMaterialIn, db: Session = De
                          user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
     mat_id = uq(body.material_id)
+    if mat_id:
+        mat = inv.get_material(db, user.id, mat_id)
+        if "unit" in body.model_fields_set:
+            inv.check_unit(mat, body.unit)
+        body.unit = mat.base_unit
     incoming_qty = Decimal(body.planned_qty)
     temp_name = (body.temp_name or "").strip()
     now = datetime.now(UTC)
@@ -1904,6 +1937,8 @@ def patch_project_material(item_id: str, pm_id: str, body: ProjectMaterialIn,
     by_stock = pm.material_id and body.planned_unit_cost is not None and inv.same_cost(
         pm.planned_unit_cost, body.planned_unit_cost) and inv.same_cost(pm.planned_unit_cost, inv.plan_price(db, pm))
     old_qty = Decimal(pm.planned_qty or 0)
+    if uq(body.material_id) and (uq(body.material_id) != pm.material_id or body.unit != pm.unit):
+        inv.check_unit(inv.get_material(db, user.id, uq(body.material_id)), body.unit)
     for k, v in body.model_dump().items():
         if v is not None or k in ("material_id", "batch_id", "cut_id", "planned_unit_cost"):
             if k in ("material_id", "batch_id", "cut_id"):
@@ -1960,7 +1995,11 @@ def delete_project_material(item_id: str, pm_id: str, db: Session = Depends(get_
                     if cut.remaining_length_mm > 0:
                         cut.status = "active"
                     cut.version += 1
-            inv.sync_batch_cuts(db, db.get(MaterialBatch, cons.batch_id) if cons.batch_id else None)
+            cons_batch = db.get(MaterialBatch, cons.batch_id) if cons.batch_id else None
+            if cons.cut_id:
+                inv.sync_batch_cuts(db, cons_batch)
+            else:  # резали из нескольких отрезов, возвращаем в них же
+                inv.level_cuts(db, cons_batch, qty, cons.unit)
         db.delete(cons)
     db.flush()
     db.delete(pm)
@@ -2013,6 +2052,8 @@ def list_consumptions(item_id: str, db: Session = Depends(get_db), user: User = 
 def create_expense(item_id: str, body: ExpenseIn, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     p = get_project(db, user.id, uq(item_id))
+    if body.currency and body.currency != own_currency(user):
+        raise err("invalid_currency", "Расход записывается в валюте мастерской: курсов в приложении нет")
     e = ProjectExpense(user_id=user.id, project_id=p.id, name=body.name.strip(),
                        amount=Decimal(body.amount), currency=body.currency or own_currency(user), comment=body.comment)
     db.add(e)
@@ -2442,7 +2483,12 @@ def resolve_order_projects(db: Session, user: User, data: dict, current_order_id
         stmt = select(OrderProject).where(OrderProject.project_id == pid)
         if current_order_id:
             stmt = stmt.where(OrderProject.order_id != current_order_id)
-        if db.execute(stmt).scalar_one_or_none():
+        if taken := db.execute(stmt).scalar_one_or_none():
+            other = db.get(Order, taken.order_id)
+            if other.archived and other.status != "issued":  # тот заказ в корзине, изделие свободно
+                db.delete(taken)
+                db.flush()
+                continue
             raise err("order_for_project_exists", "У этого изделия уже есть заказ", 409)
     current = None
     if current_explicit:
@@ -2729,6 +2775,9 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
     updates = body.model_dump(exclude_unset=True)
     if db.info.get("staff"):
         updates.pop("assignee_rate", None)
+        updates.pop("archived", None)  # удаляет заказы только владелец
+    if updates.get("status") is None:
+        updates.pop("status", None)
     merged = {**{c.name: getattr(o, c.name) for c in o.__table__.columns}, **updates}
     data = validate_order(db, user, merged, current_id=o.id)
     links = order_project_links(db, o.id)
@@ -2769,11 +2818,11 @@ def patch_order(item_id: str, body: OrderPatch, db: Session = Depends(get_db),
         if updates["client_id"]:
             cobj = own(db, Client, user.id, updates["client_id"], "Клиент")
             o.client_id = cobj.id
-        else:
-            o.client_id = None
+        else:  # имя ввели руками: ищем такого клиента или заводим, как при создании заказа
+            o.client_id = _find_or_create_client(db, user.id, data["client_name"], data["contact"]).id
     elif o.client_id is None and data["client_name"]:
         o.client_id = _find_or_create_client(db, user.id, data["client_name"], data["contact"]).id
-    if body.archived is not None:
+    if updates.get("archived") is not None:
         o.archived = body.archived
         o.archived_at = datetime.now(UTC) if o.archived else None
     o.version += 1
@@ -2820,6 +2869,8 @@ def piecework_report(db: Session = Depends(get_db), user: User = Depends(get_cur
     for o in db.execute(select(Order).where(Order.user_id == user.id, Order.assignee != "", or_(
             Order.assignee_rate > 0, Order.assignee_paid > 0)).order_by(Order.created_at.desc())).scalars().all():
         due, paid = piecework_due(o), Decimal(o.assignee_paid or 0)
+        if o.archived and o.status != "issued" and not paid:
+            continue  # заказ в корзине, работу не сделали
         finished = o.status in ("ready", "issued", "cancelled")
         x = people.setdefault((o.assignee.strip().casefold(), o.currency), {
             "name": o.assignee.strip(), "currency": o.currency, "unpaid": Decimal(0), "in_work": Decimal(0),
@@ -3194,6 +3245,7 @@ def resume_ep(sid: str, body: TimerEventIn | None = None, db: Session = Depends(
 def complete_session_ep(sid: str, body: TimerEventIn | None = None, db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):
     s = complete_session(db, own_session(db, user, sid), at=body.at if body else None)
+    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=db.get(Project, s.project_id))
     db.commit()
     return session_ser(db, user, s)
 
@@ -3279,6 +3331,7 @@ def _collection_item_media_url(
 
 def _load_collection_refs(
     db: Session,
+    user_id: uuid.UUID,
     items: list[CollectionItem],
 ) -> tuple[dict[uuid.UUID, Material], dict[uuid.UUID, Project], dict[uuid.UUID, Pattern]]:
     mat_ids = list({it.ref_id for it in items if not it.media_id and it.kind == "material" and it.ref_id})
@@ -3288,13 +3341,13 @@ def _load_collection_refs(
     proj_map: dict[uuid.UUID, Project] = {}
     pat_map: dict[uuid.UUID, Pattern] = {}
     for chunk in _chunked(mat_ids, 400):
-        for obj in db.execute(select(Material).where(Material.id.in_(chunk))).scalars().all():
+        for obj in db.execute(select(Material).where(Material.id.in_(chunk), Material.user_id == user_id)).scalars().all():
             mat_map[obj.id] = obj
     for chunk in _chunked(proj_ids, 400):
-        for obj in db.execute(select(Project).where(Project.id.in_(chunk))).scalars().all():
+        for obj in db.execute(select(Project).where(Project.id.in_(chunk), Project.user_id == user_id)).scalars().all():
             proj_map[obj.id] = obj
     for chunk in _chunked(pat_ids, 400):
-        for obj in db.execute(select(Pattern).where(Pattern.id.in_(chunk))).scalars().all():
+        for obj in db.execute(select(Pattern).where(Pattern.id.in_(chunk), Pattern.user_id == user_id)).scalars().all():
             pat_map[obj.id] = obj
     return mat_map, proj_map, pat_map
 
@@ -3324,7 +3377,7 @@ def collections_extra_bulk(db: Session, user_id: uuid.UUID, collections: list[Co
         ).scalars().all():
             if ln.collection_id not in links_by_col:
                 links_by_col[ln.collection_id] = ln
-    mat_map, proj_map, pat_map = _load_collection_refs(db, preview_items)
+    mat_map, proj_map, pat_map = _load_collection_refs(db, user_id, preview_items)
     media_ids = {c.cover_media_id for c in collections} | {it.media_id for it in preview_items} | {
         o.primary_media_id for m in (mat_map, proj_map, pat_map) for o in m.values()}
     # Держим ссылки: пока объекты в identity map сессии, db.get() ниже не ходит в базу за каждым фото
@@ -3467,7 +3520,7 @@ def get_collection(item_id: str, db: Session = Depends(get_db), user: User = Dep
     c = own(db, Collection, user.id, item_id, "Подборка")
     items = db.execute(select(CollectionItem).where(CollectionItem.collection_id == c.id, ~CollectionItem.archived)
                        .order_by(CollectionItem.sort_order)).scalars().all()
-    mat_map, proj_map, pat_map = _load_collection_refs(db, items)
+    mat_map, proj_map, pat_map = _load_collection_refs(db, user.id, items)
     link = db.execute(
         select(PinterestBoardLink).where(
             PinterestBoardLink.user_id == user.id,
@@ -3580,6 +3633,9 @@ def add_collection_item(item_id: str, body: CollectionItemIn, db: Session = Depe
                         user: User = Depends(get_current_user)):
     c = own(db, Collection, user.id, item_id, "Подборка")
     ref_id = uq(body.ref_id)
+    ref_model = {"material": Material, "project": Project, "pattern": Pattern}.get(body.kind)
+    if ref_id and ref_model:
+        own(db, ref_model, user.id, ref_id)
     if body.kind in ("material", "pattern") and ref_id:
         existing = db.execute(select(CollectionItem).where(
             CollectionItem.collection_id == c.id,
@@ -4130,10 +4186,11 @@ def collection_to_project(item_id: str, db: Session = Depends(get_db), user: Use
         if it.kind == "material" and it.ref_id:
             if it.ref_id in seen_material_ids:
                 continue
-            seen_material_ids.add(it.ref_id)
-            db.add(ProjectMaterial(user_id=user.id, project_id=p.id, material_id=it.ref_id,
-                                   planned_qty=Decimal(0),
-                                   unit=(db.get(Material, it.ref_id).base_unit if db.get(Material, it.ref_id) else "m")))
+            mat = db.get(Material, it.ref_id)
+            if mat and mat.user_id == user.id:  # материал могли удалить навсегда, карточка на доске осталась
+                seen_material_ids.add(it.ref_id)
+                db.add(ProjectMaterial(user_id=user.id, project_id=p.id, material_id=mat.id,
+                                       planned_qty=Decimal(0), unit=mat.base_unit))
         if it.kind == "pattern" and it.ref_id:
             if it.ref_id in seen_pattern_ids:
                 continue
@@ -4478,8 +4535,9 @@ async def upload_media(file: UploadFile = File(...), owner_type: str | None = No
                        replace_primary: bool = False,
                        db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = await file.read()
-    asset = process_upload(user.id, data, file.filename or "upload",
-                           owner_type=owner_type, owner_id=uq(owner_id))
+    # В потоке: сжатие большого фото на полсекунды остановило бы сервер для всех
+    asset = await run_in_threadpool(process_upload, user.id, data, file.filename or "upload",
+                                    owner_type=owner_type, owner_id=uq(owner_id))
     db.add(asset)
     db.flush()
     if owner_type == "pattern" and owner_id:
@@ -4646,28 +4704,37 @@ def _reattach_restored_media(db: Session, user_id: uuid.UUID, asset: MediaAsset)
                 obj.primary_media_id = asset.id
 
 
-def _purge_media_files_and_refs(db: Session, user_id: uuid.UUID, asset: MediaAsset) -> None:
-    for m in db.execute(select(Material).where(Material.user_id == user_id, Material.primary_media_id == asset.id)).scalars().all():
-        m.primary_media_id = None
-    for p in db.execute(select(Project).where(Project.user_id == user_id, Project.primary_media_id == asset.id)).scalars().all():
-        p.primary_media_id = None
-    for col in db.execute(select(Collection).where(Collection.user_id == user_id, Collection.cover_media_id == asset.id)).scalars().all():
-        col.cover_media_id = None
-    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.primary_media_id == asset.id)).scalars().all():
-        pat.primary_media_id = None
-    for pat in db.execute(select(Pattern).where(Pattern.user_id == user_id, Pattern.pdf_media_id == asset.id)).scalars().all():
-        pat.pdf_media_id = None
-    for fc in db.execute(select(FabricCut).where(FabricCut.user_id == user_id, FabricCut.media_id == asset.id)).scalars().all():
-        fc.media_id = None
-    for ci in db.execute(select(CollectionItem).where(CollectionItem.user_id == user_id, CollectionItem.media_id == asset.id)).scalars().all():
-        ci.media_id = None
-    db.flush()
-    for name in (asset.filename, asset.thumb_filename, thumb_name_for(asset.filename)):
-        if name:
-            p = get_settings().media_dir / str(user_id) / name
-            if p.exists():
-                p.unlink()
+def _purge_media(db: Session, user_id: uuid.UUID, asset: MediaAsset) -> list[Path]:
+    """Убирает запись и ссылки на неё. Файлы удаляет вызывающий после commit: если он не пройдёт, фото останутся."""
+    for table in Base.metadata.sorted_tables:
+        for fk in table.foreign_keys:
+            if fk.column.table is MediaAsset.__table__:
+                db.execute(table.update().where(fk.parent == asset.id).values({fk.parent.name: None}))
     db.delete(asset)
+    db.flush()
+    folder = get_settings().media_dir / str(user_id)
+    return [folder / n for n in {asset.filename, asset.thumb_filename, thumb_name_for(asset.filename)} if n]
+
+
+def _purge_orphan_media(db: Session, user_id: uuid.UUID) -> list[Path]:
+    """Владельца удалили навсегда, а его фото остались бы занимать место без единого способа их убрать."""
+    used = {uq(i) for ids in db.execute(select(JournalEntry.media_ids).where(JournalEntry.user_id == user_id)).scalars()
+            for i in ids or []}
+    for table in Base.metadata.sorted_tables:
+        for fk in table.foreign_keys:
+            if fk.column.table is MediaAsset.__table__:
+                used.update(db.execute(select(fk.parent).where(table.c.user_id == user_id, fk.parent.is_not(None))).scalars())
+    gone: list[Path] = []
+    for kind in ("material", "project", "pattern", "collection"):
+        alive = set(db.execute(select(TRASH_MODELS[kind][0].id).where(TRASH_MODELS[kind][0].user_id == user_id)).scalars())
+        for asset in db.execute(select(MediaAsset).where(
+                MediaAsset.user_id == user_id, MediaAsset.owner_type == kind)).scalars().all():
+            # У доски нет своей галереи: фото без карточки нигде не видно. Час запаса на фото, которое ещё прикрепляют
+            loose = kind == "collection" and not asset.archived and (
+                inv.aware(asset.created_at) < datetime.now(UTC) - timedelta(hours=1))
+            if asset.id not in used and (asset.owner_id not in alive or loose):
+                gone += _purge_media(db, user_id, asset)
+    return gone
 
 
 def _trash_owner_label(db: Session, user_id: uuid.UUID, owner_type: str | None, owner_id) -> str:
@@ -4802,7 +4869,7 @@ def restore_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
     if hasattr(obj, "version") and isinstance(obj.version, int):
         obj.version += 1
     if kind == "project" and obj.status == "archived":
-        obj.status = "idea"
+        obj.status = "completed" if obj.completed_at else "idea"
     elif kind == "expense":
         proj = db.get(Project, obj.project_id)
         if proj and proj.user_id == user.id:
@@ -4836,9 +4903,32 @@ def _purge_trash_children(db: Session, user_id: uuid.UUID, kind: str, obj) -> No
             select(OrderProject).where(OrderProject.order_id == obj.id)
         ).scalars().all():
             db.delete(op)
+        for e in db.execute(select(ProjectExpense).where(ProjectExpense.order_id == obj.id)).scalars().all():
+            if obj.assignee_paid:
+                e.order_id = None  # деньги швее отданы, расход остаётся и правится как обычный
+            else:
+                db.delete(e)
         db.execute(delete(OrderPayment).where(OrderPayment.order_id == obj.id))
         db.execute(delete(OrderVisit).where(OrderVisit.order_id == obj.id))
         db.flush()
+
+
+def _purge_from_trash(db: Session, user: User, kind: str, obj) -> list[Path]:
+    if kind == "media":
+        return _purge_media(db, user.id, obj)
+    touched = []
+    if kind == "expense":
+        touched = [obj.project_id]
+    elif kind == "order":
+        touched = list(db.execute(select(ProjectExpense.project_id).where(ProjectExpense.order_id == obj.id)).scalars())
+    with db.begin_nested():
+        _purge_trash_children(db, user.id, kind, obj)
+        db.delete(obj)
+        db.flush()
+    for pid in touched:
+        if project := db.get(Project, pid):
+            refresh_cost_snapshot_if_completed(db, user_id=user.id, project=project)
+    return []
 
 
 @router.delete("/trash/{kind}/{item_id}")
@@ -4851,21 +4941,14 @@ def purge_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
     obj = own(db, model, user.id, item_id, label)
     if not obj.archived:
         raise err("not_in_trash", "Сначала перенесите запись в корзину", 400)
-    if kind == "media":
-        _purge_media_files_and_refs(db, user.id, obj)
-        db.commit()
-        return {"ok": True}
-    parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
     try:
-        with db.begin_nested():
-            _purge_trash_children(db, user.id, kind, obj)
-            db.delete(obj)
-            db.flush()
+        gone = _purge_from_trash(db, user, kind, obj)
     except IntegrityError:
         raise err("trash_in_use", "Нельзя удалить навсегда: запись используется в истории учёта", 409)
-    if parent_proj and parent_proj.user_id == user.id:
-        refresh_cost_snapshot_if_completed(db, user_id=user.id, project=parent_proj)
+    gone += _purge_orphan_media(db, user.id)
     db.commit()
+    for path in gone:
+        path.unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -4873,26 +4956,20 @@ def purge_trash_item(kind: str, item_id: str, db: Session = Depends(get_db),
 def empty_trash(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     deleted = 0
     kept = 0
+    gone: list[Path] = []
     for kind in TRASH_PURGE_ORDER:
         model, _ = TRASH_MODELS[kind]
         rows = db.execute(select(model).where(model.user_id == user.id, model.archived.is_(True))).scalars().all()
         for obj in rows:
-            if kind == "media":
-                _purge_media_files_and_refs(db, user.id, obj)
-                deleted += 1
-                continue
-            parent_proj = db.get(Project, obj.project_id) if kind == "expense" else None
             try:
-                with db.begin_nested():
-                    _purge_trash_children(db, user.id, kind, obj)
-                    db.delete(obj)
-                    db.flush()
-                if parent_proj and parent_proj.user_id == user.id:
-                    refresh_cost_snapshot_if_completed(db, user_id=user.id, project=parent_proj)
+                gone += _purge_from_trash(db, user, kind, obj)
                 deleted += 1
             except IntegrityError:
                 kept += 1
+    gone += _purge_orphan_media(db, user.id)
     db.commit()
+    for path in gone:
+        path.unlink(missing_ok=True)
     return {"ok": True, "deleted": deleted, "kept": kept}
 
 
@@ -4997,7 +5074,7 @@ def deficit_items(db: Session, user: User, *, include_costs: bool = True) -> lis
                 if pm.planned_unit_cost is not None:
                     planned_cost.setdefault((pm.material_id, pm.unit), Decimal(pm.planned_unit_cost))
             elif pm.temp_name:
-                key = pm.temp_name.strip().lower()
+                key = f"{pm.temp_name.strip().lower()}:{pm.unit}"  # штуки с метрами не складываем
                 entry = by_temp.setdefault(key, {
                     "auto_key": f"deficit:temp:{key}", "name": pm.temp_name,
                     "material_id": None, "qty": Decimal(0), "unit": pm.unit,
@@ -5215,7 +5292,8 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
         if not name:
             raise err("invalid_purchase", "Укажите название материала")
         material = db.execute(select(Material).where(
-            Material.user_id == user.id, Material.name == name)).scalar_one_or_none()
+            Material.user_id == user.id, Material.name == name, Material.base_unit == body.unit,
+            ~Material.archived).order_by(Material.created_at)).scalars().first()
         if not material:
             material = Material(user_id=user.id, name=name, material_type=body.material_type,
                                 base_unit=body.unit, category_id=uq(body.category_id),
@@ -5231,7 +5309,7 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
                 ProjectMaterial.project_id == p.id,
                 ProjectMaterial.material_id.is_(None))).scalars().all()
             for pm in temp_rows:
-                if (pm.temp_name or "").strip().lower() == target_name:
+                if (pm.temp_name or "").strip().lower() == target_name and pm.unit == material.base_unit:
                     pm.material_id = material.id
                     # Цена до покупки была прикидкой: от старой можно продать дешевле ткани
                     if body.unit_cost is not None:
@@ -5259,7 +5337,7 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
                     shares.append((uq(link["id"]), share))
                     left -= share
     batch = inv.receive_batch(db, user_id=user.id, material=material, qty=Decimal(body.qty),
-                              unit=body.unit, unit_cost=unit_cost, cuts=cuts)
+                              unit=body.unit, unit_cost=unit_cost, cuts=cuts, currency=own_currency(user))
     for proj_id, share in shares:
         pm = db.execute(select(ProjectMaterial).where(
             ProjectMaterial.project_id == proj_id,
@@ -5279,6 +5357,8 @@ def do_purchase(db: Session, user: User, body: PurchaseIn, shopping_item=None):
 def purchase_item(item_id: str, body: PurchaseIn, db: Session = Depends(get_db),
                   user: User = Depends(get_current_user)):
     item = own(db, ShoppingItem, user.id, item_id, "Позиция")
+    if item.status == "purchased":
+        raise err("already_purchased", "Эта покупка уже отмечена", 409)
     material, batch = do_purchase(db, user, body, shopping_item=item)
     db.commit()
     return {"material": ser(material), "batch": ser(batch), "shopping_item": ser(item)}
@@ -5377,10 +5457,12 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             if prev is None or inv.aware(created_at) > inv.aware(prev):
                 last_move_by_mat[mid] = created_at
         if mtype == "receipt" and in_period(created_at) and ucost is not None:
-            key = inv.aware(created_at).strftime("%Y-%m")
+            key = inv.aware(created_at).astimezone(tz).strftime("%Y-%m")
             purchases_by_month[key] += float(Decimal(qty) * Decimal(ucost))
         if mtype == "consumption" and in_period(created_at) and ucost is not None:
             consumed_value += Decimal(qty) * Decimal(ucost)
+        if mtype == "return" and in_period(created_at) and ucost is not None:
+            consumed_value -= Decimal(qty) * Decimal(ucost)
         if mtype in ("reserve", "release_reserve"):
             continue
         delta = Decimal(qty) if (mtype in inv.INCREASE_TYPES or mtype == "adjustment") else (-Decimal(qty) if mtype in inv.DECREASE_TYPES else Decimal(0))
@@ -5403,7 +5485,7 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
     fabric_free_metres = Decimal(0)
     out_of_stock_count = 0
     by_category: dict[str, int] = defaultdict(int)
-    stale_days = int(request.query_params.get("stale_days", 180))
+    stale_days = query_number(request, "stale_days", 180)
     stale = []
     for m in materials:
         by_category[cat_map.get(m.category_id, "Без категории") if m.category_id else "Без категории"] += 1
@@ -5441,7 +5523,8 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
             stale.append({**ser(m), "primary_media_url": media_url,
                           "days_unused": (now - ref).days})
     projects = db.execute(select(Project).where(Project.user_id == user.id)).scalars().all()
-    completed = [p for p in projects if p.status == "completed" and in_period(p.completed_at or p.created_at)]
+    # Убрали в архив, но сшито: из отчёта оно не пропадает
+    completed = [p for p in projects if (p.status == "completed" or (p.status == "archived" and p.completed_at)) and in_period(p.completed_at or p.created_at)]
     completed_ids = {p.id for p in completed}
     all_snaps = db.execute(select(ProjectCostSnapshot).where(ProjectCostSnapshot.user_id == user.id)).scalars().all()
     snaps = [s for s in all_snaps if s.project_id in completed_ids]
@@ -5674,11 +5757,18 @@ def analytics(request: Request, db: Session = Depends(get_db), user: User = Depe
 
 
 # ---------------------------------------------------------------- CSV export
+def plain_cell(v):
+    """Текст, похожий на формулу, Excel выполнил бы при открытии. Телефоны и числа не трогаем."""
+    if isinstance(v, str) and v[:1] in tuple("=+-@\t\r") and not re.fullmatch(r"[+-][\d\s().,-]*", v):
+        return "'" + v
+    return v
+
+
 def _csv_response(rows: list[list], filename: str) -> Response:
     buf = io.StringIO()
     # Русский Excel ждёт точку с запятой и десятичную запятую, иначе всё ляжет в один столбец
     writer = csv.writer(buf, delimiter=";")
-    writer.writerows([[inv.qty_text(round(Decimal(str(v)), 4), "").strip() if isinstance(v, (float, Decimal)) else v
+    writer.writerows([[inv.qty_text(round(Decimal(str(v)), 4), "").strip() if isinstance(v, (float, Decimal)) else plain_cell(v)
                        for v in row] for row in rows])
     # utf-8-sig: Excel корректно открывает кириллицу
     return Response(content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
@@ -5716,8 +5806,10 @@ def _csv_date(dt: datetime | None, user: User) -> str:
 def export_materials_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = [["Название", "Тип", "Единица", "Фактический остаток", "Отложено", "Свободно",
              "Цена за единицу", "Стоимость остатка", "Категория", "Архив"]]
-    for m in db.execute(select(Material).where(Material.user_id == user.id)).scalars().all():
-        extra = material_extra(db, m)
+    materials = db.execute(select(Material).where(Material.user_id == user.id)).scalars().all()
+    extras = materials_extra_bulk(db, user.id, materials)
+    for m in materials:
+        extra = extras[m.id]
         cat = db.get(Category, m.category_id) if m.category_id else None
         rows.append([m.name, MATERIAL_TYPE_NAMES.get(m.material_type, m.material_type), inv.UNIT_NAMES.get(m.base_unit, m.base_unit), extra["actual_qty"],
                      extra["reserved_qty"], extra["free_qty"], extra["unit_cost"] or "",
@@ -5746,9 +5838,10 @@ def export_movements_csv(db: Session = Depends(get_db), user: User = Depends(get
 def export_projects_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = [["Название", "Тип", "Статус", "Создано", "Завершено", "Рабочее время, ч",
              "Фактическая себестоимость"]]
-    for p in db.execute(select(Project).where(Project.user_id == user.id)
-                        .order_by(Project.created_at)).scalars().all():
-        cost = project_cost(db, user.id, p)
+    projects = db.execute(select(Project).where(Project.user_id == user.id).order_by(Project.created_at)).scalars().all()
+    costs = projects_cost_bulk(db, user.id, projects)
+    for p in projects:
+        cost = costs[p.id]
         rows.append([p.name, p.project_type, STATUS_NAMES.get(p.status, p.status),
                      _csv_date(p.created_at, user), _csv_date(p.completed_at, user),
                      round(cost["actual_duration_seconds"] / 3600, 2), cost["actual_total"]])
@@ -5992,6 +6085,8 @@ def backup_value(col, v):
     if col.name in ("filename", "thumb_filename"):
         # Имя из чужого архива: путь с ../ или / вёл бы к файлам других мастерских и сервера
         return re.sub(r"[^\w.-]", "", str(v)).lstrip(".")
+    if col.name == "mime" and v not in ("image/webp", "image/jpeg", "image/png", "application/pdf"):
+        raise ValueError("недопустимый тип файла")  # text/html открылся бы страницей на нашем адресе
     if col.name == "board_url" and not is_allowed_pinterest_or_pinit_url(str(v)):
         return ""
     tname = type(col.type).__name__
@@ -6002,6 +6097,14 @@ def backup_value(col, v):
     if "Numeric" in tname:
         return Decimal(str(v))
     return v
+
+
+def finish_session_row(row: dict) -> None:
+    """Таймер, который шёл в момент копии, приходит остановленным: второй идущий рядом с нынешним сломал бы запуск."""
+    if row.get("status") in ("running", "paused"):
+        seconds = int(row.get("accumulated_seconds") or 0)
+        row.update(status="completed", accumulated_seconds=seconds, duration_seconds=seconds,
+                   ended_at=row.get("started_at") or row.get("created_at"), started_at=None)
 
 
 def category_depth(rows: dict, row_id: uuid.UUID) -> int:
@@ -6016,6 +6119,7 @@ def restore_rows(db: Session, user: User, tables: dict) -> dict:
     insert = (postgresql if db.get_bind().dialect.name == "postgresql" else sqlite).insert
     same: dict[uuid.UUID, uuid.UUID] = {}  # запись из копии -> такая же, заведённая при регистрации
     imported = {}
+    kept: set[uuid.UUID] = set()  # заказы и изделия, которые уже есть
     for model in BACKUP_TABLES:  # порядок важен: сначала то, на что ссылаются остальные
         rows = {uq(r["id"]): r for r in tables.get(model.__tablename__) or [] if r.get("id")}
         if not rows:
@@ -6026,6 +6130,16 @@ def restore_rows(db: Session, user: User, tables: dict) -> dict:
                 if owner != user.id:
                     raise err("backup_in_use", "Эти записи уже есть в другом аккаунте. Сначала удалите его", 409)
                 del rows[found]
+                if model in (Order, Project):
+                    kept.add(found)
+        # Оплату или расход у них удалили нарочно: вернувшаяся строка разошлась бы с остатком долга и ткани
+        parent = {OrderPayment: "order_id", OrderVisit: "order_id", OrderProject: "order_id",
+                  MaterialConsumption: "project_id"}.get(model)
+        if parent:
+            rows = {k: r for k, r in rows.items() if uq(r.get(parent)) not in kept}
+        if model is WorkSession:
+            for r in rows.values():
+                finish_session_row(r)
         cols = [c for c in model.__table__.columns if c.name not in ("id", "user_id")]
         if model is UserSettings and user.settings:
             for row in rows.values():

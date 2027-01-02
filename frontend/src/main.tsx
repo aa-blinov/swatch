@@ -3,12 +3,12 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { registerSW } from "virtual:pwa-register";
 
 import { prefetchRoute, preloadRouteChunk, router } from "./app/router";
 import { get } from "./lib/api";
 import { offerUpdate } from "./lib/appUpdate";
 import { startBootstrap } from "./lib/bootstrap";
+import { hasDraft } from "./lib/draftGuard";
 import i18n from "./lib/i18n";
 import { initKeyboard } from "./lib/keyboard";
 import { queryClient } from "./lib/query-client";
@@ -137,37 +137,49 @@ void Promise.all([fonts, router.load().catch(() => {})]).then(() => {
 });
 
 if ("serviceWorker" in navigator) {
+  const sw = navigator.serviceWorker;
+  let accepted = false;
   let offered = false;
   const offer = () => {
     if (offered) return;
     offered = true;
     offerUpdate(() => {
-      navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), { once: true });
-      void navigator.serviceWorker.getRegistration().then((reg) => reg?.waiting?.postMessage({ type: "SKIP_WAITING" }));
+      accepted = true;
+      void sw.getRegistration().then((reg) => reg?.waiting?.postMessage({ type: "SKIP_WAITING" }));
     });
   };
   // На запуске ждём 3 с: раньше плашку ещё некому показать
   const offerWhenShown = () => window.setTimeout(offer, Math.max(0, 3000 - performance.now()));
   // Берём регистрацию сами: если новая версия скачана до запуска, register() в WebKit не отвечает
   const check = async () => {
-    const reg = await navigator.serviceWorker.getRegistration();
-    if (reg?.waiting) offerWhenShown();
-    await reg?.update().catch(() => {});
+    const reg = await sw.getRegistration();
+    if (!reg) return;
+    if (reg.waiting) offerWhenShown();
+    await reg.update().catch(() => {});
+    const next = reg.installing;
+    next?.addEventListener("statechange", () => {
+      if (next.state === "installed" && sw.controller) offerWhenShown();
+    });
   };
+  if (sw.controller) {
+    // Обновить могли и в соседней вкладке: с несохранённым текстом сами не перезагружаемся, а предлагаем
+    sw.addEventListener("controllerchange", () => {
+      if (accepted || !hasDraft()) window.location.reload();
+      else offerUpdate(() => window.location.reload());
+    });
+  } else {
+    void sw.ready.then(() =>
+      window.dispatchEvent(
+        new CustomEvent("swatch-toast", {
+          detail: { message: i18n.t("Приложение готово к работе офлайн"), kind: "success" },
+        }),
+      ),
+    );
+  }
   window.setTimeout(check, 3000);
   window.setInterval(check, 60 * 60 * 1000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void check();
   });
-  registerSW({
-    immediate: true,
-    onNeedRefresh: offerWhenShown,
-    onOfflineReady() {
-      window.dispatchEvent(
-        new CustomEvent("swatch-toast", {
-          detail: { message: i18n.t("Приложение готово к работе офлайн"), kind: "success" },
-        }),
-      );
-    },
-  });
+  if (import.meta.env.PROD) void sw.register("/sw.js").catch(() => {});
 }

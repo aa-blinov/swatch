@@ -178,7 +178,8 @@ async function requireAuth() {
       staleTime: AUTH_TTL,
     });
   } catch (e) {
-    if (e instanceof ApiError && e.status === 0) return;
+    // Сервер на минуту недоступен: это не повод отправлять на вход
+    if (!(e instanceof ApiError && (e.status === 401 || e.status === 403))) return;
     throw redirect({ to: "/login" });
   }
 }

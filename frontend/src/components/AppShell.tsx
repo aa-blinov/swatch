@@ -180,9 +180,16 @@ export function AppShell() {
     [qc, refreshQueue, t],
   );
 
+  const myId = me.data?.id;
   useEffect(() => {
+    if (!myId) return;
     void refreshQueue();
-  }, [refreshQueue]);
+    if (navigator.onLine) {
+      void pendingMutationsCount().then((c) => {
+        if (c.total > c.conflicts) void runQueueSync(false);
+      });
+    }
+  }, [refreshQueue, runQueueSync, myId]);
 
   useEffect(() => {
     if (queueSheetOpen) {
@@ -211,11 +218,6 @@ export function AppShell() {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("swatch-show-onboarding", onShowOnboarding);
     window.addEventListener("swatch-open-timer", onOpenTimer);
-    if (navigator.onLine) {
-      void pendingMutationsCount().then((c) => {
-        if (c.total > c.conflicts) void runQueueSync(false);
-      });
-    }
     return () => {
       window.removeEventListener("online", on);
       window.removeEventListener("offline", off);

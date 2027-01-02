@@ -75,7 +75,7 @@ import { attachFiles } from "../../lib/attach";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, durationRu, money, num, pluralRu, unitFor } from "../../lib/format";
-import { toast, toastError, useCategories, useIsStaff, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
+import { badNumber, toast, toastError, useCategories, useIsStaff, useMe, usePersistentState, useStages, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { DetailsToggle } from "../../components/DetailsToggle";
 import { clearDrafts } from "../../lib/draftStore";
@@ -283,8 +283,8 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
   const [payFilter, setPayFilter] = useState<string | null>(null);
 
   const analyticsUrl =
-    period === "custom" && customFrom && customTo
-      ? `/api/v1/analytics?period=custom&from=${customFrom}T00:00:00&to=${customTo}T23:59:59`
+    period === "custom" && (customFrom || customTo)
+      ? `/api/v1/analytics?period=custom${customFrom && `&from=${customFrom}T00:00:00`}${customTo && `&to=${customTo}T23:59:59`}`
       : `/api/v1/analytics?period=${period === "custom" ? "all" : period}`;
 
   const q = useQuery({
@@ -1050,6 +1050,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
   };
 
   const buyDeficit = async (d: AnyRec, st: DeficitState, cost: number) => {
+    if (badNumber(st.qty, st.width)) return;
     const showWidth = st.materialType === "fabric" && d.unit === "m";
     try {
       const res = await mutateOfflineSafe<AnyRec>(
@@ -1399,6 +1400,7 @@ function ShoppingTab({ fromProject }: { fromProject?: string }) {
                     setNameErr(t("Укажите название"));
                     return;
                   }
+                  if (badNumber(qty, cost)) return;
                   try {
                     const res = await mutateOfflineSafe(
                       "POST",
@@ -1525,7 +1527,22 @@ function PatternsTab() {
     setFormOpen(true);
   };
 
-  const allPatterns = (q.data || []).filter((p) => !isPatternPending(`pat:${p.id}`));
+  if (q.isPending) return <Skeleton variant="rectangular" height={180} sx={{ borderRadius: "16px" }} />;
+  if (!q.data) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button color="inherit" size="small" onClick={() => void q.refetch()}>
+            {t("common.retry")}
+          </Button>
+        }
+      >
+        {t("Ошибка загрузки")}
+      </Alert>
+    );
+  }
+  const allPatterns = q.data.filter((p) => !isPatternPending(`pat:${p.id}`));
   const visiblePatterns = searchQ.trim()
     ? allPatterns.filter((p) => {
         const hay = `${p.name} ${p.project_type || ""} ${p.sizes || ""} ${p.author || ""} ${p.notes || ""}`.toLowerCase();
@@ -1762,7 +1779,21 @@ function HistoryTab() {
   };
 
   if (q.isPending) return <Skeleton variant="rectangular" height={180} sx={{ borderRadius: "16px" }} />;
-  const items: AnyRec[] = q.data?.items || [];
+  if (!q.data) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button color="inherit" size="small" onClick={() => void q.refetch()}>
+            {t("common.retry")}
+          </Button>
+        }
+      >
+        {t("Ошибка загрузки")}
+      </Alert>
+    );
+  }
+  const items: AnyRec[] = q.data.items || [];
 
   if (!items.length) {
     return (
@@ -2070,7 +2101,6 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
                   onChange={(e) => {
                     const next = String(e.target.value);
                     setCurrencyVal(next);
-                    setCurrency(next);
                   }}
                 >
                   {[
@@ -2253,13 +2283,14 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
               variant="contained"
               sx={{ whiteSpace: "nowrap" }}
               onClick={async () => {
+                if (badNumber(rate, warnH)) return;
                 try {
                   await patch("/api/v1/settings", {
                     display_name: displayName ?? me.data?.display_name ?? "",
                     email: email === null ? (me.data?.email ?? null) : email.trim() || "",
                     currency: activeCurrency.slice(0, 8),
                     timezone: tz ?? s.timezone,
-                    hourly_rate: rate === null ? s.hourly_rate : rate === "" ? null : String(parseDecimal(rate)),
+                    hourly_rate: rate === null ? s.hourly_rate : !String(rate).trim() ? null : String(parseDecimal(rate)),
                     work_mode: workModeVal ?? s.work_mode ?? "both",
                     theme: themeVal ?? s.theme,
                     long_session_warn_hours: parseDecimal(warnH) ?? s.long_session_warn_hours,

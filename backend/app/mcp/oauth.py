@@ -14,9 +14,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.api.deps import find_login
 from app.core.config import get_settings
 from app.core.ratelimit import allow, allow_login, client_ip, login_ok
-from app.core.security import new_token, token_hash, verify_password
+from app.core.security import new_token, token_hash
 from app.database.models import McpOAuthClient, McpOAuthCode, McpToken, User, UserSession
 from app.database.session import get_db
 from app.services.inventory import aware
@@ -535,10 +536,8 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
                 error_msg="Слишком много попыток входа. Попробуйте позже.",
             )
             return HTMLResponse(page_html, status_code=429, headers={"Cache-Control": "no-store"})
-        found = db.execute(
-            select(User).where((User.username == ident) | (User.email == ident.lower()))
-        ).scalar_one_or_none()
-        if not found or not verify_password(found.password_hash, pw):
+        found = find_login(db, ident, pw)
+        if not found or found.owner_id:  # помощнику доступ владельца не выдаём
             page_html = _render_consent_page(
                 client_name=client.client_name,
                 client_id=client.client_id,

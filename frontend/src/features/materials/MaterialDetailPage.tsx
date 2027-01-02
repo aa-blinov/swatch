@@ -58,7 +58,7 @@ import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
 import { currencySymbol } from "../../lib/currency";
 import { cmToMm, formatEditableDecimal, metersToMm, mmToCm, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, dateRu, dayInput, dayIso, money, num, unitFor } from "../../lib/format";
-import { toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
+import { badNumber, toast, toastError, useCategories, useStorageLocations } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { preloadImage } from "../../lib/imagePreload";
 import { fromList } from "../../lib/fromList";
@@ -113,6 +113,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
   const [pendingPhotos, setPendingPhotos] = useState<{ id: string; url: string; percent: number; phase: "uploading" | "processing" }[]>([]);
 
   const handleUploadMaterialPhotos = async (files: File[]) => {
+    let added = 0;
     for (const f of files) {
       const tempId = crypto.randomUUID();
       const previewUrl = URL.createObjectURL(f);
@@ -121,6 +122,9 @@ export function MaterialDetailPage({ id }: { id: string }) {
         await uploadMedia(f, "material", id, (prog) => {
           setPendingPhotos((prev) => prev.map((x) => (x.id === tempId ? { ...x, ...prog } : x)));
         });
+        added++;
+      } catch {
+        // Об ошибке уже сказал uploadMedia, остальные фото грузим дальше
       } finally {
         setPendingPhotos((prev) => prev.filter((x) => x.id !== tempId));
         try {
@@ -131,7 +135,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
       }
     }
     invalidate();
-    if (files.length > 0) toast(t("Фото добавлены"));
+    if (added > 0) toast(t("Фото добавлены"));
   };
 
   const collections = useQuery({
@@ -240,14 +244,14 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
   const lightboxImages = useMemo(
     () =>
-      (m?.media || []).map((x: AnyRec) => ({
+      (m?.media || []).filter((x: AnyRec) => !isDeletePending(`photo:${x.id}`)).map((x: AnyRec) => ({
         src: `/api/v1/media/${x.id}/content`,
         thumbSrc: `/api/v1/media/${x.id}/content?v=2&variant=thumb`,
         width: x.width ?? null,
         height: x.height ?? null,
         alt: m?.name || "",
       })),
-    [m],
+    [m, isDeletePending],
   );
 
   if (query.isPending) {
@@ -1228,6 +1232,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 return;
               }
               setEditNameError("");
+              if (badNumber(editForm.width_cm, editForm.density_gm2, editForm.shrinkage_text, editForm.repeat_cm)) return;
               saveEdit.mutate();
             }}
           >
@@ -1449,6 +1454,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 return;
               }
               setBatchError("");
+              if (badNumber(batchCost, batchCutM)) return;
               addBatch.mutate();
             }}
           >
@@ -1638,12 +1644,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
           onIndex={setLightbox}
         >
           <Stack direction="row" spacing={1} alignItems="center">
-            {m.media.length > 1 && (
+            {visibleMedia.length > 1 && (
               <IconButton
                 disabled={lightbox === 0}
                 aria-label={t("Сместить фото влево")}
                 onClick={async () => {
-                  const ids = m.media.map((y: AnyRec) => y.id);
+                  const ids = visibleMedia.map((y: AnyRec) => y.id);
                   [ids[lightbox - 1], ids[lightbox]] = [ids[lightbox], ids[lightbox - 1]];
                   await post("/api/v1/media/reorder", { ids });
                   invalidate();
@@ -1654,7 +1660,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 <ChevronLeftIcon />
               </IconButton>
             )}
-            {m.media[lightbox] && m.primary_media_id !== m.media[lightbox].id && (
+            {visibleMedia[lightbox] && m.primary_media_id !== visibleMedia[lightbox].id && (
               <Button
                 variant="contained"
                 onClick={async () => {
@@ -1664,7 +1670,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     material_type: m.material_type,
                     base_unit: m.base_unit,
                     storage_location_id: m.storage_location_id || null,
-                    primary_media_id: m.media[lightbox].id,
+                    primary_media_id: visibleMedia[lightbox].id,
                   });
                   invalidate();
                   toast(t("Главное фото обновлено"));
@@ -1673,12 +1679,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 {t("Сделать главным фото")}
               </Button>
             )}
-            {m.media[lightbox] && (
+            {visibleMedia[lightbox] && (
               <Button
                 variant="outlined"
                 startIcon={<DeleteOutlineIcon />}
                 onClick={() => {
-                  const pid = m.media[lightbox]?.id;
+                  const pid = visibleMedia[lightbox]?.id;
                   setLightbox(null);
                   if (!pid) return;
                   scheduleDelete({
@@ -1696,12 +1702,12 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 {t("Удалить")}
               </Button>
             )}
-            {m.media.length > 1 && (
+            {visibleMedia.length > 1 && (
               <IconButton
-                disabled={lightbox === m.media.length - 1}
+                disabled={lightbox === visibleMedia.length - 1}
                 aria-label={t("Сместить фото вправо")}
                 onClick={async () => {
-                  const ids = m.media.map((y: AnyRec) => y.id);
+                  const ids = visibleMedia.map((y: AnyRec) => y.id);
                   [ids[lightbox + 1], ids[lightbox]] = [ids[lightbox], ids[lightbox + 1]];
                   await post("/api/v1/media/reorder", { ids });
                   invalidate();
@@ -1744,5 +1750,5 @@ export function MaterialDetailPage({ id }: { id: string }) {
 
 export function MaterialDetailRoute() {
   const { id } = useParams({ strict: false }) as { id: string };
-  return <MaterialDetailPage id={id} />;
+  return <MaterialDetailPage key={id} id={id} />;
 }

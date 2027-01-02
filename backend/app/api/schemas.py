@@ -3,7 +3,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+
+def _sane_year(at: datetime) -> datetime:
+    if not 1970 <= at.year <= 2200:  # у краёв календаря падает любой перевод в местное время
+        raise ValueError("Проверьте год в дате")
+    return at
+
+
+Moment = Annotated[datetime, AfterValidator(_sane_year)]
 
 
 class LoginIn(BaseModel):
@@ -46,12 +55,12 @@ class SettingsPatch(BaseModel):
     email: str | None = None
     currency: str | None = None
     timezone: str | None = None
-    hourly_rate: Decimal | None = None
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
     theme: str | None = None
     length_unit: str | None = None
     width_unit: str | None = None
     project_types: list[str] | None = None
-    long_session_warn_hours: int | None = None
+    long_session_warn_hours: int | None = Field(default=None, ge=1, le=1000)
     onboarding_done: bool | None = None
     work_mode: str | None = None
     requisites: str | None = Field(default=None, max_length=1000)
@@ -89,17 +98,17 @@ class NameIn(BaseModel):
 class BatchIn(BaseModel):
     qty: Decimal
     unit: str
-    unit_cost: Decimal | None = None
+    unit_cost: Decimal | None = Field(default=None, ge=0)
     currency: str = ""  # пусто: валюта из настроек мастерской
     supplier: str = ""
-    purchased_at: datetime | None = None
+    purchased_at: Moment | None = None
     comment: str = ""
     cuts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CutIn(BaseModel):
-    length_mm: int
-    width_mm: int
+    length_mm: int = Field(gt=0)
+    width_mm: int = Field(ge=0)
     is_irregular: bool = False
     description: str = ""
     batch_id: str | None = None
@@ -143,8 +152,8 @@ class QuickMaterialIn(BaseModel):
     material_type: str = "fabric"
     qty: Decimal | None = None
     unit: str = "m"
-    unit_cost: Decimal | None = None
-    total_cost: Decimal | None = None
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    total_cost: Decimal | None = Field(default=None, ge=0)
     width_mm: int | None = None
     media_id: str | None = None
     cuts: list[dict[str, Any]] = Field(default_factory=list)
@@ -175,11 +184,11 @@ class ProjectIn(BaseModel):
     size: str = ""
     description: str = ""
     status: str | None = None
-    planned_deadline: datetime | None = None
+    planned_deadline: Moment | None = None
     tags: list[str] = Field(default_factory=list)
     notes: str = ""
-    hourly_rate: Decimal | None = None
-    planned_duration_seconds: int | None = None
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
+    planned_duration_seconds: int | None = Field(default=None, ge=0, le=10**9)
     primary_media_id: str | None = None
     archived: bool | None = None
 
@@ -190,11 +199,11 @@ class ProjectPatch(BaseModel):
     size: str | None = None
     description: str | None = None
     status: str | None = None
-    planned_deadline: datetime | None = None
+    planned_deadline: Moment | None = None
     tags: list[str] | None = None
     notes: str | None = None
-    hourly_rate: Decimal | None = None
-    planned_duration_seconds: int | None = None
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
+    planned_duration_seconds: int | None = Field(default=None, ge=0, le=10**9)
     markup: Decimal | None = Field(default=None, ge=0, le=10000)
     primary_media_id: str | None = None
     archived: bool | None = None
@@ -205,9 +214,9 @@ class ProjectMaterialIn(BaseModel):
     batch_id: str | None = None
     cut_id: str | None = None
     temp_name: str = ""
-    planned_qty: Decimal = Decimal(0)
+    planned_qty: Decimal = Field(default=Decimal(0), ge=0)
     unit: str = "m"
-    planned_unit_cost: Decimal | None = None
+    planned_unit_cost: Decimal | None = Field(default=None, ge=0)
     comment: str = ""
 
 
@@ -217,7 +226,7 @@ class ConsumptionIn(BaseModel):
     cut_id: str | None = None
     project_material_id: str | None = None
     actual_qty: Decimal
-    waste_qty: Decimal = Decimal(0)
+    waste_qty: Decimal = Field(default=Decimal(0), ge=0)
     unit: str | None = None
     idempotency_key: str | None = None
 
@@ -238,27 +247,27 @@ class ExpenseIn(BaseModel):
 class SessionStartIn(BaseModel):
     project_id: str
     stage_id: str | None = None
-    hourly_rate: Decimal | None = None
-    at: datetime | None = None
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
+    at: Moment | None = None
 
 
 class TimerEventIn(BaseModel):
-    at: datetime | None = None
+    at: Moment | None = None
 
 
 class SessionManualIn(BaseModel):
     project_id: str
     duration_seconds: int
     stage_id: str | None = None
-    hourly_rate: Decimal | None = None
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
     comment: str = ""
-    at: datetime | None = None
+    at: Moment | None = None
 
 
 class SessionPatch(BaseModel):
-    at: datetime | None = None
-    duration_seconds: int | None = None
-    hourly_rate: Decimal | None = None
+    at: Moment | None = None
+    duration_seconds: int | None = Field(default=None, gt=0, le=10**8)
+    hourly_rate: Decimal | None = Field(default=None, ge=0)
     comment: str | None = None
     stage_id: str | None = None
 
@@ -336,7 +345,7 @@ class PatternIn(BaseModel):
     project_type: str = ""
     author: str = ""
     sizes: str = ""
-    purchase_cost: Decimal | None = None
+    purchase_cost: Decimal | None = Field(default=None, ge=0)
     recommended_usage: str = ""
     recommended_width_mm: int | None = None
     recommended_materials: str = ""
@@ -351,12 +360,12 @@ class PatternToProjectIn(BaseModel):
     name: str | None = None
     size: str = ""
     material_id: str | None = None
-    planned_qty: Decimal | None = None
-    cost_share: Decimal | None = None
+    planned_qty: Decimal | None = Field(default=None, ge=0)
+    cost_share: Decimal | None = Field(default=None, ge=0)
 
 
 class ProjectPatternSharePatch(BaseModel):
-    cost_share: Decimal | None = None
+    cost_share: Decimal | None = Field(default=None, ge=0)
 
 
 class ClientIn(BaseModel):
@@ -393,7 +402,7 @@ class ShoppingIn(BaseModel):
     project_id: str | None = None
     qty: Decimal | None = None
     unit: str = "m"
-    estimated_cost: Decimal | None = None
+    estimated_cost: Decimal | None = Field(default=None, ge=0)
     store: str = ""
     url: str = ""
 
@@ -405,7 +414,7 @@ class PurchaseIn(BaseModel):
     category_id: str | None = None
     qty: Decimal
     unit: str
-    unit_cost: Decimal | None = None
+    unit_cost: Decimal | None = Field(default=None, ge=0)
     project_id: str | None = None
     reserve_for_project: bool = False
     width_mm: int | None = None
@@ -423,7 +432,7 @@ class OrderIn(BaseModel):
     project_ids: list[str] = Field(default_factory=list)
     current_project_id: str | None = None
     status: str = "new"
-    deadline: datetime | None = None
+    deadline: Moment | None = None
     total_price: Decimal | None = None
     prepayment: Decimal | None = None
     currency: str = ""  # пусто: валюта из настроек мастерской
@@ -449,7 +458,7 @@ class OrderPatch(BaseModel):
     project_ids: list[str] | None = None
     current_project_id: str | None = None
     status: str | None = None
-    deadline: datetime | None = None
+    deadline: Moment | None = None
     total_price: Decimal | None = None
     prepayment: Decimal | None = None
     currency: str | None = None
@@ -478,7 +487,7 @@ class OrderPaymentIn(BaseModel):
     amount: Decimal
     method: PayMethod = ""
     note: str = Field(default="", max_length=300)
-    paid_at: datetime | None = None
+    paid_at: Moment | None = None
 
 
 class PaymentMethodIn(BaseModel):
@@ -487,7 +496,7 @@ class PaymentMethodIn(BaseModel):
 
 class OrderVisitIn(BaseModel):
     title: str = Field(default="", max_length=120)
-    starts_at: datetime
+    starts_at: Moment
     note: str = ""
     done: bool = False
 
@@ -506,10 +515,10 @@ class WorkStagePatch(BaseModel):
 
 
 class BatchPatch(BaseModel):
-    unit_cost: Decimal | None = None
+    unit_cost: Decimal | None = Field(default=None, ge=0)
     currency: str | None = None
     supplier: str | None = None
-    purchased_at: datetime | None = None
+    purchased_at: Moment | None = None
     comment: str | None = None
 
 

@@ -213,13 +213,154 @@ def receive_batch(db: Session, *, user_id, material: Material, qty: Decimal, uni
     return batch
 
 
+def _batches(db: Session, user_id, material_id) -> list[MaterialBatch]:
+    return list(db.execute(select(MaterialBatch).where(
+        MaterialBatch.user_id == user_id, MaterialBatch.material_id == material_id)
+        .order_by(MaterialBatch.purchased_at, MaterialBatch.created_at)).scalars().all())
+
+
+def _spread_decrease(db: Session, user_id, material_id, qty: Decimal) -> list[tuple[uuid.UUID, Decimal]]:
+    """С каких партий убавить: сначала свободное, потом отложенное, остаток с последней."""
+    parts, left = take_from_batches(db, user_id, material_id, qty)
+    taken = dict(parts)
+    for b in _batches(db, user_id, material_id):
+        part = min(left, actual_stock(db, user_id, material_id, b.id) - taken.get(b.id, Decimal(0)))
+        if part > 0:
+            taken[b.id] = taken.get(b.id, Decimal(0)) + part
+            left -= part
+    if left > 0:
+        taken[b.id] = taken.get(b.id, Decimal(0)) + left
+    return list(taken.items())
+
+
+def settle_unbatched(db: Session, user_id, material_id) -> None:
+    """Старые правки остатка записаны без партии: общий остаток они меняли, а списывали мимо них.
+    Раскладываем по партиям, чтобы сумма партий снова равнялась остатку."""
+    batches = _batches(db, user_id, material_id)
+    if not batches:
+        return
+    loose = db.execute(select(StockMovement).where(
+        StockMovement.user_id == user_id, StockMovement.material_id == material_id, StockMovement.batch_id.is_(None),
+        StockMovement.type.notin_(["reserve", "release_reserve"]))).scalars().all()
+    grows = [mv for mv in loose if mv.type in INCREASE_TYPES or (mv.type == "adjustment" and mv.qty >= 0)]
+    for mv in grows:
+        mv.batch_id = batches[-1].id
+    db.flush()
+    for mv in loose:
+        if mv in grows:
+            continue
+        sign = -1 if mv.type == "adjustment" else 1
+        (first, qty), *rest = _spread_decrease(db, user_id, material_id, abs(Decimal(mv.qty)))
+        mv.batch_id, mv.qty = first, sign * qty
+        for batch_id, part in rest:
+            db.add(StockMovement(
+                user_id=user_id, material_id=material_id, batch_id=batch_id, project_id=mv.project_id, type=mv.type,
+                qty=sign * part, unit=mv.unit, unit_cost_snapshot=mv.unit_cost_snapshot, currency=mv.currency,
+                comment=mv.comment, created_at=mv.created_at))
+        db.flush()
+
+
+def level_cuts(db: Session, batch: MaterialBatch | None, delta: Decimal, unit: str) -> None:
+    """Остаток партии изменили не через отрез: подгоняем отрезы, чтобы метры в них не расходились со складом."""
+    if not batch or unit != "m":
+        return
+    db.flush()
+    cuts = db.execute(select(FabricCut).where(
+        FabricCut.batch_id == batch.id, FabricCut.status.in_(["active", "consumed"]))).scalars().all()
+    stock = int(actual_stock(db, batch.user_id, batch.material_id, batch.id) * 1000)
+    gap = stock - sum(c.remaining_length_mm for c in cuts if c.status == "active")
+    if delta > 0:
+        gap = min(gap, int(delta * 1000))
+        if len(cuts) == 1 and gap > 0:  # кусок один, значит он и оказался длиннее
+            cuts[0].length_mm = max(cuts[0].length_mm, cuts[0].remaining_length_mm + gap)
+        for c in sorted(cuts, key=lambda c: c.status != "active"):
+            part = min(gap, c.length_mm - c.remaining_length_mm)
+            if part > 0:
+                c.remaining_length_mm += part
+                c.status = "active"
+                c.version += 1
+                gap -= part
+    elif gap < 0:
+        held = set(db.execute(select(StockReservation.cut_id).where(
+            StockReservation.batch_id == batch.id, StockReservation.status == "active",
+            StockReservation.cut_id.is_not(None))).scalars().all())
+        for c in sorted((c for c in cuts if c.status == "active"), key=lambda c: (c.id in held, c.remaining_length_mm)):
+            part = min(-gap, c.remaining_length_mm)
+            if part > 0:
+                c.remaining_length_mm -= part
+                c.status = "active" if c.remaining_length_mm else "consumed"
+                c.version += 1
+                gap += part
+    sync_batch_cuts(db, batch)
+
+
+def adjust_stock(db: Session, *, user_id, material: Material, delta: Decimal, unit: str, batch_id=None,
+                 comment="", idempotency_key=None) -> StockMovement:
+    """Правка остатка всегда ложится на партии: расход и резерв считают только по ним."""
+    check_unit(material, unit)
+    settle_unbatched(db, user_id, material.id)
+    batch = get_batch(db, user_id, batch_id)
+    if batch and batch.material_id != material.id:
+        raise err("not_found", "Партия не найдена", 404)
+    if actual_stock(db, user_id, material.id, batch.id if batch else None) + delta < 0:
+        raise err("insufficient_stock", "Корректировка уводит остаток в минус")
+    if batch:
+        parts = [(batch.id, delta)]
+    elif delta < 0 and _batches(db, user_id, material.id):
+        parts = [(bid, -qty) for bid, qty in _spread_decrease(db, user_id, material.id, -delta)]
+    elif delta > 0:
+        known = _batches(db, user_id, material.id)
+        if not known:
+            known = [MaterialBatch(user_id=user_id, material_id=material.id, qty_received=delta, unit=unit,
+                                   supplier="", purchased_at=datetime.now(UTC), comment=comment)]
+            db.add(known[0])
+            db.flush()
+        parts = [(known[-1].id, delta)]
+    else:
+        parts = [(None, delta)]
+    first = None
+    for bid, part in parts:
+        mv = add_movement(db, user_id=user_id, material_id=material.id, type_="adjustment", qty=part, unit=unit,
+                          batch_id=bid, comment=comment, idempotency_key=None if first else idempotency_key)
+        first = first or mv
+        level_cuts(db, get_batch(db, user_id, bid), part, unit)
+    return first
+
+
+def get_cut(db: Session, user_id, material: Material, cut_id, qty: Decimal, unit: str, project_id,
+            message: str) -> FabricCut | None:
+    """Выбранный отрез: свой, этого материала, и за вычетом отложенного под другие изделия его хватает."""
+    if not cut_id:
+        return None
+    cut = db.get(FabricCut, cut_id)
+    if not cut or cut.user_id != user_id or cut.material_id != material.id or cut.status != "active":
+        raise err("not_found", "Отрез не найден", 404)
+    if unit == "m":
+        need_mm = int((qty * 1000).to_integral_value())
+        if need_mm > cut.remaining_length_mm:
+            raise err("invalid_fabric_cut", message)
+        others = select(func.coalesce(func.sum(StockReservation.qty), 0)).where(
+            StockReservation.cut_id == cut.id, StockReservation.status == "active")
+        if project_id:
+            others = others.where(StockReservation.project_id != project_id)
+        if need_mm > cut.remaining_length_mm - int(Decimal(db.execute(others).scalar_one()) * 1000):
+            raise err("insufficient_free_stock", "Этот отрез отложен под другое изделие")
+    return cut
+
+
 def create_reservation(db: Session, *, user_id, project_id, material: Material, qty: Decimal,
                        unit: str, batch_id=None, cut_id=None,
                        project_material_id=None) -> StockReservation:
     check_unit(material, unit)
     if qty <= 0:
         raise err("invalid_quantity", "Количество должно быть больше нуля")
+    settle_unbatched(db, user_id, material.id)
+    cut = get_cut(db, user_id, material, cut_id, qty, unit, None, "Отрез короче необходимого количества")
+    if cut and cut.batch_id and free_stock(db, user_id, material.id, cut.batch_id) >= qty:
+        batch_id = cut.batch_id  # выбрали отрез, значит и партию: у неё своя цена
     batch = get_batch(db, user_id, batch_id) if batch_id else None
+    if batch and batch.material_id != material.id:
+        raise err("not_found", "Партия не найдена", 404)
     free = free_stock(db, user_id, material.id, batch.id if batch else None)
     if qty > free:
         raise err("insufficient_free_stock",
@@ -243,13 +384,6 @@ def create_reservation(db: Session, *, user_id, project_id, material: Material, 
             if free_stock(db, user_id, material.id, b.id) >= qty:
                 resolved_batch_id = b.id
                 break
-    if cut_id:
-        cut = db.get(FabricCut, cut_id)
-        if not cut or cut.user_id != user_id:
-            raise err("not_found", "Отрез не найден", 404)
-        need_mm = int((qty * 1000).to_integral_value()) if unit == "m" else None
-        if need_mm is not None and need_mm > cut.remaining_length_mm:
-            raise err("invalid_fabric_cut", "Отрез короче необходимого количества")
     res = StockReservation(
         user_id=user_id, material_id=material.id, batch_id=resolved_batch_id,
         cut_id=cut_id, project_id=project_id, project_material_id=project_material_id,
@@ -368,6 +502,10 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             MaterialConsumption.idempotency_key == idempotency_key)).scalar_one_or_none()
         if existing:
             return existing
+    settle_unbatched(db, user_id, material.id)
+    cut = get_cut(db, user_id, material, cut_id, qty, unit, project_id, "Расход превышает длину выбранного отреза")
+    if cut and cut.batch_id and actual_stock(db, user_id, material.id, cut.batch_id) >= qty:
+        batch_id = cut.batch_id  # списываем ту партию, от которой режут, и по её цене
     if not batch_id and not cut_id:
         parts, missing = take_from_batches(db, user_id, material.id, qty, project_id)
         if len(parts) == 1 and not missing:
@@ -383,6 +521,8 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
                 first = first or cons
             return first
     batch = pick_batch(db, user_id, material.id, qty, batch_id, project_id=project_id)
+    if batch and batch.material_id != material.id:
+        raise err("not_found", "Партия не найдена", 404)
     actual = actual_stock(db, user_id, material.id, batch.id if batch else None)
     if qty > actual:
         raise err("insufficient_stock", f"Не хватает остатка: доступно {qty_text(actual, unit)}")
@@ -392,15 +532,9 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
     free_own = actual - reserved_other
     if qty > free_own:
         raise err("insufficient_free_stock", "Часть материала отложена под другое изделие")
-    cut = None
-    if cut_id:
-        cut = db.get(FabricCut, cut_id)
-        if not cut or cut.user_id != user_id:
-            raise err("not_found", "Отрез не найден", 404)
+    if cut:
         if unit == "m":
             need_mm = int((qty * 1000).to_integral_value())
-            if need_mm > cut.remaining_length_mm:
-                raise err("invalid_fabric_cut", "Расход превышает длину выбранного отреза")
             cut.remaining_length_mm -= need_mm
             if cut.remaining_length_mm <= 0:
                 cut.remaining_length_mm = 0
@@ -436,7 +570,6 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
             taken = [(cut, need_mm)]
         else:
             # Целиком ни один не подошёл: собираем из нескольких, с коротких
-            # ponytail: отмена такого расхода вернёт метры на склад, но не в отрезы (в расходе место под один)
             for c in sorted(active_cuts, key=lambda c: c.remaining_length_mm):
                 part = min(spare[c.id], excess)
                 if part > 0:
@@ -465,7 +598,8 @@ def consume(db: Session, *, user_id, project_id, material: Material, qty: Decima
     remaining = qty
     # Сначала отложенное из этой же партии, потом из остальных: изделию больше не нужно ни то, ни другое.
     own = [r for r in active_reservations(db, user_id, project_id) if r.material_id == material.id]
-    for res in sorted(own, key=lambda r: bool(batch and r.batch_id and r.batch_id != batch.id)):
+    for res in sorted(own, key=lambda r: (
+            bool(cut and r.cut_id != cut.id), bool(batch and r.batch_id and r.batch_id != batch.id))):
         if remaining <= 0:
             break
         take = min(remaining, Decimal(res.qty))

@@ -53,8 +53,8 @@ import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../lib/i18n";
 import { celebrate } from "../../lib/motion";
 
@@ -86,9 +86,10 @@ import {
   unitFor,
 } from "../../lib/format";
 import { DEFAULT_PROJECT_TYPES } from "../../lib/projectTypes";
+import { CloseOrderSheet, needsCloseQuestion } from "./CloseOrderSheet";
 import { TakePreview } from "./TakePreview";
 import { PriceCard, factFromPlanText, fromPlanText, reservedAbovePlan } from "./PriceCard";
-import { toast, toastError, useMe, useStages } from "../../lib/hooks";
+import { badNumber, toast, toastError, useMe, useStages } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 import { useDraft } from "../../lib/useDraft";
 import { preloadImage } from "../../lib/imagePreload";
@@ -453,7 +454,7 @@ function AddMaterialDialog({
               fullWidth
               disabled={submitting || !tempName.trim()}
               onClick={async () => {
-                if (submittingRef.current) return;
+                if (submittingRef.current || badNumber(qty, tempCost)) return;
                 submittingRef.current = true;
                 setSubmitting(true);
                 try {
@@ -483,6 +484,10 @@ function AddMaterialDialog({
     </ResponsiveSheet>
   );
 }
+
+const plannedHours = (p: AnyRec) =>
+  p.planned_duration_seconds ? formatEditableDecimal(p.planned_duration_seconds / 3600, 2) : "";
+const sessionMinutes = (s?: AnyRec) => String(Math.max(1, Math.round((s?.duration_seconds || 0) / 60)));
 
 function consumedMap(p?: AnyRec): Record<string, number> {
   const map: Record<string, number> = {};
@@ -545,7 +550,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const completeKeysRef = useRef<Record<string, string>>({});
   const [completing, setCompleting] = useState(false);
   const [postCompleteOrder, setPostCompleteOrder] = useState<AnyRec | null>(null);
-  const [closeOrderDebt, setCloseOrderDebt] = useState(true);
+  const [issuing, setIssuing] = useState(false);
   const [updatingOrder, setUpdatingOrder] = useState(false);
   const [linkOrderOpen, setLinkOrderOpen] = useState(false);
   const [linkingOrderId, setLinkingOrderId] = useState<string | null>(null);
@@ -689,7 +694,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
   const openComplete = async () => {
     // В списке нет материалов: без полного ответа изделие завершилось бы без списания
     const p = await loadFull();
-    if (!p) return;
+    if (!p) return void toast(t("Нет соединения с сервером"), "error");
     const consumedByPm = consumedMap(p);
     flushPendingDeletes();
     const init: Record<string, string> = {};
@@ -708,6 +713,16 @@ export function ProjectDetailPage({ id }: { id: string }) {
     setCompleteCuts(cutsInit);
     setCompleteOpen(true);
   };
+
+  // Из списка изделий: «Завершено» ведёт сюда, сразу в окно завершения
+  const wantsComplete = (useSearch({ strict: false }) as { complete?: string }).complete === "1";
+  const ready = !!p && !preview;
+  useEffect(() => {
+    if (!wantsComplete || !ready) return;
+    void navigate({ to: "/projects/$id", params: { id }, search: {} as never, replace: true });
+    void openComplete();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsComplete, ready]);
 
   if (query.isPending) {
     return (
@@ -897,7 +912,8 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
   const startTimerForThis = async () => {
     try {
-      if (activeSession && activeSession.project_id !== id) {
+      // Таймер этого же изделия останавливаем при смене этапа
+      if (activeSession) {
         await actTimer("complete", { session_id: activeSession.id }, null);
       }
       const localId = crypto.randomUUID();
@@ -929,6 +945,17 @@ export function ProjectDetailPage({ id }: { id: string }) {
     }
   };
 
+  const stopMine = async () => {
+    if (!mine) return;
+    try {
+      await actTimer("complete", { session_id: mine.id }, null);
+      invalidate();
+      toast(navigator.onLine ? t("Сессия завершена") : t("timer.savedOffline"), navigator.onLine ? "success" : "info");
+    } catch (e) {
+      toastError(e, t("timer.actionFailed"));
+    }
+  };
+
   const pauseOrResumeMine = async () => {
     if (!mine) return;
     try {
@@ -953,19 +980,20 @@ export function ProjectDetailPage({ id }: { id: string }) {
   };
 
   const doComplete = async () => {
-    if (completing) return;
+    if (completing || badNumber(...Object.values(completeQtys))) return;
     setCompleting(true);
     try {
       if (mine) {
         await actTimer("complete", { session_id: mine.id }, null);
       }
       await post(`/api/v1/projects/${id}/complete`, { consumptions: completeRows(p) });
+      completeKeysRef.current = {}; // вернут в работу и завершат снова: это уже новое списание
       setCompleteOpen(false);
       celebrate();
-      const linkedOrder = p.order;
+      // В изделии от заказа только шапка, а при выдаче спрашиваем про долг, встречи и другие изделия
+      const linkedOrder = p.order && (await get<AnyRec>(`/api/v1/orders/${p.order.id}`).catch(() => p.order));
       invalidate();
       if (linkedOrder && !linkedOrder.archived && !["issued", "cancelled"].includes(linkedOrder.status)) {
-        setCloseOrderDebt(Number(linkedOrder.balance_due || 0) > 0);
         setPostCompleteOrder(linkedOrder);
       } else {
         toast(t("Изделие завершено, себестоимость зафиксирована"));
@@ -1001,9 +1029,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 size: p.size || "",
                 description: p.description || "",
                 notes: p.notes || "",
-                planned_hours: p.planned_duration_seconds
-                  ? formatEditableDecimal(p.planned_duration_seconds / 3600, 1)
-                  : "",
+                planned_hours: plannedHours(p),
               });
               setEditOpen(true);
             }}
@@ -1820,21 +1846,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             variant="outlined"
                             color="error"
                             startIcon={<StopIcon />}
-                            onClick={async () => {
-                              await actTimer("complete", { session_id: mine.id }, null);
-                              invalidate();
-                              toast(t("Сессия завершена"));
-                            }}
+                            onClick={() => void stopMine()}
                           >
                             {t("Завершить")}
                           </Button>
                         )}
                         <Button
                           variant="outlined"
-                          onClick={async () => {
-                            await actTimer("complete", { session_id: mine.id }, null);
-                            await startTimerForThis();
-                          }}
+                          onClick={() => void startTimerForThis()}
                         >
                           {t("Сменить этап")}
                         </Button>
@@ -1910,7 +1929,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                                   const day = dayInput(0, s.created_at);
                                   setEditDay({ was: day, now: day });
                                   setEditStageId(s.stage_id || "");
-                                  setEditMin(String(Math.max(1, Math.round((s.duration_seconds || 0) / 60))));
+                                  setEditMin(sessionMinutes(s));
                                 }}
                               >
                                 <EditOutlinedIcon fontSize="small" />
@@ -2075,9 +2094,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           size: p.size || "",
                           description: p.description || "",
                           notes: p.notes || "",
-                          planned_hours: p.planned_duration_seconds
-                            ? formatEditableDecimal(p.planned_duration_seconds / 3600, 1)
-                            : "",
+                          planned_hours: plannedHours(p),
                         });
                         setEditOpen(true);
                       }}
@@ -2342,6 +2359,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       const files = Array.from(e.target.files || []);
                       e.target.value = "";
                       if (!files.length) return;
+                      let added = 0;
                       for (const f of files) {
                         const tempId = crypto.randomUUID();
                         const previewUrl = URL.createObjectURL(f);
@@ -2350,6 +2368,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                           await uploadMedia(f, "project", id, (prog) => {
                             setPendingGallery((prev) => prev.map((x) => (x.id === tempId ? { ...x, ...prog } : x)));
                           });
+                          added++;
+                        } catch {
+                          // Об ошибке уже сказал uploadMedia, остальные фото грузим дальше
                         } finally {
                           setPendingGallery((prev) => prev.filter((x) => x.id !== tempId));
                           try {
@@ -2361,7 +2382,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       }
                       qc.invalidateQueries({ queryKey: ["project-media", id] });
                       invalidate();
-                      toast(t("Фото добавлены в галерею"));
+                      if (added > 0) toast(t("Фото добавлены в галерею"));
                     }}
                   />
                 </Button>
@@ -2627,6 +2648,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             fullWidth
             disabled={savingEdit || !editForm?.name?.trim()}
             onClick={async () => {
+              if (badNumber(editForm.planned_hours)) return;
               const plannedH = parseDecimal(editForm.planned_hours);
               setSavingEdit(true);
               try {
@@ -2636,7 +2658,10 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   size: editForm.size.trim(),
                   description: editForm.description.trim(),
                   notes: editForm.notes.trim(),
-                  planned_duration_seconds: plannedH !== null && plannedH >= 0 ? Math.round(plannedH * 3600) : null,
+                  // Поле показывает округлённое, нетронутый план не меняем
+                  ...(editForm.planned_hours === plannedHours(p)
+                    ? {}
+                    : { planned_duration_seconds: plannedH === null ? null : Math.round(plannedH * 3600) }),
                 });
                 setEditOpen(false);
                 invalidate();
@@ -2708,6 +2733,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   toast(t("Укажите корректное количество"), "error");
                   return;
                 }
+                if (kind === "consume" && badNumber(rowWaste)) return;
                 const price = rowPrice.trim() ? parseDecimal(rowPrice) : null;
                 if (kind === "plan" && rowPrice.trim() && (price === null || price < 0)) {
                   toast(t("Укажите корректную цену"), "error");
@@ -3181,9 +3207,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
             fullWidth
             onClick={async () => {
               const mins = parseDecimal(editMin);
-              if (!editSid || mins === null || mins <= 0) return;
+              if (!editSid) return;
+              if (mins === null || mins <= 0) {
+                toast(t("Укажите длительность"), "error");
+                return;
+              }
+              const was = (p.sessions || []).find((s: AnyRec) => s.id === editSid);
               await patch(`/api/v1/work-sessions/${editSid}`, {
-                duration_seconds: Math.round(mins * 60),
+                ...(editMin === sessionMinutes(was) ? {} : { duration_seconds: Math.round(mins * 60) }),
                 stage_id: editStageId,
                 ...(editDay.now && editDay.now !== editDay.was ? { at: dayIso(editDay.now) } : {}),
               });
@@ -3343,24 +3374,26 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {postCompleteOrder && (() => {
         const balance = Number(postCompleteOrder.balance_due || 0);
         const ordCur = postCompleteOrder.currency || cost.currency || "KZT";
-        const updateLinkedOrder = async (nextStatus: "ready" | "issued") => {
+        const updateLinkedOrder = async (body: AnyRec) => {
           if (updatingOrder) return;
           setUpdatingOrder(true);
           try {
-            const body: AnyRec = { status: nextStatus };
-            if (nextStatus === "issued" && closeOrderDebt && balance > 0) {
-              body.prepayment = postCompleteOrder.total_price;
-            }
-            await patch(`/api/v1/orders/${postCompleteOrder.id}`, body);
+            await patch(`/api/v1/orders/${postCompleteOrder.id}`, body, { silent: true });
             invalidate();
+            setIssuing(false);
             setPostCompleteOrder(null);
-            toast(nextStatus === "issued" ? t("Заказ отмечен как выданный") : t("Заказ переведён в «Готов»"));
+            toast(body.status === "issued" ? t("Заказ отмечен как выданный") : t("Заказ переведён в «Готов»"));
           } catch (e) {
             toastError(e, t("common.error"));
           } finally {
             setUpdatingOrder(false);
           }
         };
+        if (issuing) {
+          return (
+            <CloseOrderSheet order={postCompleteOrder} status="issued" onClose={() => setIssuing(false)} onSubmit={updateLinkedOrder} />
+          );
+        }
         return (
           <ResponsiveSheet
             open
@@ -3373,7 +3406,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   variant="contained"
                   fullWidth
                   disabled={updatingOrder}
-                  onClick={() => void updateLinkedOrder("issued")}
+                  onClick={() =>
+                    needsCloseQuestion(postCompleteOrder, "issued") ? setIssuing(true) : void updateLinkedOrder({ status: "issued" })
+                  }
                 >
                   {t("Выдан клиенту")}
                 </Button>
@@ -3382,7 +3417,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                     variant="outlined"
                     fullWidth
                     disabled={updatingOrder}
-                    onClick={() => void updateLinkedOrder("ready")}
+                    onClick={() => void updateLinkedOrder({ status: "ready" })}
                   >
                     {t("Заказ готов")}
                   </Button>
@@ -3417,17 +3452,6 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   ? t("Остаток к оплате: {{sum}}", { sum: money(balance, ordCur) })
                   : t("Оплачен полностью")}
               </Typography>
-              {balance > 0 && (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={closeOrderDebt}
-                      onChange={(e) => setCloseOrderDebt(e.target.checked)}
-                    />
-                  }
-                  label={t("Закрыть долг {{sum}}", { sum: money(balance, ordCur) })}
-                />
-              )}
             </Stack>
           </ResponsiveSheet>
         );
@@ -3606,7 +3630,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Button>
                   <IconButton
                     aria-label={t("timer.stopSession")}
-                    onClick={() => void actTimer("complete", { session_id: mine.id }, null)}
+                    onClick={() => void stopMine()}
                     sx={{
                       width: 46,
                       height: 46,
@@ -3723,7 +3747,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
       {/* Редактирование доли стоимости уже привязанной выкройки */}
       {editPatternLink && (() => {
         const fullCost = editPatternLink.purchase_cost != null ? Number(editPatternLink.purchase_cost) : 0;
+        const cents = (v: number) => Math.round(v * 100) / 100;
         const saveShare = async (rawVal: string) => {
+          if (badNumber(rawVal)) return;
           const parsed = parseDecimal(rawVal);
           await patch(`/api/v1/projects/${id}/patterns/${editPatternLink.id}`, {
             cost_share: parsed !== null && parsed >= 0 ? String(parsed) : null,
@@ -3757,9 +3783,9 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 <Chip size="small" clickable label={t("0 {{currency}} (своя)", { currency: curSym })} onClick={() => void saveShare("0")} variant="outlined" />
                 {fullCost > 0 && (
                   <>
-                    <Chip size="small" clickable label={`${t("Вся")} (${money(fullCost)})`} onClick={() => void saveShare(String(Math.round(fullCost)))} variant="outlined" />
-                    <Chip size="small" clickable label={`½ (${money(Math.round(fullCost / 2))})`} onClick={() => void saveShare(String(Math.round(fullCost / 2)))} variant="outlined" />
-                    <Chip size="small" clickable label={`⅓ (${money(Math.round(fullCost / 3))})`} onClick={() => void saveShare(String(Math.round(fullCost / 3)))} variant="outlined" />
+                    <Chip size="small" clickable label={`${t("Вся")} (${money(fullCost)})`} onClick={() => void saveShare(String(fullCost))} variant="outlined" />
+                    <Chip size="small" clickable label={`½ (${money(cents(fullCost / 2))})`} onClick={() => void saveShare(String(cents(fullCost / 2)))} variant="outlined" />
+                    <Chip size="small" clickable label={`⅓ (${money(cents(fullCost / 3))})`} onClick={() => void saveShare(String(cents(fullCost / 3)))} variant="outlined" />
                   </>
                 )}
               </Stack>
@@ -3773,5 +3799,5 @@ export function ProjectDetailPage({ id }: { id: string }) {
 
 export function ProjectDetailRoute() {
   const { id } = useParams({ strict: false }) as { id: string };
-  return <ProjectDetailPage id={id} />;
+  return <ProjectDetailPage key={id} id={id} />;
 }

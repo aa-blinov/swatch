@@ -6,12 +6,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import err
+from app.core.security import verify_password
 from app.core.staff import check_access
 from app.database.models import McpToken, User, UserSession
-from app.database.session import get_db
+from app.database.session import get_db, lock_workshop
 from app.services.inventory import aware
 
 _LAST_USED_THROTTLE = timedelta(minutes=5)
+# Здесь долго ждут чужой сервер или разбирают файлы: держать из-за этого остальные записи мастерской нельзя
+_UNLOCKED = ("/api/v1/auth/", "/api/v1/media", "/api/v1/backup", "/api/v1/pinterest")
+
+
+def _serialize_writes(request: Request, db: Session, user_id) -> None:
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.startswith(_UNLOCKED):
+        lock_workshop(db, user_id)
 
 
 def extract_bearer_token(request: Request) -> str | None:
@@ -38,7 +46,7 @@ def authenticate_bearer_token(db: Session, raw_token: str) -> tuple[McpToken, Us
     if not row:
         return None
     tok, user = row
-    if tok.revoked_at is not None:
+    if tok.revoked_at is not None or user.owner_id:  # помощнику токен владельца не положен
         return None
     now = datetime.now(UTC)
     if tok.expires_at is not None and aware(tok.expires_at) <= now:
@@ -47,6 +55,12 @@ def authenticate_bearer_token(db: Session, raw_token: str) -> tuple[McpToken, Us
         tok.last_used_at = now
         db.commit()
     return tok, user
+
+
+def find_login(db: Session, ident: str, password: str) -> User | None:
+    """Вход по логину или почте. Пароль сверяем с обоими: чужой логин, равный моей почте, не закроет мне вход."""
+    rows = db.execute(select(User).where((User.username == ident) | (User.email == ident.lower()))).scalars().all()
+    return next((u for u in rows if verify_password(u.password_hash, password)), None)
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
@@ -59,6 +73,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         tok, user = authed
         request.state.auth_kind = "bearer"
         request.state.mcp_token = tok
+        _serialize_writes(request, db, user.id)
         return user
 
     token = request.cookies.get("swatch_session")
@@ -78,6 +93,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise err("unauthorized", "Сессия истекла", 401)
     request.state.auth_kind = "cookie"
     request.state.session = session
+    _serialize_writes(request, db, user.owner_id or user.id)
     if user.owner_id:
         check_access(request)
         request.state.staff = db.info["staff"] = user

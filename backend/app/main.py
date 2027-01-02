@@ -4,12 +4,13 @@ import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.exc import StatementError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError, StatementError
 
 from app.api.routes import router
 from app.core.config import get_settings
@@ -37,6 +38,7 @@ async def lifespan(_app: FastAPI):
         "CREATE INDEX IF NOT EXISTS idx_sm_user_mat_batch ON stock_movements (user_id, material_id, batch_id)",
         "CREATE INDEX IF NOT EXISTS idx_ws_user_proj ON work_sessions (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_ma_owner ON media_assets (user_id, owner_type, owner_id)",
+        "CREATE INDEX IF NOT EXISTS ix_order_projects_order_id ON order_projects (order_id)",
         "CREATE INDEX IF NOT EXISTS idx_op_user_proj ON order_projects (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_pm_user_proj ON project_materials (user_id, project_id)",
         "CREATE INDEX IF NOT EXISTS idx_mc_user_proj ON material_consumptions (user_id, project_id)",
@@ -93,9 +95,38 @@ async def bad_id_handler(_request: Request, exc: Exception) -> JSONResponse:
                         content={"error": {"code": "not_found", "message": "Запись не найдена"}})
 
 
+@app.exception_handler(DataError)
+@app.exception_handler(OverflowError)
+async def bad_value_handler(_request: Request, exc: Exception) -> JSONResponse:
+    # Число не помещается в поле, текст длиннее поля или с нулевым байтом
+    if "syntax for type uuid" in str(exc):
+        return await bad_id_handler(_request, exc)
+    logger.warning("Value rejected: %s", str(exc).splitlines()[0][:200])
+    return JSONResponse(status_code=422, content={"error": {
+        "code": "invalid_value", "message": "Слишком длинный текст или слишком большое число"}})
+
+
+@app.exception_handler(IntegrityError)
+async def conflict_handler(_request: Request, exc: Exception) -> JSONResponse:
+    logger.warning("Constraint violated: %s", str(exc).splitlines()[0][:200])
+    return JSONResponse(status_code=409, content={"error": {
+        "code": "conflict", "message": "Запись уже изменили в другом месте. Обновите экран и повторите"}})
+
+
+@app.exception_handler(OperationalError)
+async def busy_handler(_request: Request, exc: OperationalError) -> JSONResponse:
+    if "lock timeout" not in str(exc):
+        raise exc
+    return JSONResponse(status_code=503, content={"error": {
+        "code": "still_processing", "message": "Предыдущее сохранение ещё выполняется. Попробуйте через минуту"}})
+
+
+@app.exception_handler(RequestValidationError)
 @app.exception_handler(ValidationError)
-async def validation_handler(_request: Request, exc: ValidationError) -> JSONResponse:
-    msgs = "; ".join(f"{'.'.join(str(p) for p in e['loc'][1:])}: {e['msg']}"
-                     for e in exc.errors())
+async def validation_handler(_request: Request, exc: RequestValidationError | ValidationError) -> JSONResponse:
+    # Наши проверки уже говорят по-человечески, остальное называет поле и причину
+    own = [str(e["ctx"]["error"]) for e in exc.errors() if e["type"] == "value_error"]
+    msgs = own[0] if own else "Проверьте введённые данные: {}".format("; ".join(
+        f"{'.'.join(str(p) for p in e['loc'][1:])}: {e['msg']}" for e in exc.errors()))
     return JSONResponse(status_code=422,
                         content={"error": {"code": "validation_error", "message": msgs}})

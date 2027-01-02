@@ -380,6 +380,38 @@ function translate(key: string, params?: Record<string, unknown>): string {
   );
 }
 
+/** Ответы сервера, где внутри подставлено значение: в словаре лежат шаблоном. */
+const SERVER_TEMPLATES = [
+  "Не найдено: {{a}}",
+  "Единица «{{a}}» не подходит: материал учитывается в «{{b}}»",
+  "Заказ №{{a}} ещё не готов",
+  "Из статуса «{{a}}» нельзя перейти в «{{b}}»",
+  "Не удалось отправить письмо: {{a}}",
+  "Не удалось скачать изображение пина ({{a}})",
+  "Не хватает остатка: доступно {{a}}",
+  "Не хватает свободного остатка: доступно {{a}}",
+  "Недопустимый статус отреза: {{a}}",
+  "Неизвестный статус заказа: {{a}}",
+  "Неизвестный статус изделия: {{a}}",
+  "Неизвестный тип записи: {{a}}",
+  "Уже отмечена выплата: {{a}}. Сначала отмените её в «Сдельной оплате»",
+  "Формат {{a}} не поддерживается",
+  "Проверьте введённые данные: {{a}}",
+].map((key) => ({
+  key,
+  re: new RegExp(`^${key.replace(/[.()]/g, "\\$&").replace(/\{\{(\w)\}\}/g, "(?<$1>.+)")}$`, "s"),
+}));
+
+export function translateServer(message: string): string {
+  if (currentLng === "en" && enDict && !(message in enDict)) {
+    for (const { key, re } of SERVER_TEMPLATES) {
+      const m = re.exec(message);
+      if (m) return translate(key, m.groups);
+    }
+  }
+  return translate(message);
+}
+
 async function ensureEnglishLoaded(): Promise<void> {
   if (enDict) return;
   if (!enPromise) {

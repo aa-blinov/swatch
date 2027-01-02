@@ -28,7 +28,7 @@ export function refreshAfterLeaveDelete(refresh: () => void) {
 export function useUndoDelete() {
   const { t } = useTranslation();
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
-  const pendingMapRef = useRef<Map<string, () => Promise<void>>>(new Map());
+  const pendingMapRef = useRef<Map<string, { run: () => Promise<void>; toast: AbortController }>>(new Map());
 
   const isPending = useCallback(
     (key: string) => pendingKeys.includes(key),
@@ -38,7 +38,10 @@ export function useUndoDelete() {
   const flushAll = useCallback(() => {
     const runners = Array.from(pendingMapRef.current.values());
     pendingMapRef.current.clear();
-    for (const run of runners) void run();
+    for (const { run, toast } of runners) {
+      void run();
+      toast.abort(); // удаляем уже сейчас, «Отменить» больше ничего не вернёт
+    }
     return runners.length;
   }, []);
 
@@ -70,11 +73,13 @@ export function useUndoDelete() {
         }
       };
 
-      pendingMapRef.current.set(key, runner);
+      const shown = new AbortController();
+      pendingMapRef.current.set(key, { run: runner, toast: shown });
 
       toast(message, {
         actionLabel: t("Отменить"),
         durationMs,
+        signal: shown.signal,
         onAction: () => {
           pendingMapRef.current.delete(key);
           setPendingKeys((prev) => prev.filter((k) => k !== key));
@@ -82,7 +87,7 @@ export function useUndoDelete() {
         },
         onDismiss: () => {
           const fn = pendingMapRef.current.get(key);
-          if (fn) void fn();
+          if (fn) void fn.run();
         },
       });
     },

@@ -78,7 +78,6 @@ def test_soft_trash_media_expense_journal_collection_shopping(auth_client):
     exp = auth_client.post(f"/api/v1/projects/{proj_id}/expenses", json={
         "name": "Подкладка для теста",
         "amount": "2500",
-        "currency": "KZT",
     })
     assert exp.status_code == 200, exp.text
     exp_id = exp.json()["id"]

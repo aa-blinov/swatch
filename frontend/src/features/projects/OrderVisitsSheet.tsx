@@ -113,6 +113,8 @@ export function OrderVisitsSheet({
             title: title.trim() || t("Примерка"),
             starts_at: new Date(`${date}T${time || "12:00"}:00`).toISOString(),
             note: note.trim(),
+            // Прошедшая остаётся прошедшей, если её не перенесли вперёд
+            done: !!visits.find((v) => v.id === editId)?.done && new Date(`${date}T${time || "12:00"}:00`).getTime() < Date.now(),
           }),
         }),
       () => {

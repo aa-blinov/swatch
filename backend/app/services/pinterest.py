@@ -520,7 +520,16 @@ def sync_board_link(
                     synced_ids.add(pin_id)
                 skipped += 1
                 continue
-            asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
+            try:
+                asset = process_upload(user_id, raw_bytes, filename, owner_type="collection", owner_id=col.id)
+            except ApiError as exc:
+                if exc.code != "invalid_file":
+                    raise
+                # Гифку или битое фото не сохранить никогда: отмечаем пин, иначе доска застрянет на нём
+                db.add(PinterestSyncedPin(user_id=user_id, link_id=link.id, pin_id=pin_id))
+                synced_ids.add(pin_id)
+                skipped += 1
+                continue
             db.add(asset)
             db.flush()
             max_order += 1

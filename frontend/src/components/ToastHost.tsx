@@ -65,6 +65,7 @@ export function ToastHost({ bottomOffset = 92 }: { bottomOffset?: number }) {
         onDismiss: value.onDismiss,
         durationMs: value.durationMs,
       };
+      value.signal?.addEventListener("abort", () => setQueue((prev) => prev.filter((x) => x.id !== nextItem.id)));
       setQueue((prev) => {
         // Предложение (info) не вытесняет «Отменить» и «Повторить», а ждёт за ними
         if (prev.length > 0 && prev[0].actionLabel && nextItem.kind !== "info") {

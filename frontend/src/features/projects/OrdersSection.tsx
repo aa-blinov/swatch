@@ -288,7 +288,9 @@ export function OrdersSection({
     if (checked && !currentProjectId) setCurrentProjectId(pid);
   };
 
+  const autoContact = useRef("");
   const resetForm = () => {
+    autoContact.current = "";
     setClientId(null);
     setClient("");
     setContact("");
@@ -389,14 +391,18 @@ export function OrdersSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenAdd, preselectProjectId]);
 
-  useEffect(() => {
-    if (!focusOrderId) return;
+  const focusOrder = (orderId: string) => {
     // Оплата могла быть по заказу из архива: там его и показываем
-    void get<AnyRec>(`/api/v1/orders/${focusOrderId}`).then((o) => o.archived && setStatus("archived"), () => {});
+    void get<AnyRec>(`/api/v1/orders/${orderId}`).then((o) => o.archived && setStatus("archived"), () => {});
     setStatus("");
     setSpecialFilter("");
     setQ("");
-    setHighlightedOrderId(focusOrderId);
+    setHighlightedOrderId(orderId);
+  };
+
+  useEffect(() => {
+    if (!focusOrderId) return;
+    focusOrder(focusOrderId);
     onFocusOrderHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusOrderId]);
@@ -665,7 +671,8 @@ export function OrdersSection({
       editing.status !== orderStatus &&
       needsCloseQuestion({ ...editing, balance_due: total === null ? 0 : total - Number(editing.prepayment || 0) }, orderStatus);
     save.mutate({
-      client_id: clientId || null,
+      // Имя вернули как было: связь с карточкой клиента сохраняем
+      client_id: clientId || (editing && client.trim() === editing.client_name ? editing.client_id : null) || null,
       client_name: client.trim(),
       contact: contact.trim(),
       description: description.trim(),
@@ -1921,6 +1928,9 @@ export function OrdersSection({
               onChange={(e) => {
                 setClient(e.target.value);
                 setClientId(null);
+                // Контакт подставился от прошлого клиента, к новому имени он не относится
+                if (autoContact.current && contact === autoContact.current) setContact("");
+                autoContact.current = "";
                 setErrors((x) => ({ ...x, client: undefined }));
               }}
               error={!!errors.client}
@@ -1938,7 +1948,10 @@ export function OrdersSection({
                     onClick={() => {
                       setClientId(cl.id);
                       setClient(cl.name);
-                      if (cl.contact && !contact.trim()) setContact(cl.contact);
+                      if (!contact.trim() || contact === autoContact.current) {
+                        setContact(cl.contact || "");
+                        autoContact.current = cl.contact || "";
+                      }
                       setErrors((x) => ({ ...x, client: undefined }));
                     }}
                     sx={{ flexShrink: 0, bgcolor: theme.md3.surfaceContainerLow }}
@@ -2402,12 +2415,7 @@ export function OrdersSection({
         fallbackName={clientSheetTarget?.name}
         fallbackContact={clientSheetTarget?.contact}
         onClose={() => setClientSheetTarget(null)}
-        onSelectOrder={(oid) => {
-          setStatus("");
-          setSpecialFilter("");
-          setQ("");
-          setHighlightedOrderId(oid);
-        }}
+        onSelectOrder={focusOrder}
       />
     </Stack>
   );

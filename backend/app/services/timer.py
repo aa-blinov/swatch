@@ -26,7 +26,13 @@ def elapsed_seconds(session: WorkSession, now: datetime | None = None) -> int:
 def active_session(db: Session, user_id: uuid.UUID) -> WorkSession | None:
     return db.execute(select(WorkSession).where(
         WorkSession.user_id == user_id,
-        WorkSession.status.in_(["running", "paused"]))).scalar_one_or_none()
+        WorkSession.status.in_(["running", "paused"])).order_by(WorkSession.created_at.desc())).scalars().first()
+
+
+def moment(at: datetime | None) -> datetime:
+    """Время события с телефона. Часы у него могут спешить: позже «сейчас» работа начаться не могла."""
+    now = datetime.now(UTC)
+    return min(aware(at), now) if at else now
 
 
 def _rate_for(db: Session, user_id, project: Project, override: Decimal | None) -> Decimal | None:
@@ -53,7 +59,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
     if existing:
         raise err("active_session_exists",
                   "Таймер уже идёт. Остановите его перед запуском нового.", 409)
-    now = aware(at) or datetime.now(UTC)
+    now = moment(at)
     stage_name = ""
     if stage_id:
         stage = db.get(WorkStage, stage_id)
@@ -62,7 +68,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
     session = WorkSession(
         user_id=user_id, project_id=project.id, stage_id=stage_id, stage_name=stage_name,
         status="running", started_at=now, hourly_rate=_rate_for(db, user_id, project, hourly_rate),
-        source="timer")
+        source="timer", created_at=now)  # день работы, а не день, когда появилась сеть
     db.add(session)
     db.flush()
     mark_started(db, project)
@@ -72,7 +78,7 @@ def start_session(db: Session, *, user_id, project: Project, stage_id=None,
 def pause_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "running":
         raise err("invalid_session_state", "Таймер уже на паузе или остановлен", 409)
-    now = aware(at) or datetime.now(UTC)
+    now = moment(at)
     session.accumulated_seconds = elapsed_seconds(session, now)
     session.started_at = None
     session.status = "paused"
@@ -84,7 +90,7 @@ def pause_session(db: Session, session: WorkSession, at: datetime | None = None)
 def resume_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status != "paused":
         raise err("invalid_session_state", "Продолжить можно только таймер на паузе", 409)
-    session.started_at = aware(at) or datetime.now(UTC)
+    session.started_at = moment(at)
     session.status = "running"
     session.version += 1
     db.flush()
@@ -94,7 +100,7 @@ def resume_session(db: Session, session: WorkSession, at: datetime | None = None
 def complete_session(db: Session, session: WorkSession, at: datetime | None = None) -> WorkSession:
     if session.status == "completed":
         return session
-    now = aware(at) or datetime.now(UTC)
+    now = moment(at)
     session.duration_seconds = elapsed_seconds(session, now)
     session.accumulated_seconds = session.duration_seconds
     session.started_at = None

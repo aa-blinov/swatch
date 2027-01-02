@@ -62,7 +62,7 @@ import { MobileBottomBar } from "../../components/MobileBottomBar";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { del, get, patch, post, uploadMedia, type AnyRec } from "../../lib/api";
-import { pluralItems } from "../../lib/format";
+import { pluralItems, visitWhen } from "../../lib/format";
 import { toast, useCategories, usePersistentState } from "../../lib/hooks";
 import { useDraft } from "../../lib/useDraft";
 import { preloadImage } from "../../lib/imagePreload";
@@ -1330,6 +1330,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
   const archiveIdeaWithUndo = async () => {
     const savedName = c.name;
     await del(`/api/v1/collections/${id}`);
+    qc.invalidateQueries({ queryKey: ["collections-feed"] });
     qc.invalidateQueries({ queryKey: ["collections"] });
     void navigate({ to: "/collections" });
     toast(t("Идея «{{name}}» в архиве", { name: savedName }), {
@@ -1338,6 +1339,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
       onAction: () => {
         void (async () => {
           await patch(`/api/v1/collections/${id}`, { archived: false });
+          void qc.invalidateQueries({ queryKey: ["collections-feed"] });
           await qc.invalidateQueries({ queryKey: ["collections"] });
           void navigate({ to: "/collections/$id", params: { id } });
         })();
@@ -1464,12 +1466,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
               {c.pinterest_last_synced_at
                 ? t("Доска Pinterest, обновлено {{date}}", {
-                    date: new Date(String(c.pinterest_last_synced_at)).toLocaleString("ru-KZ", {
-                      day: "numeric",
-                      month: "short",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    }),
+                    date: visitWhen(String(c.pinterest_last_synced_at)),
                   })
                 : c.pinterest_syncing
                   ? t("Загрузка пинов из Pinterest в фоне…")
@@ -2551,5 +2548,5 @@ export function CollectionDetailPage({ id }: { id: string }) {
 
 export function CollectionDetailRoute() {
   const { id } = useParams({ strict: false }) as { id: string };
-  return <CollectionDetailPage id={id} />;
+  return <CollectionDetailPage key={id} id={id} />;
 }

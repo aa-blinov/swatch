@@ -31,7 +31,7 @@ import { currencySymbol } from "../../lib/currency";
 import { cmToMm, parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS } from "../../lib/format";
 import { useDraft } from "../../lib/useDraft";
-import { toast, toastError, useCategories } from "../../lib/hooks";
+import { badNumber, toast, toastError, useCategories } from "../../lib/hooks";
 import { mutateOfflineSafe } from "../../lib/offline";
 
 const QUICK_TYPES: readonly ["fabric" | "accessory" | "thread" | "other", string, string, string][] = [
@@ -159,7 +159,6 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["materials"] });
     qc.invalidateQueries({ queryKey: ["material"] });
-    qc.invalidateQueries({ queryKey: ["material"] });
     qc.invalidateQueries({ queryKey: ["shopping"] });
   };
 
@@ -264,6 +263,8 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
       return;
     }
     if (mode === "bulk" && !bulkRows.some((r) => r.name.trim())) return;
+    const numbers = mode === "bulk" ? bulkRows.filter((r) => r.name.trim()).flatMap((r) => [r.qty, r.price, r.widthCm]) : [qty, price, widthCm];
+    if (badNumber(...numbers)) return;
     setNameError("");
     submit.mutate();
   };
@@ -495,9 +496,9 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                   placeholder={t("Необязательно, можно указать позже")}
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
-                  disabled={!hasPositiveQty && qty.trim() !== ""}
+                  disabled={!hasPositiveQty && qty.trim() !== "" && !price.trim()}
                   helperText={
-                    qty.trim() !== "" && !hasPositiveQty
+                    !hasPositiveQty && (qty.trim() || price.trim())
                       ? t("Цена при нулевом остатке не сохраняется — добавьте покупку позже")
                       : t("Фото и цену можно не указывать — их легко добавить потом.")
                   }
@@ -570,6 +571,11 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                       sx={{ flex: 1 }}
                     />
                   </Stack>
+                  {row.price.trim() && !((parseDecimal(row.qty) ?? 0) > 0) && (
+                    <Typography variant="caption" color="text.secondary">
+                      {t("Цена при нулевом остатке не сохраняется — добавьте покупку позже")}
+                    </Typography>
+                  )}
                   <Stack direction="row" spacing={1} alignItems="center">
                     {row.preview && (
                       <Box

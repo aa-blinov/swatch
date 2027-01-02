@@ -52,6 +52,7 @@ import { SwatchImage } from "../../components/SwatchImage";
 import { get, post, type AnyRec } from "../../lib/api";
 import { coalesceBootstrap, type OnboardingProgress } from "../../lib/bootstrap";
 import { currencySymbol } from "../../lib/currency";
+import { parseDecimal } from "../../lib/decimal";
 import { MATERIAL_TYPES, UNITS, money, num, unitFor } from "../../lib/format";
 import { toast, toastError, useCategories, useMe, usePersistentState } from "../../lib/hooks";
 import i18n from "../../lib/i18n";
@@ -149,9 +150,13 @@ export function MaterialsPage() {
   if (q.trim()) params.set("q", q.trim());
   if (categoryId) params.set("category_id", categoryId);
   if (onlyStock) params.set("has_stock", "true");
-  if (priceFrom) params.set("min_price", priceFrom.replace(",", "."));
-  if (priceTo) params.set("max_price", priceTo.replace(",", "."));
-  if (minFreePiece) params.set("min_free_piece", minFreePiece.replace(",", "."));
+  const filterNumber = (key: string, raw: string) => {
+    const n = parseDecimal(raw);
+    if (n !== null) params.set(key, String(n));
+  };
+  filterNumber("min_price", priceFrom);
+  filterNumber("max_price", priceTo);
+  filterNumber("min_free_piece", minFreePiece);
   const queryParamsStr = params.toString();
 
   const query = useInfiniteQuery({

@@ -51,7 +51,7 @@ const TRASH_INVALIDATE_KEYS = [
   "shopping",
   "analytics",
   "categories",
-  "storage-locations",
+  "storage",
   "work-stages",
 ];
 

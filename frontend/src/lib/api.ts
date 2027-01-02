@@ -1,5 +1,5 @@
 import { apiUrl, downloadBlob } from "../platform";
-import i18n from "./i18n";
+import i18n, { translateServer } from "./i18n";
 import { holdKey, needsKey, releaseKey, signature } from "./idempotency";
 import { shrinkImage } from "./shrinkImage";
 import { beginUpload, finishUpload, updateUpload } from "./uploadProgress";
@@ -38,7 +38,13 @@ export function once<T>(method: string, path: string, body: string | undefined, 
   const key = `${method} ${path} ${(body ?? "").replace(/"idempotency_key":"[^"]*"/, "")}`;
   const running = inFlight.get(key);
   if (running) return running as Promise<T>;
-  const started = run().finally(() => inFlight.delete(key));
+  // «Вкл, выкл, вкл» подряд: третье нажатие не повтор первого, между ними было другое
+  if (method.includes("PATCH")) {
+    for (const k of inFlight.keys()) if (k.startsWith(`${method} ${path} `)) inFlight.delete(k);
+  }
+  const started: Promise<T> = run().finally(() => {
+    if (inFlight.get(key) === started) inFlight.delete(key);
+  });
   inFlight.set(key, started);
   return started;
 }
@@ -94,7 +100,7 @@ async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
     try {
       const data = await res.json();
       code = data?.error?.code || code;
-      message = data?.error?.message ? i18n.t(data.error.message) : message;
+      message = data?.error?.message ? translateServer(data.error.message) : message;
     } catch {
       /* не JSON */
     }
@@ -108,6 +114,14 @@ async function request<T>(path: string, init: ApiRequestInit): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Здесь живёт текст: размер «42,44» или пароль «12,5» не число, менять в них запятую нельзя. */
+const TEXT_KEYS = new Set(
+  ("address care client_name collection_name colors comment composition contact current_password cutting_notes description " +
+    "display_name email fabric_type instructions label manufacturer name new_name new_password note notes password product_url " +
+    "project_type project_types recommended_materials recommended_usage requisites season size sizes sku store stretch " +
+    "stretch_direction supplier tags temp_name text title token transparency url username").split(" "),
+);
+
 /** Пользователь может вводить десятичную запятую («1,5») — backend ждёт точку. */
 export function normalizeDecimals(value: unknown): unknown {
   if (typeof value === "string" && /^-?\d+,\d+$/.test(value.trim())) {
@@ -115,7 +129,7 @@ export function normalizeDecimals(value: unknown): unknown {
   }
   if (Array.isArray(value)) return value.map(normalizeDecimals);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalizeDecimals(v)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, TEXT_KEYS.has(k) ? v : normalizeDecimals(v)]));
   }
   return value;
 }
@@ -186,7 +200,7 @@ export async function uploadMedia(
         resolve(data);
         return;
       }
-      const message = i18n.t(data?.error?.message || "Не удалось загрузить файл");
+      const message = translateServer(data?.error?.message || "Не удалось загрузить файл");
       finishUpload(uploadId, false);
       notifyError(message);
       reject(new ApiError(xhr.status, data?.error?.code || "upload_failed", message));

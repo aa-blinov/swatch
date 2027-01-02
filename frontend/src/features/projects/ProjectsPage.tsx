@@ -260,6 +260,7 @@ export function ProjectsPage() {
           onAutoOpenHandled={() => {
             setOpenOrderAdd(false);
             setPreselectProjectId(undefined);
+            setPreselectPrice("");
           }}
           focusOrderId={focusOrderId}
           onFocusOrderHandled={() => setFocusOrderId(undefined)}
@@ -841,6 +842,11 @@ export function ProjectsPage() {
                 onClick={async () => {
                   const target = statusProject;
                   setStatusProject(null);
+                  if (nextStatus === "completed") {
+                    // Завершение списывает материалы и время, поэтому идёт через своё окно
+                    void navigate({ to: "/projects/$id", params: { id: target.id }, search: { complete: "1" } as never });
+                    return;
+                  }
                   try {
                     const res = await mutateOfflineSafe(
                       "PATCH",
@@ -850,7 +856,6 @@ export function ProjectsPage() {
                     );
                     qc.invalidateQueries({ queryKey: ["projects"] });
                     qc.invalidateQueries({ queryKey: ["project", target.id] });
-                    if (nextStatus === "completed" && !res.queued) celebrate();
                     toast(
                       res.queued
                         ? t("queue.savedOffline")
