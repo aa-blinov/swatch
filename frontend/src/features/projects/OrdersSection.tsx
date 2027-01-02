@@ -1809,7 +1809,7 @@ export function OrdersSection({
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
                         {PROJECT_STATUSES[p.status] || p.status}
-                        {p.project_type ? `, ${p.project_type}` : ""}
+                        {p.project_type ? `, ${t(p.project_type)}` : ""}
                       </Typography>
                     </Box>
                   </Stack>
@@ -1844,7 +1844,7 @@ export function OrdersSection({
                   >
                     {projectTypes.map((pt) => (
                       <MenuItem key={pt} value={pt}>
-                        {pt}
+                        {t(pt)}
                       </MenuItem>
                     ))}
                   </Select>

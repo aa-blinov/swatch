@@ -293,7 +293,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
     [t("Состав"), m.composition || ""],
     [t("Ширина"), mmToCm(effectiveWidthMm) ? `${mmToCm(effectiveWidthMm)} ${t("см")}` : ""],
     [t("Уход"), m.care || ""],
-    [t("Место хранения"), storageLoc?.name || ""],
+    [t("Место хранения"), storageLoc ? t(storageLoc.name) : ""],
     [t("Плотность, г/м²"), m.density_gm2 ? String(m.density_gm2) : ""],
     [t("Тип ткани"), m.fabric_type || ""],
     [
@@ -1265,7 +1265,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                 <MenuItem value="">{t("Не указано")}</MenuItem>
                 {(storage.data || []).map((loc: AnyRec) => (
                   <MenuItem key={loc.id} value={loc.id}>
-                    {loc.name}
+                    {t(loc.name)}
                   </MenuItem>
                 ))}
               </Select>

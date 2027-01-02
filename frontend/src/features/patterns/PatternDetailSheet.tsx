@@ -120,7 +120,7 @@ export function PatternDetailSheet({
             </Box>
             <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                {p.project_type && <Chip size="small" label={p.project_type} sx={{ bgcolor: theme.md3.surfaceContainer }} />}
+                {p.project_type && <Chip size="small" label={t(p.project_type)} sx={{ bgcolor: theme.md3.surfaceContainer }} />}
                 {p.sizes && <Chip size="small" label={`${t("Разм.")} ${p.sizes}`} sx={{ bgcolor: theme.md3.surfaceContainer }} />}
                 {p.recommended_usage && (
                   <Chip size="small" label={`${t("Расход")} ${p.recommended_usage}`} sx={{ bgcolor: theme.md3.surfaceContainer }} />

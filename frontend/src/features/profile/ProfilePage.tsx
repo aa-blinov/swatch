@@ -930,7 +930,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                   {stages.map((s) => (
                     <Box key={s.name}>
                       <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                        <Typography variant="body2">{s.name}</Typography>
+                        <Typography variant="body2">{t(s.name)}</Typography>
                         <Typography variant="body2" sx={{ fontWeight: 600 }} className="tabular-nums">
                           {durationRu(s.seconds)}
                         </Typography>
@@ -1644,7 +1644,7 @@ function PatternsTab() {
                         sx={{ mt: "auto", pt: 0.5, minWidth: 0 }}
                       >
                         <Typography variant="caption" color="text.secondary" noWrap sx={{ minWidth: 0 }}>
-                          {specs || p.project_type || p.author || t("Нажмите для просмотра")}
+                          {specs || t(p.project_type || "") || p.author || t("Нажмите для просмотра")}
                         </Typography>
                         {p.purchase_cost != null && (
                           <Typography
@@ -1961,12 +1961,12 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   }}
                 >
                   {[
-                    ["KZT", "KZT — Тенге (₸)"],
-                    ["RUB", "RUB — Рубль (₽)"],
-                    ["USD", "USD — Доллар ($)"],
-                    ["EUR", "EUR — Евро (€)"],
-                    ["UZS", "UZS — Сум"],
-                    ["KGS", "KGS — Сом"],
+                    ["KZT", t("KZT — Тенге (₸)")],
+                    ["RUB", t("RUB — Рубль (₽)")],
+                    ["USD", t("USD — Доллар ($)")],
+                    ["EUR", t("EUR — Евро (€)")],
+                    ["UZS", t("UZS — Сум")],
+                    ["KGS", t("KGS — Сом")],
                   ].map(([c, label]) => (
                     <MenuItem key={c} value={c}>
                       {label}
@@ -2120,7 +2120,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                 label={t("Типы изделий (каждый с новой строки)")}
                 multiline
                 rows={4}
-                value={typesText ?? (s.project_types || []).join("\n")}
+                value={typesText ?? (s.project_types || []).map((x: string) => t(x)).join("\n")}
                 onChange={(e) => setTypesText(e.target.value)}
                 fullWidth
               />
@@ -2156,7 +2156,9 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                         : typesText
                             .split("\n")
                             .map((x) => x.trim())
-                            .filter(Boolean),
+                            .filter(Boolean)
+                            // Переведённые стандартные типы храним под прежним именем: на нём держатся изделия
+                            .map((x) => (s.project_types || []).find((o: string) => t(o) === x) ?? x),
                     length_unit: s.length_unit,
                     width_unit: s.width_unit,
                   });
@@ -2474,11 +2476,11 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   <IconButton
                     size="small"
                     color="default"
-                    aria-label={t("Удалить этап {{name}}", { name: st.name })}
+                    aria-label={t("Удалить этап {{name}}", { name: t(st.name) })}
                     onClick={() =>
                       scheduleSettingDelete({
                         key: `stage:${st.id}`,
-                        message: t("«{{name}}» удалено", { name: st.name }),
+                        message: t("«{{name}}» удалено", { name: t(st.name) }),
                         commit: async () => {
                           await del(`/api/v1/work-stages/${st.id}`);
                           invalidateAll();
@@ -2490,7 +2492,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   </IconButton>
                 }
               >
-                <ListItemText primary={st.name} />
+                <ListItemText primary={t(st.name)} />
               </ListItem>
             ))}
           </List>
@@ -2528,11 +2530,11 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   <IconButton
                     size="small"
                     color="default"
-                    aria-label={t("Удалить место хранения {{name}}", { name: l.name })}
+                    aria-label={t("Удалить место хранения {{name}}", { name: t(l.name) })}
                     onClick={() =>
                       scheduleSettingDelete({
                         key: `storage:${l.id}`,
-                        message: t("«{{name}}» удалено", { name: l.name }),
+                        message: t("«{{name}}» удалено", { name: t(l.name) }),
                         commit: async () => {
                           await del(`/api/v1/storage-locations/${l.id}`);
                           invalidateAll();
@@ -2544,7 +2546,7 @@ function SettingsTab({ onLogout }: { onLogout: () => void }) {
                   </IconButton>
                 }
               >
-                <ListItemText primary={l.name} />
+                <ListItemText primary={t(l.name)} />
               </ListItem>
             ))}
           </List>

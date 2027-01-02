@@ -656,7 +656,7 @@ export function AppShell() {
                   {session.project_name || t("timer.activeSessionFallback")}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {session.stage_name || t("timer.workNoStage")}
+                  {t(session.stage_name || "") || t("timer.workNoStage")}
                   {localPending ? ` — ${t("timer.offlineSuffix")}` : ""}
                 </Typography>
               </Box>
@@ -867,7 +867,7 @@ export function AppShell() {
                 {session.project_name || t("timer.activeSessionFallback")}
               </Typography>
               <Typography variant="caption" sx={{ opacity: 0.75, display: "block" }} noWrap>
-                {session.stage_name || t("timer.workNoStage")}
+                {t(session.stage_name || "") || t("timer.workNoStage")}
                 {localPending ? ` — ${t("timer.offlineSuffix")}` : ""}
               </Typography>
             </Box>
@@ -1015,7 +1015,7 @@ export function AppShell() {
                   <MenuItem value="">{t("timer.stageNone")}</MenuItem>
                   {(stages.data || []).map((s: AnyRec) => (
                     <MenuItem key={s.id} value={s.id}>
-                      {s.name}
+                      {t(s.name)}
                     </MenuItem>
                   ))}
                 </Select>

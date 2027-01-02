@@ -204,7 +204,7 @@ export function CollectionsPage() {
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
   }, [qc, t]);
 
-  const { linkedBoardsCount, syncingBoardsCount, firstImport } = usePinterestAutoSync();
+  const { linkedBoardsCount, syncingBoardsCount } = usePinterestAutoSync();
 
   const query = useQuery({
     queryKey: ["collections"],
@@ -369,14 +369,17 @@ export function CollectionsPage() {
           </Typography>
           <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="flex-end" sx={{ flexShrink: 0 }}>
             {linkedBoardsCount > 0 && (
+              // Той же высоты, что кнопка рядом: появляется позже неё и не должна раздвигать шапку
               <IconButton
+                className="tap"
+                size={isDesktop ? "medium" : "small"}
                 aria-label={t("Синхронизировать все доски Pinterest")}
                 title={t("Синхронизировать все доски Pinterest")}
                 disabled={syncingBoardsCount > 0}
                 onClick={() => void syncAllBoards()}
                 sx={{ bgcolor: theme.md3.surfaceContainerLow }}
               >
-                {syncingBoardsCount > 0 ? <CircularProgress size={18} /> : <SyncIcon fontSize="small" />}
+                {syncingBoardsCount > 0 ? <CircularProgress size={20} /> : <SyncIcon fontSize="small" />}
               </IconButton>
             )}
             {isDesktop && (<Button
@@ -469,7 +472,7 @@ export function CollectionsPage() {
           )}
         </Stack>
 
-        {viewMode === "feed" && (query.data || []).length > 0 && (
+        {viewMode === "feed" && (query.isPending || (query.data || []).length > 0) && (
           <Box
             className="no-scrollbar"
             sx={{
@@ -539,24 +542,6 @@ export function CollectionsPage() {
           </FormControl>
         )}
       </Stack>}
-
-      {firstImport && (
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderRadius: "12px",
-            bgcolor: theme.md3.surfaceContainerLow,
-          }}
-        >
-          <Stack spacing={0.5}>
-            <Typography variant="caption" color="text.secondary">
-              {t("Синхронизация Pinterest в фоне…")}
-            </Typography>
-            <LinearProgress sx={{ height: 4 }} />
-          </Stack>
-        </Box>
-      )}
 
       {viewMode === "feed" ? (
         feedQuery.isPending ? (
@@ -1478,7 +1463,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
           {c.pinterest_link_id && (
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
               {c.pinterest_last_synced_at
-                ? t("Синхронизируется с доской Pinterest, обновлено {{date}}", {
+                ? t("Доска Pinterest, обновлено {{date}}", {
                     date: new Date(String(c.pinterest_last_synced_at)).toLocaleString("ru-KZ", {
                       day: "numeric",
                       month: "short",
@@ -1486,7 +1471,9 @@ export function CollectionDetailPage({ id }: { id: string }) {
                       minute: "2-digit",
                     }),
                   })
-                : t("Связано с доской Pinterest")}
+                : c.pinterest_syncing
+                  ? t("Загрузка пинов из Pinterest в фоне…")
+                  : t("Связано с доской Pinterest")}
             </Typography>
           )}
         </Box>
@@ -1535,24 +1522,6 @@ export function CollectionDetailPage({ id }: { id: string }) {
           )}
         </Stack>
       </Stack>
-
-      {c.pinterest_syncing && !c.pinterest_last_synced_at && (
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderRadius: "12px",
-            bgcolor: theme.md3.surfaceContainerLow,
-          }}
-        >
-          <Stack spacing={0.5}>
-            <Typography variant="caption" color="text.secondary">
-              {t("Загрузка пинов из Pinterest в фоне…")}
-            </Typography>
-            <LinearProgress sx={{ height: 4 }} />
-          </Stack>
-        </Box>
-      )}
 
       {query.isPlaceholderData ? (
         <Grid container spacing={1.5}>

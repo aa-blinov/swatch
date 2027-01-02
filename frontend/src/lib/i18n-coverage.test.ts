@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ruDict } from "./i18n";
 import en from "./i18n-en.json";
+import seed from "../../../backend/app/database/seed.py?raw";
 
 const sources = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
@@ -51,4 +52,10 @@ it("одно понятие называется одним словом", () =>
   }
   const bad = [...texts].flatMap((s) => banned.filter(([re]) => re.test(s)).map(([, use]) => `${s} → ${use}`));
   expect(bad).toEqual([]);
+});
+
+it("стандартные категории, типы, этапы и места с сервера переведены", () => {
+  const names = [...seed.matchAll(/"([А-ЯЁ][^"]*)"/g)].map((m) => m[1]);
+  expect(names.length).toBeGreaterThan(40);
+  expect(names.filter((n) => !(n in en))).toEqual([]);
 });

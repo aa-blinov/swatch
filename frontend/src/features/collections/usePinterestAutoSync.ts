@@ -53,7 +53,5 @@ export function usePinterestAutoSync() {
   return {
     linkedBoardsCount: links.length,
     syncingBoardsCount: links.filter((lk) => lk.sync_in_progress).length,
-    // Обычная сверка идёт молча, полосу загрузки показываем только при первой загрузке доски
-    firstImport: links.some((lk) => lk.sync_in_progress && !lk.last_synced_at),
   };
 }

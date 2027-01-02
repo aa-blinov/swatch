@@ -470,7 +470,7 @@ export function ProjectsPage() {
                   />
                 );
                 const metaText = [
-                  p.project_type,
+                  t(p.project_type || ""),
                   p.size ? t("размер {{size}}", { size: p.size }).replace(" ", "\u00A0") : "",
                   p.total_work_seconds ? durationRu(p.total_work_seconds) : "",
                 ]
@@ -725,7 +725,7 @@ export function ProjectsPage() {
               >
                 {types.map((pt) => (
                   <MenuItem key={pt} value={pt}>
-                    {pt}
+                    {t(pt)}
                   </MenuItem>
                 ))}
               </Select>

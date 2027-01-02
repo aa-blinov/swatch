@@ -1201,7 +1201,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                     {[
-                      p.project_type,
+                      t(p.project_type || ""),
                       p.size ? t(", размер {{size}}", { size: p.size }).replace(/^,\s*/, "") : "",
                       `${t("от")} ${dateRu(p.created_at)}`,
                     ]
@@ -1247,7 +1247,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                   </Stack>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
                     {[
-                      p.project_type,
+                      t(p.project_type || ""),
                       p.size ? t(", размер {{size}}", { size: p.size }).replace(/^,\s*/, "") : "",
                       `${t("от")} ${dateRu(p.created_at)}`,
                     ]
@@ -1806,7 +1806,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <MenuItem value="">{t("Без этапа")}</MenuItem>
                       {(stages.data || []).map((s: AnyRec) => (
                         <MenuItem key={s.id} value={s.id}>
-                          {s.name}
+                          {t(s.name)}
                         </MenuItem>
                       ))}
                     </Select>
@@ -1894,7 +1894,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                         >
                           <Box sx={{ minWidth: 0, flex: 1 }}>
                             <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                              {`${s.stage_name || t("Без этапа")}, ${durationRu(s.elapsed_seconds || s.duration_seconds || 0)}`}
+                              {`${t(s.stage_name || "") || t("Без этапа")}, ${durationRu(s.elapsed_seconds || s.duration_seconds || 0)}`}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
                               {`${dateRu(s.created_at)}, ${t(SESSION_STATUS[s.status] || s.status)}${s.labor_cost != null ? `, ${money(s.labor_cost)}` : ""}`}
@@ -2664,7 +2664,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 >
                   {projectTypes.map((pt) => (
                     <MenuItem key={pt} value={pt}>
-                      {pt}
+                      {t(pt)}
                     </MenuItem>
                   ))}
                 </Select>
@@ -3161,7 +3161,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                       <MenuItem value="">{t("Без этапа")}</MenuItem>
                       {(stages.data || []).map((s: AnyRec) => (
                         <MenuItem key={s.id} value={s.id}>
-                          {s.name}
+                          {t(s.name)}
                         </MenuItem>
                       ))}
                     </Select>
@@ -3223,7 +3223,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
             <MenuItem value="">{t("Без этапа")}</MenuItem>
             {(stages.data || []).map((s: AnyRec) => (
               <MenuItem key={s.id} value={s.id}>
-                {s.name}
+                {t(s.name)}
               </MenuItem>
             ))}
           </TextField>
