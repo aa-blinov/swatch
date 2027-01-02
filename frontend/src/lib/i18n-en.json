@@ -1756,5 +1756,15 @@
   "Загрузка файла…": "Uploading file…",
   "Загрузка копии прервалась. Начните заново": "The backup upload was interrupted. Start again",
   "Эти записи уже есть в другом аккаунте. Сначала удалите его": "These records already exist in another account. Delete that account first",
-  "Файл повреждён или это не копия из Лапки": "The file is damaged or is not a Lapka backup"
+  "Файл повреждён или это не копия из Лапки": "The file is damaged or is not a Lapka backup",
+  "Загрузка копии не закончена. Выберите тот же файл ещё раз, и она продолжится.": "The backup upload is not finished. Choose the same file again and it will continue.",
+  "Скачивание началось. Дождитесь, пока файл сохранится целиком": "Download started. Wait until the whole file is saved",
+  "Задайте новые пароли помощникам: {{names}}. До этого войти они не смогут.": "Set new passwords for your assistants: {{names}}. They cannot sign in until then.",
+  "Логины уже заняты, заведите помощников под другими: {{names}}.": "These usernames are taken, add the assistants under different ones: {{names}}.",
+  "Подключите ИИ заново: {{names}}.": "Connect AI again: {{names}}.",
+  "Войдите в Pinterest снова, чтобы обновлялись закрытые доски.": "Sign in to Pinterest again to keep private boards updated.",
+  "Копия восстановлена, осталось немного": "Backup restored, a few steps left",
+  "Пароли и ключи в копию не попадают, чтобы через неё никто не вошёл в вашу мастерскую.": "Passwords and keys are never stored in a backup, so nobody can use it to get into your workshop.",
+  "Задайте новый пароль, пока вход закрыт": "Set a new password, sign-in is closed until then",
+  "Понятно": "Got it"
 }

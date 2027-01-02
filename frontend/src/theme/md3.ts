@@ -330,6 +330,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           paper: {
             borderRadius: 28,
             backgroundColor: paperBg,
+            "&:focus, &:focus-visible": { outline: "none" }, // Safari обводит окно синим, фокус на нём служебный
           },
         },
       },

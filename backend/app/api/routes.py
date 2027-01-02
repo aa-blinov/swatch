@@ -16,9 +16,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, or_, select
@@ -172,6 +173,7 @@ from app.services.pinterest import (
     fetch_public_board_pins,
     fetch_user_account,
     get_valid_access_token,
+    is_allowed_pinterest_or_pinit_url,
     is_allowed_pinterest_url,
     is_public_board_link,
     resolve_public_board_url,
@@ -465,7 +467,7 @@ def delete_account(body: DeleteAccountIn, response: Response, db: Session = Depe
     db.execute(delete(User).where(User.id.in_(ids)))
     db.commit()
     # Файлы только после записи в базу: если она не удалась, фото должны остаться
-    import_file(ids[0]).unlink(missing_ok=True)
+    drop_imports(ids[0])
     folder = get_settings().media_dir / str(ids[0])
     shutil.rmtree(folder, ignore_errors=True)
     if folder.exists():
@@ -504,7 +506,7 @@ def me(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
 # ---------------------------------------------------------------- staff
 def staff_out(x: User) -> dict:
     return {"id": str(x.id), "username": x.username, "display_name": x.display_name,
-            "created_at": inv.aware(x.created_at).isoformat()}
+            "needs_password": not x.password_hash, "created_at": inv.aware(x.created_at).isoformat()}
 
 
 def own_staff(db: Session, user: User, staff_id: str) -> User:
@@ -5796,7 +5798,7 @@ BACKUP_TABLES = [
     FabricCut, Project, ProjectMaterial, StockMovement, StockReservation, WorkStage,
     WorkSession, ProjectExpense, MaterialConsumption, ProjectCostSnapshot, Collection,
     CollectionItem, Pattern, ProjectPattern, JournalEntry, ShoppingItem, Client, Order, OrderProject,
-    OrderPayment, OrderVisit,
+    OrderPayment, OrderVisit, PinterestBoardLink, PinterestSyncedPin,
 ]
 
 
@@ -5834,6 +5836,7 @@ def backup_status(user: User = Depends(get_current_user)):
         "storage_engine": engine,
         "media_dir": str(settings.media_dir),
         "media_used_bytes": media_used(user.id),
+        "import_pending": any(IMPORT_DIR.glob(f"{user.id}-*.part")),
         "media_quota_bytes": settings.media_quota_bytes,
         "auto_backup_enabled": bool(auto_dir),
         "auto_backup_interval_hours": interval_hours,
@@ -5848,7 +5851,10 @@ def backup_status(user: User = Depends(get_current_user)):
 @router.get("/backup/export")
 def backup_export(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     data = {"format": "swatch-backup-v1", "exported_at": datetime.now(UTC).isoformat(),
-            "currency": user.settings.currency if user.settings else "KZT", "tables": {}}
+            "currency": user.settings.currency if user.settings else "KZT", "tables": {},
+            "studio_name": user.display_name, "mcp": active_token_names(db, user.id), "pinterest": has_pinterest(db, user.id),
+            "staff": [{"username": x.username, "display_name": x.display_name} for x in db.execute(
+                select(User).where(User.owner_id == user.id).order_by(User.created_at)).scalars()]}
     # Во временный файл, а не в память: большой архив уронил бы сервер для всех
     archive = tempfile.TemporaryFile()  # noqa: SIM115  закроется, когда ответ уйдёт
     media_dir = get_settings().media_dir / str(user.id)
@@ -5871,18 +5877,26 @@ def backup_export(db: Session = Depends(get_db), user: User = Depends(get_curren
         "X-Checksum-Sha256": digest})
 
 
-def import_file(user_id: uuid.UUID) -> Path:
-    # Не в папке с фото: незаконченная загрузка не должна попасть ни в квоту, ни в резервную копию
-    return Path(tempfile.gettempdir()) / "lapka-import" / f"{user_id}.part"
+IMPORT_DIR = Path(tempfile.gettempdir()) / "lapka-import"
 
 
-def write_import_chunk(user_id: uuid.UUID, offset: int, data: bytes) -> int:
-    path = import_file(user_id)
+def import_file(user_id: uuid.UUID, key: str) -> Path:
+    # Не в папке с фото: незаконченная загрузка не должна попасть ни в квоту, ни в резервную копию.
+    # key: отпечаток файла, по нему загрузка продолжается после закрытой вкладки
+    return IMPORT_DIR / f"{user_id}-{key}.part"
+
+
+def drop_imports(user_id: uuid.UUID) -> None:
+    for old in IMPORT_DIR.glob("*.part"):
+        if old.name.startswith(str(user_id)) or old.stat().st_mtime < time.time() - 86400:
+            old.unlink(missing_ok=True)
+
+
+def write_import_chunk(user_id: uuid.UUID, key: str, offset: int, data: bytes) -> int:
+    path = import_file(user_id, key)
     if offset == 0:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        for old in path.parent.iterdir():  # брошенные на полпути
-            if old.stat().st_mtime < time.time() - 3600:
-                old.unlink(missing_ok=True)
+        IMPORT_DIR.mkdir(parents=True, exist_ok=True)
+        drop_imports(user_id)  # на мастерскую одна незаконченная загрузка
     size = path.stat().st_size if path.exists() else 0
     if not 0 <= offset <= size:
         raise err("import_restart", "Загрузка копии прервалась. Начните заново", 409)
@@ -5896,24 +5910,34 @@ def write_import_chunk(user_id: uuid.UUID, offset: int, data: bytes) -> int:
     return offset + len(data)
 
 
+ImportKey = Annotated[str, Query(pattern="^[0-9a-f]{0,64}$")]
+
+
+@router.get("/backup/import/chunk")
+def backup_import_progress(key: ImportKey, user: User = Depends(get_current_user)):
+    path = import_file(user.id, key)
+    return {"size": path.stat().st_size if path.exists() else 0}
+
+
 @router.put("/backup/import/chunk")
-async def backup_import_chunk(request: Request, offset: int, user: User = Depends(get_current_user)):
+async def backup_import_chunk(request: Request, offset: int, key: ImportKey = "",
+                              user: User = Depends(get_current_user)):
     """Копия приходит кусками: прокси обрывает любой запрос дольше минуты, целиком большая не успевает."""
     data = await request.body()
-    return {"size": await run_in_threadpool(write_import_chunk, user.id, offset, data)}
+    return {"size": await run_in_threadpool(write_import_chunk, user.id, key, offset, data)}
 
 
 @router.post("/backup/import")
-async def backup_import(request: Request, db: Session = Depends(get_db),
+async def backup_import(request: Request, key: ImportKey = "", db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):
     """Пустое тело: разобрать загруженное кусками. Непустое: вся копия в одном запросе."""
     data = await request.body()
     # В потоке: распаковка гигабайта остановила бы сервер для всех
-    return await run_in_threadpool(import_backup, db, user, data)
+    return await run_in_threadpool(import_backup, db, user, key, data)
 
 
-def import_backup(db: Session, user: User, data: bytes) -> dict:
-    path = import_file(user.id)
+def import_backup(db: Session, user: User, key: str, data: bytes) -> dict:
+    path = import_file(user.id, key)
     if not data and not path.exists():
         raise err("import_restart", "Загрузка копии прервалась. Начните заново", 409)
     try:
@@ -5928,12 +5952,48 @@ def import_backup(db: Session, user: User, data: bytes) -> dict:
     return result
 
 
+def active_token_names(db: Session, user_id: uuid.UUID) -> list[str]:
+    return list(db.execute(select(McpToken.name).where(
+        McpToken.user_id == user_id, McpToken.revoked_at.is_(None)).distinct()).scalars())
+
+
+def has_pinterest(db: Session, user_id: uuid.UUID) -> bool:
+    return db.execute(select(PinterestConnection.id).where(PinterestConnection.user_id == user_id)).first() is not None
+
+
+def restore_access(db: Session, user: User, payload: dict) -> dict:
+    """Возвращает, что после переезда надо сделать руками.
+
+    Паролей и токенов в копии нет намеренно: иначе её автор получил бы вход в мастерскую того, кто её импортирует.
+    """
+    if not user.display_name and payload.get("studio_name"):
+        user.display_name = str(payload["studio_name"])[:120]
+    added, taken = [], []
+    for x in (payload.get("staff") or [])[:50]:
+        username = str(x["username"]).strip()[:64]
+        known = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
+        if known and known.owner_id != user.id:
+            taken.append(username)
+        elif not known and len(username) >= 2:
+            # Пустой хеш не подходит ни к какому паролю: вход откроется, когда владелец задаст новый
+            db.add(User(username=username, password_hash="", owner_id=user.id,
+                        display_name=str(x.get("display_name") or username)[:120]))
+            db.flush()
+            added.append(username)
+    have = active_token_names(db, user.id)
+    return {"staff": added, "staff_taken": taken,
+            "mcp": [str(n)[:200] for n in (payload.get("mcp") or [])[:50] if n not in have],
+            "pinterest": bool(payload.get("pinterest")) and not has_pinterest(db, user.id)}
+
+
 def backup_value(col, v):
     if v is None:
         return None
     if col.name in ("filename", "thumb_filename"):
         # Имя из чужого архива: путь с ../ или / вёл бы к файлам других мастерских и сервера
         return re.sub(r"[^\w.-]", "", str(v)).lstrip(".")
+    if col.name == "board_url" and not is_allowed_pinterest_or_pinit_url(str(v)):
+        return ""
     tname = type(col.type).__name__
     if "UUID" in tname.upper():
         return uq(v)
@@ -5978,16 +6038,16 @@ def restore_rows(db: Session, user: User, tables: dict) -> dict:
         ordered = list(rows)
         if model is Category:
             ordered.sort(key=partial(category_depth, rows))  # родитель раньше вложенных
-        named = {}
-        if model in (Category, StorageLocation, Tag, WorkStage):
-            named = {(x.name, getattr(x, "parent_id", None)): x.id for x in db.execute(
+        named, name = {}, "board_id" if model is PinterestBoardLink else "name"
+        if model in (Category, StorageLocation, Tag, WorkStage, PinterestBoardLink):
+            named = {(getattr(x, name), getattr(x, "parent_id", None)): x.id for x in db.execute(
                 select(model).where(model.user_id == user.id)).scalars() if not getattr(x, "archived", False)}
         batches = defaultdict(list)
         for row_id in ordered:
             row = rows[row_id]
             values = {c.name: backup_value(c, row[c.name]) for c in cols if c.name in row}
             values = {k: same.get(v, v) if isinstance(v, uuid.UUID) else v for k, v in values.items()}
-            if twin := named.get((values.get("name"), values.get("parent_id"))):
+            if twin := named.get((values.get(name), values.get("parent_id"))):
                 same[row_id] = twin
                 continue
             batches[tuple(values)].append({"id": row_id, "user_id": user.id, **values})
@@ -6025,8 +6085,9 @@ def restore_backup(db: Session, user: User, source) -> dict:
         raise err("invalid_backup", BAD_BACKUP)
     try:
         imported = restore_rows(db, user, payload.get("tables") or {})
+        todo = restore_access(db, user, payload)
         db.flush()
-    except (SQLAlchemyError, ArithmeticError, AttributeError, TypeError, ValueError) as exc:
+    except (SQLAlchemyError, ArithmeticError, AttributeError, KeyError, TypeError, ValueError) as exc:
         logger.warning("Backup import rejected: %s", exc)
         raise err("invalid_backup", BAD_BACKUP)
     backfill_payments(db, user.id)
@@ -6044,7 +6105,7 @@ def restore_backup(db: Session, user: User, source) -> dict:
             logger.warning("Backup import rejected: %s", exc)
             raise err("invalid_backup", BAD_BACKUP)
         raise
-    return {"imported": imported}
+    return {"imported": imported, "todo": todo}
 
 
 # ---------------------------------------------------------------- MCP tokens (cookie-only)

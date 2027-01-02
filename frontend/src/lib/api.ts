@@ -219,31 +219,71 @@ async function retrying<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function importBackup(file: File): Promise<void> {
+/** Отпечаток файла: начало и конец (там оглавление архива с контрольными суммами) плюс размер. */
+async function fileKey(file: File): Promise<string> {
+  const MB = 1024 * 1024;
+  const part = new Blob([`${file.size}:`, file.slice(0, MB), file.slice(-MB)]);
+  const hash = await crypto.subtle.digest("SHA-256", await part.arrayBuffer());
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export type ImportTodo = { staff: string[]; staff_taken: string[]; mcp: string[]; pinterest: boolean };
+
+/** Тот же файл, выбранный снова, догружается с места обрыва, даже если вкладку закрыли. */
+export async function importBackup(file: File): Promise<ImportTodo> {
   const uploadId = beginUpload(file);
+  const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+  window.addEventListener("beforeunload", warn);
+  const url = "/api/v1/backup/import";
+  const show = (offset: number) => updateUpload(uploadId, { percent: Math.min(99, Math.round((offset / file.size) * 100)) });
   try {
-    for (let offset = 0; offset === 0 || offset < file.size; offset += IMPORT_CHUNK) {
-      await retrying(() =>
-        api(`/api/v1/backup/import/chunk?offset=${offset}`, {
-          method: "PUT",
-          body: file.slice(offset, offset + IMPORT_CHUNK),
-          silent: true,
-        }),
-      );
-      updateUpload(uploadId, { percent: Math.min(99, Math.round(((offset + IMPORT_CHUNK) / file.size) * 100)) });
+    if (!file.size) throw new Error(i18n.t("Файл повреждён или это не копия из Лапки"));
+    const key = await fileKey(file);
+    for (let restarts = 0; ; restarts++) {
+      try {
+        let offset = (await retrying(() => api<{ size: number }>(`${url}/chunk?key=${key}`, { silent: true }))).size;
+        if (offset > file.size) offset = 0;
+        show(offset);
+        while (offset < file.size) {
+          const body = file.slice(offset, offset + IMPORT_CHUNK);
+          const at = offset;
+          await retrying(() => api(`${url}/chunk?key=${key}&offset=${at}`, { method: "PUT", body, silent: true }));
+          offset += body.size;
+          show(offset);
+        }
+        updateUpload(uploadId, { percent: 100, phase: "processing" });
+        const idempotencyKey = crypto.randomUUID();
+        const res = await retrying(() =>
+          api<{ todo: ImportTodo }>(`${url}?key=${key}`, { method: "POST", idempotencyKey, silent: true }),
+        );
+        finishUpload(uploadId, true);
+        return res.todo;
+      } catch (e) {
+        // Сервер обновился посреди загрузки и забыл куски: начинаем заново сами
+        if (!(e instanceof ApiError && e.code === "import_restart") || restarts >= 2) throw e;
+        updateUpload(uploadId, { percent: 0, phase: "uploading" });
+      }
     }
-    updateUpload(uploadId, { percent: 100, phase: "processing" });
-    const idempotencyKey = crypto.randomUUID();
-    await retrying(() => api("/api/v1/backup/import", { method: "POST", idempotencyKey, silent: true }));
-    finishUpload(uploadId, true);
   } catch (e) {
     finishUpload(uploadId, false);
     notifyError(e instanceof Error ? e.message : i18n.t("Ошибка импорта"));
     throw e;
+  } finally {
+    window.removeEventListener("beforeunload", warn);
   }
 }
 
-export async function downloadWithAuth(path: string, filename: string): Promise<boolean> {
+/** direct: браузер качает сам, мимо памяти страницы. Сотни мегабайт в памяти вкладку на телефоне убивают. */
+export async function downloadWithAuth(path: string, filename: string, direct = false): Promise<boolean> {
+  if (direct) {
+    const a = document.createElement("a");
+    a.href = apiUrl(path);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  }
   const res = await fetch(apiUrl(path), { credentials: "same-origin" });
   if (!res.ok) {
     notifyError(i18n.t("Не удалось скачать файл"));

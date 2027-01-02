@@ -3,6 +3,7 @@ import io
 import json
 import uuid
 import zipfile
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,14 @@ from sqlalchemy import func, select
 
 from app.core import ratelimit
 from app.core.config import get_settings
-from app.database.models import Base, User
+from app.database.models import (
+    Base,
+    Collection,
+    PinterestBoardLink,
+    PinterestConnection,
+    PinterestSyncedPin,
+    User,
+)
 from app.database.session import SessionLocal
 from app.main import app
 
@@ -257,3 +265,66 @@ def test_broken_rows_are_a_clear_error(auth_client):
     for row in ({"id": str(uuid.uuid4()), "name": None}, {"id": "мусор"}, {"id": str(uuid.uuid4()), "created_at": 5}):
         r = c.post("/api/v1/backup/import", content=json.dumps({"format": "swatch-backup-v1", "tables": {"clients": [row]}}))
         assert (r.status_code, r.json()["error"]["code"]) == (400, "invalid_backup"), r.text
+
+
+def test_backup_carries_staff_and_boards_but_no_secrets(auth_client):
+    old = sign_up()
+    login, taken = f"h{uuid.uuid4().hex[:8]}", f"t{uuid.uuid4().hex[:8]}"
+    for name in (login, taken):
+        assert old.post("/api/v1/staff", json={"username": name, "password": PASSWORD, "display_name": "Аня"}).status_code == 200
+    token = old.post("/api/v1/mcp/tokens", json={"name": "Claude дома"}).json()["token"]
+    uid = uuid.UUID(old.get("/api/v1/auth/me").json()["id"])
+    with SessionLocal() as db:
+        col = Collection(user_id=uid, name="Доска")
+        db.add(col)
+        db.flush()
+        link = PinterestBoardLink(user_id=uid, board_id="public:a/b", board_name="b", collection_id=col.id,
+                                  board_url="https://www.pinterest.com/a/b/")
+        evil = PinterestBoardLink(user_id=uid, board_id="public:x", board_name="x", collection_id=col.id,
+                                  board_url="http://pinterest.internal.example/")
+        db.add_all([link, evil])
+        db.flush()
+        db.add(PinterestSyncedPin(user_id=uid, link_id=link.id, pin_id="1"))
+        db.add(PinterestConnection(user_id=uid, access_token="PIN-SECRET", refresh_token="PIN-SECRET",
+                                   token_expires_at=datetime.now(UTC)))
+        db.commit()
+    archive = old.get("/api/v1/backup/export").content
+    text = zipfile.ZipFile(io.BytesIO(archive)).read("backup.json").decode()
+    assert not [x for x in ("PIN-SECRET", token, token[:12], "argon2", "token_hash", "password_hash") if x in text]
+    assert old.post("/api/v1/auth/delete-account", json={"password": PASSWORD}).status_code == 200
+
+    new, stranger = sign_up(), sign_up()
+    stranger.post("/api/v1/staff", json={"username": taken, "password": PASSWORD, "display_name": "Чужой"})
+    r = new.post("/api/v1/backup/import", content=archive)
+    assert r.status_code == 200, r.text
+    assert r.json()["todo"] == {"staff": [login], "staff_taken": [taken], "mcp": ["Claude дома"], "pinterest": True}
+    helper = new.get("/api/v1/staff").json()[0]
+    assert helper["needs_password"]
+    for guess in ("", PASSWORD):
+        assert try_login("198.51.100.9", login, guess) == 401
+    new.patch(f"/api/v1/staff/{helper['id']}", json={"password": "another-password"})
+    assert try_login("198.51.100.9", login, "another-password") == 200
+    with SessionLocal() as db:
+        me = uuid.UUID(new.get("/api/v1/auth/me").json()["id"])
+        links = {x.board_id: x.board_url for x in db.execute(
+            select(PinterestBoardLink).where(PinterestBoardLink.user_id == me)).scalars()}
+        assert links == {"public:a/b": "https://www.pinterest.com/a/b/", "public:x": ""}
+        assert db.execute(select(func.count()).select_from(PinterestSyncedPin).where(
+            PinterestSyncedPin.user_id == me)).scalar_one() == 1
+    # Повтор: помощник уже есть, второй раз его не заводим
+    assert new.post("/api/v1/backup/import", content=archive).json()["todo"]["staff"] == []
+
+
+def test_import_progress_survives_a_closed_tab(auth_client):
+    c = sign_up()
+    archive = c.get("/api/v1/backup/export").content
+    url, key = "/api/v1/backup/import", "ab" * 32
+    assert c.get(f"{url}/chunk?key={key}").json() == {"size": 0}
+    assert c.put(f"{url}/chunk?key={key}&offset=0", content=archive[:500]).json() == {"size": 500}
+    assert c.get("/api/v1/backup/status").json()["import_pending"]
+    assert c.get(f"{url}/chunk?key={key}").json() == {"size": 500}
+    assert sign_up().get(f"{url}/chunk?key={key}").json() == {"size": 0}  # чужую загрузку не видно
+    assert c.get(f"{url}/chunk?key=../../etc").status_code == 422
+    c.put(f"{url}/chunk?key={key}&offset=500", content=archive[500:])
+    assert c.post(f"{url}?key={key}").status_code == 200
+    assert not c.get("/api/v1/backup/status").json()["import_pending"]

@@ -76,7 +76,7 @@ export function StaffPanel() {
                 </>
               }
             >
-              <ListItemText primary={x.display_name} secondary={`${t("Логин")}: ${x.username}`} sx={{ pr: 6, overflowWrap: "anywhere" }} />
+              <ListItemText primary={x.display_name} secondary={`${t("Логин")}: ${x.username}${x.needs_password ? `. ${t("Задайте новый пароль, пока вход закрыт")}` : ""}`} sx={{ pr: 6, overflowWrap: "anywhere" }} />
             </ListItem>
           ))}
         </List>

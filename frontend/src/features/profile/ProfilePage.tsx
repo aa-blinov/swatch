@@ -70,7 +70,7 @@ import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { SwatchImage } from "../../components/SwatchImage";
 import { SwipeToDeleteCard } from "../../components/SwipeToDeleteCard";
 import { TrashSheet } from "../../components/TrashSheet";
-import { api, del, downloadWithAuth, get, importBackup, patch, post, type AnyRec } from "../../lib/api";
+import { api, del, downloadWithAuth, get, importBackup, patch, post, type AnyRec, type ImportTodo } from "../../lib/api";
 import { attachFiles } from "../../lib/attach";
 import { currencySymbol, setCurrency } from "../../lib/currency";
 import { formatEditableDecimal, parseDecimal } from "../../lib/decimal";
@@ -85,7 +85,7 @@ import { useUndoDelete } from "../../lib/useUndoDelete";
 import i18n, { useTranslation, changeLanguage } from "../../lib/i18n";
 import { ListMotion } from "../../lib/motion";
 import { queryClient } from "../../lib/query-client";
-import { setKeepAwake, useKeepAwake, wakeLockSupported } from "../../lib/wakeLock";
+import { setKeepAwake, useKeepAwake, useWakeLock, wakeLockSupported } from "../../lib/wakeLock";
 import { apiUrl, openExternal } from "../../platform";
 import { SEED_PRESETS } from "../../theme/md3";
 import { useAppTheme, type ThemeMode } from "../../theme/ThemeProvider";
@@ -1820,10 +1820,55 @@ function HistoryTab() {
   );
 }
 
+const isBigBackup = (status?: AnyRec) => (status?.media_used_bytes ?? 0) > 100 * 1024 * 1024;
+
+async function downloadBackup(status?: AnyRec): Promise<boolean> {
+  const big = isBigBackup(status);
+  const ok = await downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip", big);
+  if (big) toast(i18n.t("Скачивание началось. Дождитесь, пока файл сохранится целиком"));
+  return ok;
+}
+
+function ImportTodoDialog({ todo, onClose }: { todo: ImportTodo | null; onClose: () => void }) {
+  const { t } = useTranslation();
+  const lines = todo
+    ? [
+        todo.staff.length > 0 && t("Задайте новые пароли помощникам: {{names}}. До этого войти они не смогут.", { names: todo.staff.join(", ") }),
+        todo.staff_taken.length > 0 && t("Логины уже заняты, заведите помощников под другими: {{names}}.", { names: todo.staff_taken.join(", ") }),
+        todo.mcp.length > 0 && t("Подключите ИИ заново: {{names}}.", { names: todo.mcp.join(", ") }),
+        todo.pinterest && t("Войдите в Pinterest снова, чтобы обновлялись закрытые доски."),
+      ].filter((x): x is string => !!x)
+    : [];
+  return (
+    <Dialog open={!!todo} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="import-todo-title">
+      <DialogTitle id="import-todo-title">{t("Копия восстановлена, осталось немного")}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.5}>
+          {lines.map((line) => (
+            <Typography key={line} variant="body2" sx={{ overflowWrap: "anywhere" }}>
+              {line}
+            </Typography>
+          ))}
+          <Typography variant="body2" color="text.secondary">
+            {t("Пароли и ключи в копию не попадают, чтобы через неё никто не вошёл в вашу мастерскую.")}
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button variant="contained" onClick={onClose}>
+          {t("Понятно")}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function DeleteAccountDialog({ open, onClose, onDeleted }: { open: boolean; onClose: () => void; onDeleted: () => void }) {
   const { t } = useTranslation();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const status = useQuery({ queryKey: ["backup-status"], queryFn: () => get<AnyRec>("/api/v1/backup/status"), staleTime: 30_000 });
   const close = () => {
     if (busy) return;
     setPassword("");
@@ -1855,7 +1900,11 @@ function DeleteAccountDialog({ open, onClose, onDeleted }: { open: boolean; onCl
               variant="outlined"
               size="small"
               startIcon={<DownloadOutlinedIcon />}
-              onClick={() => void downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip")}
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                await downloadBackup(status.data).finally(() => setSaving(false));
+              }}
             >
               {t("Скачать копию")}
             </Button>
@@ -1873,7 +1922,7 @@ function DeleteAccountDialog({ open, onClose, onDeleted }: { open: boolean; onCl
           <Button onClick={close} color="inherit" disabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" variant="contained" color="error" disabled={busy || !password}>
+          <Button type="submit" variant="contained" color="error" disabled={busy || saving || !password}>
             {busy ? t("Удаление…") : t("Удалить навсегда")}
           </Button>
         </DialogActions>
@@ -1952,16 +2001,19 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
   };
 
   const [importing, setImporting] = useState(false);
+  const [importTodo, setImportTodo] = useState<ImportTodo | null>(null);
+  useWakeLock(importing);
   const doImport = async (file: File) => {
     setImporting(true);
     try {
-      await importBackup(file);
-      await qc.invalidateQueries();
-      toast(t("Резервная копия импортирована"));
+      const todo = await importBackup(file);
+      if (todo.staff.length || todo.staff_taken.length || todo.mcp.length || todo.pinterest) setImportTodo(todo);
+      else toast(t("Резервная копия импортирована"));
     } catch {
       /* ошибку уже показал importBackup */
     } finally {
       setImporting(false);
+      await qc.invalidateQueries();
     }
   };
 
@@ -2258,6 +2310,7 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
                 startIcon={<ShareOutlinedIcon />}
                 sx={{ whiteSpace: "nowrap" }}
                 onClick={async () => {
+                  if (isBigBackup(backupStatus.data)) return void downloadBackup(backupStatus.data);
                   const res = await shareOrDownloadBackup("/api/v1/backup/export", "lapka-backup.zip", true);
                   if (res === "shared" || res === "downloaded") {
                     const iso = new Date().toISOString();
@@ -2280,7 +2333,7 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
               startIcon={<DownloadOutlinedIcon />}
               sx={{ whiteSpace: "nowrap" }}
               onClick={async () => {
-                const ok = await downloadWithAuth("/api/v1/backup/export", "lapka-backup.zip");
+                const ok = await downloadBackup(backupStatus.data);
                 if (ok) {
                   const iso = new Date().toISOString();
                   setLastBackupAt(iso);
@@ -2289,7 +2342,7 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
                   } catch {
                     /* noop */
                   }
-                  toast(t("Резервная копия скачана (данные и фото)"));
+                  if (!isBigBackup(backupStatus.data)) toast(t("Резервная копия скачана (данные и фото)"));
                 }
               }}
             >
@@ -2320,6 +2373,12 @@ function SettingsTab({ onLogout, onDeleted }: { onLogout: () => void; onDeleted:
               />
             </Button>
           </Stack>
+          {backupStatus.data?.import_pending && !importing && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              {t("Загрузка копии не закончена. Выберите тот же файл ещё раз, и она продолжится.")}
+            </Typography>
+          )}
+          <ImportTodoDialog todo={importTodo} onClose={() => setImportTodo(null)} />
           <DetailsToggle label={t("Как хранятся данные")} open={showTechDetails} onToggle={() => setShowTechDetails((v) => !v)}>
             <Stack spacing={1}>
               {[

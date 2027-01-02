@@ -38,7 +38,7 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 USER_AGENT = "LapkaStudio/1.0 (+https://pinterest.com)"
 
 PINIMG_HOST_RE = re.compile(r"^[a-z0-9-]+\.pinimg\.com$", re.IGNORECASE)
-PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]+$", re.IGNORECASE)
+PINTEREST_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pinterest\.(?:com|info|[a-z]{2}|com?\.[a-z]{2})$", re.IGNORECASE)
 PIN_IT_RE = re.compile(r"^pin\.it$", re.IGNORECASE)
 PINIMG_URL_RE = re.compile(
     r"https://i\.pinimg\.com/(?:originals|736x|564x|474x|236x)/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp)",
