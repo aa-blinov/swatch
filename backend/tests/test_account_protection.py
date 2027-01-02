@@ -278,9 +278,9 @@ def test_backup_carries_staff_and_boards_but_no_secrets(auth_client):
         col = Collection(user_id=uid, name="Доска")
         db.add(col)
         db.flush()
-        link = PinterestBoardLink(user_id=uid, board_id="public:a/b", board_name="b", collection_id=col.id,
+        link = PinterestBoardLink(user_id=uid, board_id="public:a/b", board_name="b", auto_sync=False, collection_id=col.id,
                                   board_url="https://www.pinterest.com/a/b/")
-        evil = PinterestBoardLink(user_id=uid, board_id="public:x", board_name="x", collection_id=col.id,
+        evil = PinterestBoardLink(user_id=uid, board_id="public:x", board_name="x", auto_sync=False, collection_id=col.id,
                                   board_url="http://pinterest.internal.example/")
         db.add_all([link, evil])
         db.flush()
@@ -313,6 +313,8 @@ def test_backup_carries_staff_and_boards_but_no_secrets(auth_client):
             PinterestSyncedPin.user_id == me)).scalar_one() == 1
     # Повтор: помощник уже есть, второй раз его не заводим
     assert new.post("/api/v1/backup/import", content=archive).json()["todo"]["staff"] == []
+    # База у тестов общая: оставленные доски подхватил бы фоновый поток из другого теста
+    assert new.post("/api/v1/auth/delete-account", json={"password": PASSWORD}).status_code == 200
 
 
 def test_import_progress_survives_a_closed_tab(auth_client):
