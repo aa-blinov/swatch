@@ -24,5 +24,3 @@
 - [The Four Continents](https://clevelandart.org/art/1929.6)
 - [Woman's Bridal Dress, Pleated Skirt](https://clevelandart.org/art/2005.135.2)
 - [Woman's Bridal Dress, Tabard](https://clevelandart.org/art/2005.135.3)
-
-В `archive/` лежат кадры прежних версий оформления.
