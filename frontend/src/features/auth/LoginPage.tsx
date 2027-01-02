@@ -31,7 +31,9 @@ export function LoginPage() {
   const isSmUp = useMediaQuery(theme.breakpoints.up("sm"));
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [mode, setMode] = useState<AuthMode>("login");
+  const [mode, setMode] = useState<AuthMode>(() =>
+    new URLSearchParams(window.location.search).has("register") ? "register" : "login",
+  );
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -71,7 +73,8 @@ export function LoginPage() {
   const needsSetup = !!state.data?.needs_setup;
   const allowRegistration = !!state.data?.allow_registration;
   const resetEnabled = !!state.data?.password_reset_enabled;
-  const effectiveMode: AuthMode = needsSetup ? "login" : mode;
+  const effectiveMode: AuthMode =
+    needsSetup || (mode === "register" && !allowRegistration) ? "login" : mode;
   const isRegisterLike = needsSetup || effectiveMode === "register";
 
   const submit = useMutation({

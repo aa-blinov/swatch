@@ -15,6 +15,8 @@ FastAPI backend + PostgreSQL, React/Vite frontend, один origin за reverse 
 
 ## Ключевые решения
 
+- Главная для гостя это лендинг `frontend/public/welcome.html`. nginx выбирает его по
+  отсутствию cookie `swatch_csrf`, остальным сразу отдаёт приложение.
 - Деньги — `Decimal`/`NUMERIC`, округление HALF_UP до тиына только в итогах.
   Неизвестная цена = `NULL` + флаг неполного расчёта, не ноль.
 - Количество ткани — миллиметры (`int`) в отрезах; прочие количества — `Decimal`
