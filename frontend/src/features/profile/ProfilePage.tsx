@@ -235,7 +235,7 @@ function PurchasesBarChart({
                       width: "100%",
                       height: `${hPct}%`,
                       bgcolor: theme.palette.primary.main,
-                      borderRadius: "6px 6px 0 0",
+                      borderRadius: "4px 4px 0 0",
                       transition: "opacity var(--sw-fast) ease",
                       "&:hover": { opacity: 0.85 },
                     }}
@@ -469,7 +469,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             border: 0,
                             px: 1.25,
                             py: 0.75,
-                            borderRadius: "10px",
+                            borderRadius: "12px",
                             bgcolor: theme.md3.errorContainer,
                             fontFamily: "inherit",
                             display: "flex",
@@ -540,7 +540,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                         mt: 1.25,
                         px: 1.25,
                         py: 0.7,
-                        borderRadius: "10px",
+                        borderRadius: "12px",
                         bgcolor: theme.md3.surfaceContainerLow,
                         color: "text.secondary",
                         display: "flex",
@@ -593,7 +593,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                             border: 0,
                             px: 1.25,
                             py: 0.75,
-                            borderRadius: "10px",
+                            borderRadius: "12px",
                             bgcolor: theme.md3.surfaceContainerLow,
                             fontFamily: "inherit",
                             display: "flex",
@@ -707,7 +707,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       border: 0,
                       px: 1.25,
                       py: 0.75,
-                      borderRadius: "10px",
+                      borderRadius: "12px",
                       bgcolor: theme.md3.surfaceContainerLow,
                       fontFamily: "inherit",
                       display: "flex",
@@ -792,7 +792,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                           border: 0,
                           px: 1.25,
                           py: 0.75,
-                          borderRadius: "10px",
+                          borderRadius: "12px",
                           bgcolor: theme.md3.surfaceContainerLow,
                           fontFamily: "inherit",
                           display: "flex",
@@ -870,7 +870,7 @@ function StatsTab({ onOpenShopping }: { onOpenShopping: () => void }) {
                       <LinearProgress
                         variant="determinate"
                         value={Math.min(100, (s.seconds / maxStageSec) * 100)}
-                        sx={{ height: 6, borderRadius: 99, bgcolor: theme.md3.surfaceContainer }}
+                        sx={{ height: 6, bgcolor: theme.md3.surfaceContainer }}
                       />
                     </Box>
                   ))}

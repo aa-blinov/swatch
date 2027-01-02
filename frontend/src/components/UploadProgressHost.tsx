@@ -64,7 +64,7 @@ export function UploadProgressHost({ bottomOffset = 88 }: { bottomOffset?: numbe
                   sx={{
                     width: 44,
                     height: 44,
-                    borderRadius: "10px",
+                    borderRadius: "8px",
                     overflow: "hidden",
                     flexShrink: 0,
                     bgcolor: theme.md3.surfaceContainer,
@@ -103,7 +103,7 @@ export function UploadProgressHost({ bottomOffset = 88 }: { bottomOffset?: numbe
                     variant={item.phase === "processing" ? "indeterminate" : "determinate"}
                     value={item.phase === "done" ? 100 : item.percent}
                     color={item.phase === "error" ? "error" : item.phase === "done" ? "success" : "primary"}
-                    sx={{ height: 6, borderRadius: 99 }}
+                    sx={{ height: 6 }}
                   />
                 </Stack>
               </Stack>

@@ -102,7 +102,7 @@ export function PatternDetailSheet({
     >
       {q.isPending || !p ? (
         <Stack spacing={1.5}>
-          <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "16px" }} />
+          <Skeleton variant="rectangular" height={160} sx={{ borderRadius: "12px" }} />
           <Skeleton width="60%" />
           <Skeleton width="40%" />
         </Stack>

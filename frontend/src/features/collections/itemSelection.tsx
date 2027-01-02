@@ -91,7 +91,7 @@ export function SelectionBar({ count, onCancel, onMove }: { count: number; onCan
         pb: { xs: "max(12px, env(safe-area-inset-bottom))", md: 1.25 },
         bgcolor: theme.palette.background.paper,
         borderTop: `1px solid ${theme.md3.outlineVariant}`,
-        borderRadius: { md: 99 },
+        borderRadius: { md: 999 },
         boxShadow: { md: 6 },
         display: "flex",
         alignItems: "center",

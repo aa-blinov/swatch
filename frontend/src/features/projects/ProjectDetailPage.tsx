@@ -1075,14 +1075,14 @@ export function ProjectDetailPage({ id }: { id: string }) {
                 alt={p.name}
                 aspectRatio={isDesktop ? "4 / 5" : "1 / 1"}
                 compact
-                borderRadius="12px"
+                borderRadius={isDesktop ? "12px" : "8px"}
               />
               {coverUpload && (
                 <Box
                   sx={{
                     position: "absolute",
                     inset: 0,
-                    borderRadius: "12px",
+                    borderRadius: isDesktop ? "12px" : "8px",
                     overflow: "hidden",
                     zIndex: 2,
                   }}
@@ -1457,7 +1457,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
                             alt={pm.material_name || pm.temp_name}
                             aspectRatio="1 / 1"
                             compact
-                            borderRadius="10px"
+                            borderRadius="8px"
                           />
                         </Box>
                         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -3291,7 +3291,7 @@ export function ProjectDetailPage({ id }: { id: string }) {
           }
         >
           {activeOrdersForLinkQuery.isPending ? (
-            <Skeleton variant="rectangular" height={120} sx={{ borderRadius: "16px" }} />
+            <Skeleton variant="rectangular" height={120} sx={{ borderRadius: "12px" }} />
           ) : (() => {
             const list = ((activeOrdersForLinkQuery.data?.items || []) as AnyRec[]).filter(
               (o) => !o.archived && !["issued", "cancelled"].includes(o.status),

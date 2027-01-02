@@ -921,7 +921,7 @@ export function MaterialsPage() {
                   }}
                 >
                   <Box sx={{ width: 56, flexShrink: 0 }}>
-                    <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="1 / 1" compact borderRadius="10px" />
+                    <SwatchImage src={m.primary_media_url} alt={m.name} aspectRatio="1 / 1" compact borderRadius="8px" />
                   </Box>
                   <ListItemText
                     primary={m.name}

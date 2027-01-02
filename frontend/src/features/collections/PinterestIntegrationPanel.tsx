@@ -495,7 +495,7 @@ export function PinterestIntegrationPanel({
         />
         {publicBusy && (
           <Stack spacing={0.5}>
-            <LinearProgress sx={{ height: 6, borderRadius: 99 }} />
+            <LinearProgress sx={{ height: 6 }} />
             <Typography variant="caption" color="text.secondary">
               {t("Проверяем доски и ставим в очередь…")}
             </Typography>
@@ -624,7 +624,7 @@ export function PinterestIntegrationPanel({
 
                   {isSyncing && !publicBusy && (
                     <Stack spacing={0.5}>
-                      <LinearProgress sx={{ height: 6, borderRadius: 99 }} />
+                      <LinearProgress sx={{ height: 6 }} />
                       <Typography variant="caption" color="text.secondary">
                         {syncProgressCount > 0 && syncingLinkId === lk.id
                           ? t("Загружено: {{count}}…", { count: pinCountLabel(syncProgressCount) })
@@ -811,7 +811,7 @@ export function PinterestIntegrationPanel({
                                 sx={{
                                   width: 48,
                                   height: 48,
-                                  borderRadius: "10px",
+                                  borderRadius: "8px",
                                   objectFit: "cover",
                                   flexShrink: 0,
                                   bgcolor: theme.md3.surfaceContainer,
@@ -822,7 +822,7 @@ export function PinterestIntegrationPanel({
                                 sx={{
                                   width: 48,
                                   height: 48,
-                                  borderRadius: "10px",
+                                  borderRadius: "8px",
                                   flexShrink: 0,
                                   bgcolor: theme.md3.surfaceContainer,
                                 }}

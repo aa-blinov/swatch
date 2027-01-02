@@ -155,7 +155,7 @@ function StepRow({
         sx={{
           width: 24,
           height: 24,
-          borderRadius: "999px",
+          borderRadius: "50%",
           bgcolor: theme.md3.primaryContainer,
           color: theme.md3.onPrimaryContainer,
           fontWeight: 700,
@@ -271,7 +271,7 @@ export function McpIntegrationPanel() {
         sx={{
           bgcolor: theme.md3.surfaceContainer,
           p: 0.5,
-          borderRadius: "14px",
+          borderRadius: 999,
           display: "grid",
           gridTemplateColumns: "1fr 1fr",
           gap: 0.5,
@@ -293,7 +293,7 @@ export function McpIntegrationPanel() {
               onClick={() => setMode(key)}
               sx={{
                 minHeight: 40,
-                borderRadius: "10px",
+                borderRadius: 999,
                 px: 1,
                 fontWeight: active ? 600 : 500,
                 fontSize: "0.8125rem",

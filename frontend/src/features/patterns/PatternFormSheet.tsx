@@ -396,7 +396,6 @@ export function PatternFormSheet({
           elevation={0}
           sx={{
             bgcolor: theme.md3.surfaceContainerLow,
-            borderRadius: "12px !important",
             "&::before": { display: "none" },
           }}
         >

@@ -90,7 +90,7 @@ function LongSessionNotice({ session }: { session: AnyRec }) {
         bgcolor: theme.md3.warningContainer,
         px: 1.25,
         py: 0.75,
-        borderRadius: "10px",
+        borderRadius: "12px",
       }}
     >
       {t("timer.longRunning", { hours })}
@@ -491,7 +491,7 @@ export function AppShell() {
                     sx={{
                       width: 56,
                       height: 32,
-                      borderRadius: 99,
+                      borderRadius: 999,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -707,7 +707,7 @@ export function AppShell() {
                 mb: 2,
                 px: 1.75,
                 py: 1.25,
-                borderRadius: "14px",
+                borderRadius: "16px",
                 bgcolor: theme.md3.primaryContainer,
                 color: theme.md3.onPrimaryContainer,
                 display: "flex",

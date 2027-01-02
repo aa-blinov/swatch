@@ -73,6 +73,9 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       text: { primary: md3.onSurface, secondary: md3.onSurfaceVariant },
       divider: md3.outlineVariant,
     },
+    // Одна шкала скруглений, как в MD3, её сторожит theme/radius.test.ts:
+    // 4 столбики графика, 8 чипы и миниатюры до 56px, 12 поля, строки и фото внутри карточек,
+    // 16 карточки и блоки с кнопками внутри, 28 окна и шторки, 999 кнопки и переключатели
     shape: { borderRadius: 12 },
     typography: {
       fontFamily: '"Roboto", "Noto Currency", system-ui, -apple-system, sans-serif',
@@ -93,6 +96,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       MuiBadge: {
         styleOverrides: {
           badge: {
+            borderRadius: 999,
             boxShadow: `0 0 0 2px ${paperBg}`,
             fontWeight: 600,
           },
@@ -214,7 +218,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       MuiChip: {
         styleOverrides: {
           root: {
-            borderRadius: 10,
+            borderRadius: 8,
             fontWeight: 500,
             height: 36,
             // Рисуем чип маленьким, а нажать на него можно по высоте пальца
@@ -265,7 +269,6 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
           },
           sizeSmall: {
             height: 26,
-            borderRadius: 8,
             fontSize: "0.75rem",
           },
         },
@@ -287,11 +290,14 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
       MuiDialog: {
         styleOverrides: {
           paper: {
-            borderRadius: 24,
+            borderRadius: 28,
             backgroundColor: paperBg,
           },
         },
       },
+      MuiSwitch: { styleOverrides: { track: { borderRadius: 999 } } },
+      MuiTooltip: { styleOverrides: { tooltip: { borderRadius: 8 } } },
+      MuiLinearProgress: { styleOverrides: { root: { borderRadius: 999 }, bar: { borderRadius: 999 } } },
       MuiDrawer: {
         styleOverrides: {
           paper: {
@@ -313,7 +319,7 @@ export function buildMd3Theme(seedHex: string, dark: boolean, customPalette?: Md
         defaultProps: { color: "primary" },
         styleOverrides: {
           root: {
-            borderRadius: 16,
+            borderRadius: 999,
             boxShadow: dark
               ? "0 4px 12px rgba(0,0,0,0.45)"
               : "0 4px 14px rgba(0,0,0,0.16)",

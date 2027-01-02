@@ -354,7 +354,7 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
                       component="img"
                       src={preview}
                       alt={t("Фото ткани")}
-                      sx={{ width: 56, height: 56, borderRadius: "12px", objectFit: "cover" }}
+                      sx={{ width: 56, height: 56, borderRadius: "8px", objectFit: "cover" }}
                     />
                     <IconButton
                       type="button"
@@ -614,7 +614,6 @@ export function QuickMaterialDialog({ open, onClose }: { open: boolean; onClose:
           <Accordion
             sx={{
               bgcolor: theme.md3.surfaceContainerLow,
-              borderRadius: "12px !important",
               boxShadow: "none",
               "&::before": { display: "none" },
             }}

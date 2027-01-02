@@ -498,7 +498,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         display: "block",
                         width: 40,
                         height: 40,
-                        borderRadius: "10px",
+                        borderRadius: "8px",
                         objectFit: "cover",
                         cursor: "pointer",
                         border: m.primary_media_id === x.id
@@ -515,7 +515,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       position: "relative",
                       width: 40,
                       height: 40,
-                      borderRadius: "10px",
+                      borderRadius: "8px",
                       overflow: "hidden",
                       flexShrink: 0,
                       border: `1px solid ${theme.palette.primary.main}`,
@@ -551,7 +551,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                     height: 40,
                     minWidth: 40,
                     minHeight: 40,
-                    borderRadius: "10px",
+                    borderRadius: "8px",
                     flexShrink: 0,
                     border: `1px dashed ${theme.md3.outline}`,
                   }}
@@ -682,7 +682,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                           display: "block",
                           width: 44,
                           height: 44,
-                          borderRadius: "10px",
+                          borderRadius: "8px",
                           objectFit: "cover",
                           cursor: "pointer",
                           border: m.primary_media_id === x.id
@@ -699,7 +699,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                         position: "relative",
                         width: 44,
                         height: 44,
-                        borderRadius: "10px",
+                        borderRadius: "8px",
                         overflow: "hidden",
                         flexShrink: 0,
                         border: `1px solid ${theme.palette.primary.main}`,
@@ -735,7 +735,7 @@ export function MaterialDetailPage({ id }: { id: string }) {
                       height: 44,
                       minWidth: 44,
                       minHeight: 44,
-                      borderRadius: "10px",
+                      borderRadius: "8px",
                       flexShrink: 0,
                       border: `1px dashed ${theme.md3.outline}`,
                     }}

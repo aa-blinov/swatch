@@ -144,8 +144,8 @@ export function ResponsiveSheet({
         "aria-modal": true,
         "aria-labelledby": titleId,
         sx: {
-          borderTopLeftRadius: 24,
-          borderTopRightRadius: 24,
+          borderTopLeftRadius: 28,
+          borderTopRightRadius: 28,
           // Фон доходит до низа экрана и под клавиатурой: пока она выезжает, под окном не видно страницы
           pb: "var(--kb, 0px)",
           maxHeight: "calc(var(--vvh, 100dvh) * 0.9 + var(--kb, 0px))",
@@ -159,7 +159,7 @@ export function ResponsiveSheet({
           sx={{
             width: 36,
             height: 4,
-            borderRadius: 99,
+            borderRadius: 999,
             bgcolor: theme.md3.outlineVariant,
           }}
         />

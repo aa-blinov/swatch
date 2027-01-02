@@ -552,7 +552,7 @@ export function CollectionsPage() {
             <Typography variant="caption" color="text.secondary">
               {t("Синхронизация Pinterest в фоне…")}
             </Typography>
-            <LinearProgress sx={{ height: 4, borderRadius: 99 }} />
+            <LinearProgress sx={{ height: 4 }} />
           </Stack>
         </Box>
       )}
@@ -1563,7 +1563,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
             <Typography variant="caption" color="text.secondary">
               {t("Загружаем пины из Pinterest в фоне…")}
             </Typography>
-            <LinearProgress sx={{ height: 4, borderRadius: 99 }} />
+            <LinearProgress sx={{ height: 4 }} />
           </Stack>
         </Box>
       )}
@@ -2283,7 +2283,7 @@ export function CollectionDetailPage({ id }: { id: string }) {
                     <LinearProgress
                       variant={photoUpload.phase === "processing" ? "indeterminate" : "determinate"}
                       value={photoUpload.percent}
-                      sx={{ height: 6, borderRadius: 99 }}
+                      sx={{ height: 6 }}
                     />
                   </Stack>
                 </Stack>

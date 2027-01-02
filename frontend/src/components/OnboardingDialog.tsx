@@ -241,7 +241,7 @@ export function OnboardingDialog({
           <LinearProgress
             variant="determinate"
             value={((step + 1) / 3) * 100}
-            sx={{ height: 5, borderRadius: 99 }}
+            sx={{ height: 5 }}
           />
         </Box>
 
@@ -353,7 +353,7 @@ export function OnboardingDialog({
                   sx={{
                     width: "100%",
                     border: `1.5px solid ${selected ? theme.palette.primary.main : theme.md3.outlineVariant}`,
-                    borderRadius: "14px",
+                    borderRadius: "16px",
                     bgcolor: selected ? alpha(theme.palette.primary.main, 0.08) : theme.md3.surfaceContainerLow,
                     p: 1.75,
                     cursor: "pointer",
@@ -420,7 +420,7 @@ export function OnboardingDialog({
             <Box
               sx={{
                 p: 2,
-                borderRadius: "14px",
+                borderRadius: "16px",
                 bgcolor: theme.md3.surfaceContainerLow,
                 border: `1px solid ${theme.md3.outlineVariant}`,
               }}
